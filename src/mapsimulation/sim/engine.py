@@ -26,6 +26,7 @@ from typing import Literal
 
 from pydantic import JsonValue
 
+from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import Event, EventKind, People
 from mapsimulation.sim.state import (
     MAX_POPULATION,
@@ -65,6 +66,34 @@ def _taking(taken: list[int]) -> str:
 _MIN_ACTION_RATE = 0.5
 _MAX_STRENGTH_ODDS = 10.0
 _SEA_WAR_WEIGHT = 0.35  # a rival reachable only by boat is this much less likely a target
+# Relative likelihood of each kind of disaster by the terrain at its epicentre.
+_DISASTER_WEIGHTS: dict[Terrain, dict[str, float]] = {
+    Terrain.PLAINS: {"flood": 3.0, "drought": 3.0, "wildfire": 1.0, "earthquake": 0.5},
+    Terrain.FOREST: {"wildfire": 4.0, "flood": 1.0, "drought": 0.5, "earthquake": 0.5},
+    Terrain.MOUNTAIN: {"earthquake": 3.0, "volcano": 2.0, "blizzard": 3.0},
+    Terrain.DESERT: {"drought": 4.0, "earthquake": 0.5, "wildfire": 0.5},
+    Terrain.SNOW: {"blizzard": 4.0, "earthquake": 0.5},
+    Terrain.WATER: {"flood": 1.0},  # regions are land-only; keeps the table total
+}
+_COASTAL_FLOOD_BOOST = 2.0
+# Share of all regions a worst-case (severity 1) disaster can reach, so a blast scales with the map.
+_REACH_SHARE = 0.12
+_METEOR_REACH_SHARE = 0.30
+_PLAGUE_SHARE = 0.15  # of ordinary (non-cataclysm) disasters
+_PLAGUE_SPREAD = 0.4  # chance a plague crosses to each neighbour, ally or trade partner
+_NOTABLE_LOSS = (
+    0.02  # disasters that cost every people less than this and ruin nothing go unrecorded
+)
+_RUIN_SEVERITY = 0.45  # at or above this the epicentre is made uninhabitable
+_DISASTER_PHRASES = {
+    "flood": "flood ravages",
+    "earthquake": "earthquake shakes",
+    "volcano": "volcanic eruption devastates",
+    "wildfire": "wildfire sweeps",
+    "drought": "drought grips",
+    "blizzard": "blizzard buries",
+    "plague": "plague breaks out in",
+}
 _MAX_ALLIES = 3  # no people holds more alliances than this, which keeps blocs from swallowing all
 _SEA_SETTLER_BASE = 0.3  # even a non-expansionist people sails at this share of the chance
 _DIPLOMACY_DAMPING = 0.8  # max share of war chance a perfectly diplomatic people forgoes
@@ -78,7 +107,7 @@ _STALEMATE_CASUALTIES = (0.05, 0.2)
 class _Scheduled:
     time: float
     seq: int
-    kind: Literal["act", "resolve", "lapse", "trade_lapse"] = field(compare=False)
+    kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster"] = field(compare=False)
     people: str = field(compare=False, default="")
     war: frozenset[str] = field(compare=False, default=frozenset())
     war_started: float = field(compare=False, default=0.0)
@@ -137,6 +166,7 @@ class _Engine:
             self._found(pid, homes[pid], start)
         for pid in self.state.living():
             self._schedule_action(pid, start)
+        self._schedule_disaster(start)
         while self.queue:
             item = heapq.heappop(self.queue)
             if item.time > self.end:
@@ -147,6 +177,8 @@ class _Engine:
                 self._lapse(item)
             elif item.kind == "trade_lapse":
                 self._trade_lapse(item)
+            elif item.kind == "disaster":
+                self._natural_disaster(item.time)
             else:
                 self._resolve(item)
         return SimResult(tuple(self.events), self.state)
@@ -154,7 +186,7 @@ class _Engine:
     def _push(
         self,
         time: float,
-        kind: Literal["act", "resolve", "lapse", "trade_lapse"],
+        kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster"],
         *,
         people: str = "",
         war: frozenset[str] = frozenset(),
@@ -608,9 +640,167 @@ class _Engine:
                     border.append(n)
         return taken
 
+    # ---- natural disasters --------------------------------------------------------------
+
+    def _schedule_disaster(self, now: float) -> None:
+        rate = self.ctx.params.disaster_rate / 100.0  # per year
+        if rate > 0.0:
+            self._push(now + self.rng.expovariate(rate), "disaster")
+
+    def _natural_disaster(self, time: float) -> None:
+        """A disaster somewhere on the map; most strike empty land and are not recorded."""
+        self._schedule_disaster(time)
+        regions = self.ctx.regions.regions
+        if self.rng.random() < self.ctx.params.cataclysm_chance:
+            self.strike(
+                time, "meteor", self.rng.randrange(len(regions)), self.rng.uniform(0.8, 1.0)
+            )
+            return
+        if self.rng.random() < _PLAGUE_SHARE:
+            self._plague(time)
+            return
+        epicentre = self.rng.randrange(len(regions))
+        region = regions[epicentre]
+        weights = dict(_DISASTER_WEIGHTS[region.dominant_terrain])
+        if region.coastal and "flood" in weights:
+            weights["flood"] *= _COASTAL_FLOOD_BOOST
+        kinds = sorted(weights)
+        kind = self.rng.choices(kinds, weights=[weights[k] for k in kinds])[0]
+        self.strike(time, kind, epicentre, self.rng.betavariate(1.5, 4.0))
+
+    def strike(self, time: float, kind: str, epicentre: int, severity: float) -> None:
+        """Hit ``epicentre`` and the land around it (further out for worse disasters).
+
+        Peoples lose population in proportion to how much of their land is hit; a bad enough
+        disaster ruins the epicentre (and a meteor ruins half of everything it hits), leaving
+        the region unowned. Disasters that touch no people, or cost them next to nothing, are
+        not recorded; meteors always are.
+        """
+        meteor = kind == "meteor"
+        share = _METEOR_REACH_SHARE if meteor else _REACH_SHARE
+        hit = self._blast_zone(epicentre, 1 + int(severity * share * len(self.ctx.regions.regions)))
+        owners = sorted({o for r in hit if (o := self.state.owner[r]) is not None})
+        casualties: dict[str, float] = {}
+        for pid in owners:
+            owned = self.state.regions_of[pid]
+            share = len(owned & set(hit)) / len(owned)
+            fraction = severity * (0.15 + 0.55 * share) * self.rng.uniform(0.6, 1.0)
+            casualties[pid] = min(0.95 if meteor else 0.9, fraction * (1.5 if meteor else 1.0))
+        ruined: list[int] = []
+        if meteor:
+            ruined = [r for r in hit if self.rng.random() < 0.5]
+        if severity >= _RUIN_SEVERITY and epicentre not in ruined:
+            ruined.append(epicentre)
+        lost = sorted(r for r in ruined if self.state.owner[r] is not None)
+        if not meteor and not lost and max(casualties.values(), default=0.0) < _NOTABLE_LOSS:
+            return
+        payload: dict[str, JsonValue] = {
+            "type": kind,
+            "severity": severity,
+            "regions": list(hit),
+            "casualties": dict(casualties),
+            "lost_regions": list(lost),
+        }
+        self._emit(
+            time,
+            EventKind.DISASTER,
+            tuple(owners),
+            _disaster_text(kind, epicentre, severity, owners),
+            region=epicentre,
+            payload=payload,
+        )
+        for pid in owners:
+            if self.state.is_alive(pid):
+                self._dies_out(pid, time)
+
+    def _blast_zone(self, epicentre: int, size: int) -> list[int]:
+        """The ``size`` land regions nearest ``epicentre`` (spreading across shared borders)."""
+        regions = self.ctx.regions
+        cx, cy = regions.regions[epicentre].centroid
+        seen = {epicentre}
+        frontier = [epicentre]
+        while len(seen) < size and frontier:
+            layer = {n for r in frontier for n in regions.neighbors[r]} - seen
+            ordered = sorted(
+                layer,
+                key=lambda r: (
+                    (regions.regions[r].centroid[0] - cx) ** 2
+                    + (regions.regions[r].centroid[1] - cy) ** 2,
+                    r,
+                ),
+            )
+            frontier = ordered[: size - len(seen)]
+            seen.update(frontier)
+        return sorted(seen)
+
+    def _plague(self, time: float) -> None:
+        """A sickness in one people (bigger peoples catch it more often) that may spread."""
+        living = self.state.living()
+        if not living:
+            return
+        weights = [self.state.population_at(pid, time) for pid in living]
+        victim = self.rng.choices(living, weights=weights)[0]
+        epicentre = self.rng.choice(sorted(self.state.regions_of[victim]))
+        by_land, by_sea = self._contacts(victim)
+        reachable = sorted(
+            (
+                by_land
+                | by_sea
+                | set(self.state.allies_of(victim))
+                | set(self.state.trade_partners(victim))
+            )
+            - {victim}
+        )
+        sick = [victim] + [o for o in reachable if self.rng.random() < _PLAGUE_SPREAD]
+        severity = min(1.0, 0.8 * self.rng.betavariate(2.0, 4.0))
+        casualties = {pid: min(0.6, severity * self.rng.uniform(0.3, 0.8)) for pid in sick}
+        owners = tuple(sorted(sick))
+        payload: dict[str, JsonValue] = {
+            "type": "plague",
+            "severity": severity,
+            "regions": [],
+            "casualties": dict(casualties),
+            "lost_regions": [],
+        }
+        self._emit(
+            time,
+            EventKind.DISASTER,
+            owners,
+            _disaster_text("plague", epicentre, severity, list(owners)),
+            region=epicentre,
+            payload=payload,
+        )
+        for pid in owners:
+            if self.state.is_alive(pid):
+                self._dies_out(pid, time)
+
     def _dies_out(self, pid: str, time: float) -> bool:
         """Emit an extinction if ``pid`` can no longer sustain a viable population."""
         if self.state.population_at(pid, time) >= self.ctx.params.min_viable_population:
             return False
         self._emit(time, EventKind.EXTINCTION, (pid,), f"The {_p(pid)} pass out of history.")
         return True
+
+
+def _disaster_text(kind: str, epicentre: int, severity: float, owners: list[str]) -> str:
+    where = _r(epicentre)
+    if kind == "meteor":
+        text = f"A meteor falls on {where}: a cataclysm"
+    else:
+        adjective = (
+            "minor"
+            if severity < 0.2
+            else "serious"
+            if severity < 0.5
+            else "terrible"
+            if severity < 0.8
+            else "catastrophic"
+        )
+        text = f"A {adjective} {_DISASTER_PHRASES[kind]} {where}"
+    if not owners:
+        return text + "."
+    names = [f"the {_p(o)}" for o in owners]
+    if len(names) > 3:
+        return f"{text}; {len(names)} peoples suffer."
+    joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"{text}; {joined} suffer."

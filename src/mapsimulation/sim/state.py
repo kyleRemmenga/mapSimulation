@@ -18,6 +18,12 @@ treaty_broken  actors=(a, b), must be allied; payload.reason (optional text)
 trade      actors=(a, b), payload.action "open" (both alive, not at war, not already trading)
            or "close" (must be open); optional payload.reason. Each open route adds
            ``trade_bonus`` to both peoples' capacity (at most TRADE_ROUTE_CAP routes count).
+disaster   actors=(affected peoples, all alive; may be empty), region=epicentre, payload:
+           type (one of DISASTER_TYPES), severity [0, 1], regions [region ids hit; may be empty
+           for a plague], casualties {people: fraction in [0, 1)} (keys must be actors),
+           lost_regions [regions made uninhabitable: released by their owner, who must be an
+           actor, and free for anyone to settle again]. Peoples left too small die out via a
+           separate extinction event.
 war_declared (also) rejected between trading peoples: close the route first;
            rejected between allies: the treaty must be broken first;
            optional payload.intervention (bool) / payload.on_behalf_of (people id); these
@@ -59,6 +65,9 @@ Snapshot = tuple[object, ...]
 MIN_FOUNDING_POPULATION = 1.0
 TRADE_ROUTE_CAP = 3  # routes beyond this add no further capacity (and the engine opens none)
 MAX_POPULATION = 1e12
+DISASTER_TYPES = (
+    "flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor",
+)  # fmt: skip
 OUTCOMES = ("attacker_victory", "defender_victory", "stalemate")
 
 
@@ -202,6 +211,7 @@ class WorldState:
             EventKind.ALLIANCE: self._alliance,
             EventKind.TREATY_BROKEN: self._treaty_broken,
             EventKind.TRADE: self._trade,
+            EventKind.DISASTER: self._disaster,
             EventKind.EXTINCTION: self._extinction,
             EventKind.NOTE: self._note,
         }.get(event.kind)
@@ -338,6 +348,60 @@ class WorldState:
         else:
             msg = f"event {e.id}: action must be 'open' or 'close'"
             raise InvalidEventError(msg)
+
+    def _disaster(self, e: Event) -> None:
+        for pid in e.actors:
+            self._require_alive(pid, e)
+        epicentre = e.region
+        if epicentre is None or not 0 <= epicentre < len(self.owner):
+            msg = f"event {e.id}: a disaster needs an epicentre region"
+            raise InvalidEventError(msg)
+        if e.payload.get("type") not in DISASTER_TYPES:
+            msg = f"event {e.id}: type must be one of {DISASTER_TYPES}"
+            raise InvalidEventError(msg)
+        severity = _number(e.payload.get("severity"), e, "severity")
+        if not 0.0 <= severity <= 1.0 or not math.isfinite(severity):
+            msg = f"event {e.id}: severity must be between 0 and 1"
+            raise InvalidEventError(msg)
+        hit = _int_list(e.payload.get("regions", []), e, "regions")
+        lost = _int_list(e.payload.get("lost_regions", []), e, "lost_regions")
+        if len(set(hit)) != len(hit) or len(set(lost)) != len(lost):
+            msg = f"event {e.id}: duplicate regions"
+            raise InvalidEventError(msg)
+        if any(not 0 <= r < len(self.owner) for r in hit):
+            msg = f"event {e.id}: regions must exist"
+            raise InvalidEventError(msg)
+        if not set(lost) <= set(hit) | {epicentre}:
+            msg = f"event {e.id}: lost_regions must be among the regions hit"
+            raise InvalidEventError(msg)
+        for region in lost:
+            owner = self.owner[region]
+            if owner is not None and owner not in e.actors:
+                msg = f"event {e.id}: {owner} loses region {region} but is not an actor"
+                raise InvalidEventError(msg)
+        casualties = self._casualty_fractions(e)
+
+        for pid in e.actors:
+            self._commit(pid, e.time)
+        for pid, fraction in casualties.items():
+            self.peoples[pid].population *= 1.0 - fraction
+        for region in lost:
+            if self.owner[region] is not None:
+                self._release(region, e.time)
+
+    def _casualty_fractions(self, e: Event) -> dict[str, float]:
+        raw = e.payload.get("casualties", {})
+        if not isinstance(raw, dict):
+            msg = f"event {e.id}: casualties must be an object"
+            raise InvalidEventError(msg)
+        result: dict[str, float] = {}
+        for pid, value in raw.items():
+            fraction = _number(value, e, f"casualties[{pid}]")
+            if pid not in e.actors or not 0.0 <= fraction < 1.0 or not math.isfinite(fraction):
+                msg = f"event {e.id}: invalid casualty entry for {pid!r}"
+                raise InvalidEventError(msg)
+            result[pid] = fraction
+        return result
 
     def _war_ended(self, e: Event) -> None:
         a, d = self._actors(e, 2)

@@ -199,6 +199,10 @@ class SimParams:
     )
     trade_duration: _Positive = 100.0  # mean years before a trade route lapses
     trade_bonus: _Fraction = 0.08  # capacity gained per open route (at most 3 routes count)
+    # Natural disasters per century across the whole map (0 turns them off); most strike
+    # empty land and go unrecorded, so the history shows fewer.
+    disaster_rate: Annotated[float, Field(ge=0.0, le=100.0, allow_inf_nan=False)] = 6.0
+    cataclysm_chance: _Fraction = 0.01  # share of all disasters that are world-shaking meteors
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

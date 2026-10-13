@@ -1,6 +1,7 @@
 """Shared builders for simulation tests."""
 
 import itertools
+from dataclasses import replace
 
 import numpy as np
 
@@ -21,11 +22,18 @@ def make_ctx(
     peoples: tuple[People, ...] = (),
     params: SimParams | None = None,
     map_seed: int = 0,
+    disasters: bool = False,
 ) -> SimContext:
+    """Build a simulation context. Disasters are off unless ``disasters=True`` so tests of other
+    rules are not disturbed by volcanoes; the pinned reference run and the invariant checks
+    over whole histories switch them on."""
     if cells is None:
         cells = np.full((height, width), int(Terrain.PLAINS), dtype=np.uint8)
     regions = build_regions(TerrainGrid(cells), seed=map_seed, target_cells_per_region=target)
-    return SimContext(regions, {p.id: p for p in peoples}, params or SimParams())
+    chosen = params or SimParams()
+    if not disasters:
+        chosen = replace(chosen, disaster_rate=0.0)
+    return SimContext(regions, {p.id: p for p in peoples}, chosen)
 
 
 def make_people(pid: str, **traits: float) -> People:

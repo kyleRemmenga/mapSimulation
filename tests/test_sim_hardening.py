@@ -44,14 +44,14 @@ def digest(events: tuple[Event, ...]) -> str:
 
 def reference_run() -> SimResult:
     peoples = tuple(make_people(f"p{i}", aggression=0.3 + 0.1 * i) for i in range(5))
-    ctx = make_ctx(width=40, height=30, target=40, peoples=peoples)
+    ctx = make_ctx(width=40, height=30, target=40, peoples=peoples, disasters=True)
     homes = assign_homes(peoples, ctx, random.Random(11))
     return simulate(ctx, homes, rng=random.Random(11), start=0.0, end=1000.0)
 
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "70cbb6ebd32e3b97579d4848314e1f5ce9335b190af61ea78d0f815a71a37935"
+GOLDEN = "63005eb31880bf789462824bf2732ee90905d364627f35e76a958dd76b1643f7"
 
 
 def test_reference_history_is_pinned() -> None:

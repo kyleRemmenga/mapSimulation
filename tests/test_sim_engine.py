@@ -233,7 +233,7 @@ def test_invariants_on_random_worlds(
         )
         for i in range(n_peoples)
     )
-    ctx = make_ctx(cells, target=6, peoples=peoples, map_seed=map_seed % 1000)
+    ctx = make_ctx(cells, target=6, peoples=peoples, map_seed=map_seed % 1000, disasters=True)
     if len(ctx.regions.regions) < n_peoples:
         return
     result = run(ctx, seed=seed, end=400.0)
