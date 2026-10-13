@@ -65,6 +65,7 @@ def _taking(taken: list[int]) -> str:
 _MIN_ACTION_RATE = 0.5
 _MAX_STRENGTH_ODDS = 10.0
 _SEA_WAR_WEIGHT = 0.35  # a rival reachable only by boat is this much less likely a target
+_MAX_ALLIES = 3  # no people holds more alliances than this, which keeps blocs from swallowing all
 _SEA_SETTLER_BASE = 0.3  # even a non-expansionist people sails at this share of the chance
 _DIPLOMACY_DAMPING = 0.8  # max share of war chance a perfectly diplomatic people forgoes
 _OVERWHELMING = 0.99  # win probability above which a victor may annihilate a people's last land
@@ -323,21 +324,33 @@ class _Engine:
     # ---- diplomacy ---------------------------------------------------------------------
 
     def _try_alliance(self, pid: str, time: float) -> bool:
-        """A diplomatic people may swear an alliance with a neighbour it is not fighting."""
+        """A diplomatic people may swear an alliance with a neighbour it is not fighting.
+
+        Neighbours that are at war with one of ``pid``'s other neighbours are favoured: the
+        enemy of my neighbour is my friend.
+        """
         params = self.ctx.params
+        if params.alliance_chance <= 0.0 or len(self.state.allies_of(pid)) >= _MAX_ALLIES:
+            return False
         by_land, by_sea = self._contacts(pid)
-        enemies = {o for key in self.state.wars if pid in key for o in key if o != pid}
+        neighbours = by_land | by_sea
         options: list[str] = []
         weights: list[float] = []
-        for other in sorted(by_land | by_sea):
+        for other in sorted(neighbours):
             key = pair_key(pid, other)
             last_break = self.state.last_treaty_end.get(key)
             recent = last_break is not None and time - last_break < params.truce_years
             if key in self.state.alliances or key in self.state.wars or recent:
                 continue
+            if len(self.state.allies_of(other)) >= _MAX_ALLIES:
+                continue
             options.append(other)
-            shared = any(pair_key(other, e) in self.state.wars for e in enemies)
-            weights.append(3.0 if shared else 1.0)
+            fights_a_neighbour = any(
+                pair_key(other, n) in self.state.wars
+                for n in neighbours
+                if n != other and pair_key(pid, n) not in self.state.alliances
+            )
+            weights.append(3.0 if fights_a_neighbour else 1.0)
         if not options:
             return False
         mine = self.ctx.peoples[pid].diplomacy
@@ -371,7 +384,7 @@ class _Engine:
     def _try_trade(self, pid: str, time: float) -> bool:
         """A diplomatic people may open a trade route with a neighbour (allies preferred)."""
         params = self.ctx.params
-        if len(self.state.trade_partners(pid)) >= TRADE_ROUTE_CAP:
+        if params.trade_chance <= 0.0 or len(self.state.trade_partners(pid)) >= TRADE_ROUTE_CAP:
             return False
         by_land, by_sea = self._contacts(pid)
         options: list[str] = []
@@ -447,10 +460,7 @@ class _Engine:
             for ally in self.state.allies_of(principal):
                 key = pair_key(ally, enemy)
                 if (
-                    ally == enemy
-                    or not self.state.is_alive(ally)
-                    or not self.state.is_alive(enemy)
-                    or key in self.state.wars
+                    key in self.state.wars
                     or key in self.state.alliances  # allied to both sides: stays neutral
                 ):
                     continue
@@ -548,7 +558,7 @@ class _Engine:
                 loser: self.rng.uniform(*_WAR_LOSER_CASUALTIES),
                 winner: self.rng.uniform(*_WAR_WINNER_CASUALTIES),
             }
-            land = _taking(taken)
+            land = _taking(taken) or " but take no land"
             text = f"The {_p(winner)} defeat the {_p(loser)}{land}."
         self._emit(
             time,

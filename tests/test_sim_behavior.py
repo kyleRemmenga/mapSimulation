@@ -5,8 +5,8 @@ import statistics
 
 import pytest
 
+from mapsimulation.model import Event, SimParams
 from mapsimulation.model import EventKind as K
-from mapsimulation.model import SimParams
 from mapsimulation.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
 from mapsimulation.sim.setup import assign_homes
 from mapsimulation.sim.state import SimContext, pair_key
@@ -24,6 +24,27 @@ def duel(
     attacker_aggression: float = 0.5,
     regions_each: int = 2,
 ) -> dict[str, object]:
+    """Resolve one war between two bordering peoples; return the war_ended payload."""
+    events = duel_events(
+        attacker_pop,
+        defender_pop,
+        seed,
+        params=params,
+        attacker_aggression=attacker_aggression,
+        regions_each=regions_each,
+    )
+    return dict(next(e for e in events if e.kind == K.WAR_ENDED).payload)
+
+
+def duel_events(
+    attacker_pop: float,
+    defender_pop: float,
+    seed: int,
+    *,
+    params: SimParams | None = None,
+    attacker_aggression: float = 0.5,
+    regions_each: int = 2,
+) -> list[Event]:
     """Resolve one war between two bordering peoples of the given populations."""
     a = make_people("a", aggression=attacker_aggression)
     b = make_people("b", aggression=0.5)
@@ -43,7 +64,7 @@ def duel(
     engine._resolve(  # pyright: ignore[reportPrivateUsage]
         _Scheduled(0.0, 1, "resolve", war=pair_key("a", "b"), war_started=0.0)
     )
-    return dict(engine.events[-1 if engine.events[-1].kind == K.WAR_ENDED else -2].payload)
+    return engine.events
 
 
 def attacker_win_rate(attacker_pop: float, defender_pop: float, **kwargs: object) -> float:

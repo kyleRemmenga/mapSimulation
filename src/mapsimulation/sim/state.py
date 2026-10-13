@@ -20,7 +20,8 @@ trade      actors=(a, b), payload.action "open" (both alive, not at war, not alr
            ``trade_bonus`` to both peoples' capacity (at most TRADE_ROUTE_CAP routes count).
 war_declared (also) rejected between trading peoples: close the route first;
            rejected between allies: the treaty must be broken first;
-           optional payload.intervention (bool) / payload.on_behalf_of (people id)
+           optional payload.intervention (bool) / payload.on_behalf_of (people id); these
+           two are informational labels and are not checked against the alliances
 war_ended  actors=(aggressor, defender), payload: outcome ("attacker_victory",
            "defender_victory", "stalemate"), winner/loser (people ids, null on
            stalemate), regions_taken [region ids], casualties {people: fraction}

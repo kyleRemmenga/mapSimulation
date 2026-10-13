@@ -2,8 +2,10 @@
 
 import random
 
+import numpy as np
 import pytest
 
+from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import Event, EventKind, SimParams
 from mapsimulation.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
 from mapsimulation.sim.setup import assign_homes
@@ -12,6 +14,7 @@ from sim_helpers import make_ctx, make_event, make_event_with, make_people
 from test_sim_engine import check_history
 
 K = EventKind
+PLAINS = int(Terrain.PLAINS)
 
 
 def trio(**params: object) -> SimContext:
@@ -200,25 +203,134 @@ def test_peoples_at_war_or_already_allied_or_freshly_split_do_not_ally() -> None
     del c
 
 
-def test_a_shared_enemy_draws_peoples_together() -> None:
-    peoples = tuple(make_people(pid, diplomacy=0.9) for pid in "abcd")
+def test_the_enemy_of_my_neighbour_is_my_friend() -> None:
+    peoples = tuple(make_people(pid, diplomacy=1.0) for pid in "abcd")
     ctx = make_ctx(
         width=30, height=10, target=30, peoples=peoples, params=SimParams(alliance_chance=1.0)
     )
-    ring = list(range(len(ctx.regions.regions)))
-    # a is adjacent to b, c; d fights c. Count who a allies with when picking between b and c.
-    a = next(r for r in ring if len(ctx.regions.neighbors[r]) >= 2)
-    b, c = sorted(ctx.regions.neighbors[a])[:2]
-    d = next(r for r in sorted(ctx.regions.neighbors[c]) if r not in (a, b))
-    picks = {"b": 0, "c": 0}
-    for seed in range(400):
+    hub = next(r for r in range(len(ctx.regions.regions)) if len(ctx.regions.neighbors[r]) >= 3)
+    b, c, d = sorted(ctx.regions.neighbors[hub])[:3]
+    picks = {"b": 0, "c": 0, "d": 0}
+    for seed in range(600):
         engine = engine_for(ctx, seed)
-        found(engine.state, a=a, b=b, c=c, d=d)
-        engine.state.apply(make_event(K.WAR_DECLARED, ("a", "d"), time=1.0))  # a and c share d
-        engine.state.apply(make_event(K.WAR_DECLARED, ("c", "d"), time=1.0))
+        found(engine.state, a=hub, b=b, c=c, d=d)
+        engine.state.apply(make_event(K.WAR_DECLARED, ("c", "d"), time=1.0))  # a is at peace
+        assert not engine.state.at_war("a")  # the state the engine can actually be in
         if engine._try_alliance("a", 2.0):  # pyright: ignore[reportPrivateUsage]
             picks[engine.events[-1].actors[1]] += 1
-    assert picks["c"] > 1.8 * picks["b"]  # weight 3 : 1 -> about 3x
+    assert picks["b"] > 0
+    assert picks["c"] + picks["d"] > 3.5 * picks["b"]  # weight 3 each vs 1 -> about 6x
+
+
+def test_allies_are_capped_per_people() -> None:
+    peoples = tuple(make_people(pid, diplomacy=1.0) for pid in "abcde")
+    ctx = make_ctx(
+        width=30, height=10, target=30, peoples=peoples, params=SimParams(alliance_chance=1.0)
+    )
+    hub = next(r for r in range(len(ctx.regions.regions)) if len(ctx.regions.neighbors[r]) >= 4)
+    around = sorted(ctx.regions.neighbors[hub])[:4]
+    engine = engine_for(ctx)
+    found(engine.state, a=hub, b=around[0], c=around[1], d=around[2], e=around[3])
+    for partner in "bcd":
+        engine.state.apply(make_event(K.ALLIANCE, ("a", partner), time=1.0))
+    assert not engine._try_alliance("a", 2.0)  # pyright: ignore[reportPrivateUsage]  # a is full
+
+
+def test_a_candidate_who_already_has_three_allies_is_not_approached() -> None:
+    peoples = tuple(make_people(pid, diplomacy=1.0) for pid in "abcde")
+    ctx = make_ctx(
+        width=120, height=3, target=36, peoples=peoples, params=SimParams(alliance_chance=1.0)
+    )
+    leaf = next(r for r, ns in enumerate(ctx.regions.neighbors) if len(ns) == 1)
+    (only_neighbour,) = ctx.regions.neighbors[leaf]
+    spare = [r for r in range(len(ctx.regions.regions)) if r not in (leaf, only_neighbour)]
+
+    def build(extra_allies: bool) -> _Engine:
+        engine = engine_for(ctx)
+        found(engine.state, a=only_neighbour, b=leaf, c=spare[0], d=spare[1], e=spare[2])
+        if extra_allies:  # `a` (the leaf's only neighbour) is allied with c, d and e already
+            for partner in "cde":
+                engine.state.apply(make_event(K.ALLIANCE, ("a", partner), time=1.0))
+        return engine
+
+    assert build(extra_allies=False)._try_alliance("b", 2.0)  # pyright: ignore[reportPrivateUsage]
+    assert not build(extra_allies=True)._try_alliance("b", 2.0)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_partners_diplomacy_matters_too() -> None:
+    ctx = make_ctx(
+        width=30,
+        height=10,
+        target=30,
+        peoples=(make_people("a", diplomacy=1.0), make_people("b", diplomacy=0.0)),
+        params=SimParams(alliance_chance=1.0),
+    )
+    a, b = (r for r in neighbours_pair(ctx))
+    hits = 0
+    for seed in range(1000):
+        engine = engine_for(ctx, seed)
+        found(engine.state, a=a, b=b)
+        hits += engine._try_alliance("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+    assert 0.42 < hits / 1000 < 0.58  # (1.0 + 0.0) / 2
+
+
+def neighbours_pair(ctx: SimContext) -> tuple[int, int]:
+    a = next(r for r, ns in enumerate(ctx.regions.neighbors) if ns)
+    return a, sorted(ctx.regions.neighbors[a])[0]
+
+
+def test_peoples_across_a_sea_link_can_ally() -> None:
+    cells = np.zeros((10, 24), dtype=np.uint8)
+    cells[:, :10] = PLAINS
+    cells[:, 14:] = PLAINS
+    ctx = make_ctx(
+        cells,
+        target=100,
+        params=SimParams(alliance_chance=1.0),
+        peoples=(make_people("a", diplomacy=1.0), make_people("b", diplomacy=1.0)),
+    )
+    assert ctx.sea[0] == frozenset({1})
+    engine = engine_for(ctx)
+    found(engine.state, a=0, b=1)
+    assert not ctx.regions.neighbors[0]  # no land contact: only the sea link
+    assert engine._try_alliance("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_an_alliance_lasts_at_least_a_year_even_on_a_tiny_draw(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = trio(alliance_chance=1.0)
+    a, b, c = neighbours_abc(ctx)
+    engine = engine_for(ctx)
+    found(engine.state, a=a, b=b, c=c)
+
+    def no_wait(rate: float) -> float:
+        return 0.0
+
+    monkeypatch.setattr(engine.rng, "expovariate", no_wait)
+    assert engine._try_alliance("a", 5.0)  # pyright: ignore[reportPrivateUsage]
+    assert engine.queue[0].time == 6.0
+
+
+def test_switched_off_diplomacy_draws_no_random_numbers() -> None:
+    ctx = trio(alliance_chance=0.0, trade_chance=0.0)
+    a, b, c = neighbours_abc(ctx)
+    engine = engine_for(ctx)
+    found(engine.state, a=a, b=b, c=c)
+    before = engine.rng.getstate()
+    assert not engine._try_alliance("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+    assert not engine._try_trade("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+    assert engine.rng.getstate() == before
+
+
+def test_the_snapshot_distinguishes_states_that_differ_only_in_alliances() -> None:
+    allied = fresh()
+    plain = fresh()
+    allied.apply(make_event(K.ALLIANCE, ("a", "b"), time=0.0))
+    plain.apply(make_event(K.NOTE, time=0.0))  # same clock, same everything else
+    assert allied.now == plain.now
+    assert allied.last_treaty_end == plain.last_treaty_end
+    assert allied.snapshot() != plain.snapshot()
 
 
 # ---- engine: lapse and betrayal ----------------------------

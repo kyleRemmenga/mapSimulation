@@ -51,7 +51,7 @@ def reference_run() -> SimResult:
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "6580aa9af1efec05909699fa72df50586390e1e2e949e297f3cfcedca56769b9"
+GOLDEN = "70cbb6ebd32e3b97579d4848314e1f5ce9335b190af61ea78d0f815a71a37935"
 
 
 def test_reference_history_is_pinned() -> None:
@@ -377,3 +377,14 @@ def test_invariants_on_worlds_with_water(w: int, h: int, map_seed: int, seed: in
     homes = assign_homes(peoples, ctx, random.Random(seed))
     result = simulate(ctx, homes, rng=random.Random(seed), start=0.0, end=300.0)
     check_history(ctx, result, 0.0, 300.0)
+
+
+def test_a_win_that_takes_no_land_says_so_in_the_log() -> None:
+    from test_sim_behavior import duel_events
+
+    params = SimParams(stalemate_chance=0.0)
+    texts = [e.text for e in duel_events(600, 500, 3, params=params, regions_each=1)]
+    ended = next(t for t in texts if "defeat" in t)
+    assert ended.endswith("but take no land.")
+    land = [e.text for e in duel_events(50_000, 400, 3, params=params, regions_each=3)]
+    assert any("taking {region:" in t for t in land)
