@@ -1,0 +1,178 @@
+"""Data model: peoples, events, and project configuration.
+
+All types are immutable, validated pydantic dataclasses (``extra="forbid"`` so typos
+in hand-edited JSON are caught, and ``strict`` so ``true`` never silently becomes ``1``).
+Derived data (terrain grid, regions, per-people logs) is *not* stored: it is recomputed
+from the map image, the config, and the event list, so DM edits can never leave a stale
+copy behind.
+
+``Event.payload`` is a plain dict for convenience; treat it as read-only and build a
+new ``Event`` (``dataclasses.replace``) to change one.
+"""
+
+import math
+import unicodedata
+from enum import StrEnum
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PlainSerializer,
+    StringConstraints,
+    model_validator,
+)
+from pydantic.dataclasses import dataclass
+
+from mapsimulation.mapgrid import DEFAULT_MAX_DIMENSION, MAX_DIMENSION_LIMIT, Terrain
+from mapsimulation.regions import DEFAULT_TARGET_CELLS
+
+MAX_ACTORS = 64
+MAX_TERRAIN_OVERRIDES = 200_000
+_STRICT_SHAPE = ConfigDict(extra="forbid", strict=True)
+
+
+def _no_control(value: str) -> str:
+    """Reject control/format characters (NUL, bidi overrides, ...)."""
+    if any(unicodedata.category(c) in {"Cc", "Cf"} for c in value):
+        msg = "control or formatting characters are not allowed"
+        raise ValueError(msg)
+    return value
+
+
+def _no_control_except_whitespace(value: str) -> str:
+    return _no_control(value.replace("\n", " ").replace("\t", " "))
+
+
+def _finite_payload(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """Reject NaN/inf anywhere in a payload: JSON cannot represent them faithfully."""
+    stack: list[JsonValue] = list(payload.values())
+    while stack:
+        value = stack.pop()
+        if isinstance(value, float) and not math.isfinite(value):
+            msg = "payload contains a non-finite number"
+            raise ValueError(msg)
+        if isinstance(value, list):
+            stack.extend(value)
+        elif isinstance(value, dict):
+            stack.extend(value.values())
+    return payload
+
+
+SLUG = r"^[a-z0-9][a-z0-9_-]{0,31}$"
+PeopleId = Annotated[str, StringConstraints(pattern=SLUG)]
+EventId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,40}$")]
+Color = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
+Trait = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+Year = Annotated[float, Field(allow_inf_nan=False, ge=-1e12, le=1e12)]
+Name = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
+    AfterValidator(_no_control),
+]
+LogText = Annotated[
+    str, StringConstraints(max_length=2000), AfterValidator(_no_control_except_whitespace)
+]
+Payload = Annotated[dict[str, JsonValue], AfterValidator(_finite_payload)]
+
+
+def _terrain_in(value: object) -> object:
+    if isinstance(value, str):
+        try:
+            return Terrain[value.upper()]
+        except KeyError as exc:
+            msg = f"unknown terrain {value!r}"
+            raise ValueError(msg) from exc
+    return value
+
+
+def _terrain_out(terrain: Terrain) -> str:
+    return terrain.name.lower()
+
+
+# Terrain serialized by name ("forest") so hand-edited JSON stays readable.
+TerrainName = Annotated[
+    Terrain, BeforeValidator(_terrain_in), PlainSerializer(_terrain_out, return_type=str)
+]
+
+
+class EventKind(StrEnum):
+    FOUNDING = "founding"
+    EXPANSION = "expansion"
+    WAR_DECLARED = "war_declared"
+    WAR_ENDED = "war_ended"
+    ALLIANCE = "alliance"
+    TREATY_BROKEN = "treaty_broken"
+    TRADE = "trade"
+    DISASTER = "disaster"
+    COLLAPSE = "collapse"
+    EXTINCTION = "extinction"
+    NOTE = "note"  # free-form DM entry
+
+
+@dataclass(frozen=True, config=_STRICT_SHAPE)
+class People:
+    """A faction/people. ``home_region`` is the region id where it starts, if the DM chose one."""
+
+    id: PeopleId
+    name: Name
+    color: Color = "#888888"
+    aggression: Trait = 0.5
+    expansionism: Trait = 0.5
+    diplomacy: Trait = 0.5
+    home_region: Annotated[int, Field(ge=0)] | None = None
+    origin: Literal["dm", "generated"] = "dm"
+
+
+@dataclass(frozen=True, config=_STRICT_SHAPE)
+class Event:
+    """One entry in the world's history. ``text`` is the human-readable (editable) log line."""
+
+    id: EventId
+    time: Year
+    kind: EventKind
+    actors: Annotated[tuple[PeopleId, ...], Field(max_length=MAX_ACTORS)] = ()
+    region: Annotated[int, Field(ge=0)] | None = None
+    text: LogText = ""
+    payload: Payload = Field(default_factory=dict[str, JsonValue])
+    pinned: bool = False
+    source: Literal["sim", "dm"] = "sim"
+
+    @model_validator(mode="after")
+    def _distinct_actors(self) -> Self:
+        if len(set(self.actors)) != len(self.actors):
+            msg = "actors must be distinct"
+            raise ValueError(msg)
+        return self
+
+
+@dataclass(frozen=True, config=_STRICT_SHAPE)
+class TerrainOverride:
+    """A DM correction to auto-detected terrain at cell ``(x, y)``."""
+
+    x: Annotated[int, Field(ge=0)]
+    y: Annotated[int, Field(ge=0)]
+    terrain: TerrainName
+
+
+@dataclass(frozen=True, config=_STRICT_SHAPE)
+class ProjectConfig:
+    name: Name
+    seed: Annotated[int, Field(ge=0, lt=2**63)] = 0
+    max_dimension: Annotated[int, Field(ge=1, le=MAX_DIMENSION_LIMIT)] = DEFAULT_MAX_DIMENSION
+    target_cells_per_region: Annotated[int, Field(ge=1, le=10**6)] = DEFAULT_TARGET_CELLS
+    start_year: Year = 0.0
+    end_year: Year = 1000.0
+    terrain_overrides: Annotated[
+        tuple[TerrainOverride, ...], Field(max_length=MAX_TERRAIN_OVERRIDES)
+    ] = ()
+
+    @model_validator(mode="after")
+    def _years_ordered(self) -> Self:
+        if self.end_year <= self.start_year:
+            msg = "end_year must be greater than start_year"
+            raise ValueError(msg)
+        return self
