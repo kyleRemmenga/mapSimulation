@@ -10,7 +10,8 @@ state follows. ``apply`` uses no randomness; every event carries what it needs i
 kind       fields used
 ========== ============================================================================
 founding   actors=(people,), region=homeland, payload.population
-expansion  actors=(people,), region=newly claimed region
+expansion  actors=(people,), region=newly claimed region; optional payload.by_sea (bool)
+           and payload.from_region (the owned region the boats left from)
 war_declared  actors=(aggressor, defender)
 war_ended  actors=(aggressor, defender), payload: outcome ("attacker_victory",
            "defender_victory", "stalemate"), winner/loser (people ids, null on
@@ -32,6 +33,7 @@ from pydantic import JsonValue
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import Event, EventKind, People, SimParams
 from mapsimulation.regions import RegionMap
+from mapsimulation.sea import compute_sea_links
 
 # People supported per map cell, relative to plains.
 TERRAIN_DENSITY: dict[Terrain, float] = {
@@ -66,6 +68,8 @@ class SimContext:
     peoples: dict[str, People]
     params: SimParams
     capacity: tuple[float, ...] = field(init=False)
+    sea: tuple[frozenset[int], ...] = field(init=False)  # boat-reachable regions per region
+    reach: tuple[frozenset[int], ...] = field(init=False)  # land neighbours plus sea links
 
     def __post_init__(self) -> None:
         caps = tuple(
@@ -74,6 +78,10 @@ class SimContext:
             for r in self.regions.regions
         )
         object.__setattr__(self, "capacity", caps)
+        sea = compute_sea_links(self.regions, self.params.sea_range)
+        object.__setattr__(self, "sea", sea)
+        reach = tuple(n | s for n, s in zip(self.regions.neighbors, sea, strict=True))
+        object.__setattr__(self, "reach", reach)
 
 
 @dataclass
@@ -198,6 +206,21 @@ class WorldState:
         (pid,) = self._actors(e, 1)
         self._require_alive(pid, e)
         region = self._free_region(e)
+        by_sea = e.payload.get("by_sea", False)
+        if not isinstance(by_sea, bool):
+            msg = f"event {e.id}: by_sea must be true or false"
+            raise InvalidEventError(msg)
+        if "from_region" in e.payload:
+            origin = e.payload["from_region"]
+            if isinstance(origin, bool) or not isinstance(origin, int):
+                msg = f"event {e.id}: from_region must be a region number"
+                raise InvalidEventError(msg)
+            if not 0 <= origin < len(self.owner) or self.owner[origin] != pid:
+                msg = f"event {e.id}: {pid} does not own region {origin}"
+                raise InvalidEventError(msg)
+        elif by_sea:
+            msg = f"event {e.id}: a sea settlement needs from_region"
+            raise InvalidEventError(msg)
         self._commit(pid, e.time)
         self._assign(region, pid, e.time)
 

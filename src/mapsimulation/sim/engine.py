@@ -58,6 +58,8 @@ def _taking(taken: list[int]) -> str:
 # interval, depending on how aggressive/expansionist a people is (0.5x..1.5x).
 _MIN_ACTION_RATE = 0.5
 _MAX_STRENGTH_ODDS = 10.0
+_SEA_WAR_WEIGHT = 0.35  # a rival reachable only by boat is this much less likely a target
+_SEA_SETTLER_BASE = 0.3  # even a non-expansionist people sails at this share of the chance
 _DIPLOMACY_DAMPING = 0.8  # max share of war chance a perfectly diplomatic people forgoes
 _OVERWHELMING = 0.99  # win probability above which a victor may annihilate a people's last land
 _WAR_LOSER_CASUALTIES = (0.2, 0.5)
@@ -225,11 +227,42 @@ class _Engine:
             )
             return
 
+        if crowded and not free and self._try_sea_settlement(pid, time):
+            return
+
         war_odds = (
             params.war_chance * people.aggression * (1.0 - _DIPLOMACY_DAMPING * people.diplomacy)
         )
         if (crowded or not free) and self.rng.random() < war_odds:
             self._maybe_declare_war(pid, time)
+
+    def _try_sea_settlement(self, pid: str, time: float) -> bool:
+        """A crowded people with no free land may sail to an unclaimed coast across the water."""
+        targets: dict[int, int] = {}  # target region -> owned region the boats leave from
+        for origin in sorted(self.state.regions_of.get(pid, ())):
+            for target in sorted(self.ctx.sea[origin]):
+                if self.state.owner[target] is None:
+                    targets.setdefault(target, origin)
+        if not targets:
+            return False
+        people = self.ctx.peoples[pid]
+        chance = self.ctx.params.sea_settlement_chance * (
+            _SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.expansionism
+        )
+        if self.rng.random() >= chance:
+            return False
+        options = sorted(targets)
+        target = self.rng.choices(options, weights=[self.ctx.capacity[r] for r in options])[0]
+        origin = targets[target]
+        self._emit(
+            time,
+            EventKind.EXPANSION,
+            (pid,),
+            f"The {_p(pid)} sail from {_r(origin)} and settle {_r(target)}.",
+            region=target,
+            payload={"by_sea": True, "from_region": origin},
+        )
+        return True
 
     def _free_neighbors(self, pid: str) -> list[int]:
         neighbors = self.ctx.regions.neighbors
@@ -241,38 +274,45 @@ class _Engine:
         }
         return sorted(found)
 
-    def _rival_peoples(self, pid: str, time: float) -> list[str]:
-        neighbors = self.ctx.regions.neighbors
+    def _rival_peoples(self, pid: str, time: float) -> dict[str, bool]:
+        """Peoples ``pid`` could attack now, mapped to whether contact is by sea only."""
         truce = self.ctx.params.truce_years
-        rivals: set[str] = set()
+        by_land: set[str] = set()
+        by_sea: set[str] = set()
         for r in self.state.regions_of.get(pid, ()):
-            for n in neighbors[r]:
-                other = self.state.owner[n]
-                if other is None or other == pid or self.state.at_war(other):
-                    continue
-                last = self.state.last_war_end.get(pair_key(pid, other))
-                if last is None or time - last >= truce:
-                    rivals.add(other)
-        return sorted(rivals)
+            for contacts, found in (
+                (self.ctx.regions.neighbors[r], by_land),
+                (self.ctx.sea[r], by_sea),
+            ):
+                for n in contacts:
+                    other = self.state.owner[n]
+                    if other is None or other == pid or self.state.at_war(other):
+                        continue
+                    last = self.state.last_war_end.get(pair_key(pid, other))
+                    if last is None or time - last >= truce:
+                        found.add(other)
+        return {other: other not in by_land for other in sorted(by_land | by_sea)}
 
     def _maybe_declare_war(self, pid: str, time: float) -> None:
         rivals = self._rival_peoples(pid, time)
         if not rivals:
             return
         mine = self._strength(pid, time, defending=False)
-        weights = [
-            min(
-                _MAX_STRENGTH_ODDS,
-                max(1.0 / _MAX_STRENGTH_ODDS, mine / self._strength(r, time, defending=True)),
-            )
-            for r in rivals
-        ]
-        target = self.rng.choices(rivals, weights=weights)[0]
+        candidates = list(rivals)
+        weights: list[float] = []
+        for rival in candidates:
+            odds = mine / self._strength(rival, time, defending=True)
+            weight = min(_MAX_STRENGTH_ODDS, max(1.0 / _MAX_STRENGTH_ODDS, odds))
+            weights.append(weight * (_SEA_WAR_WEIGHT if rivals[rival] else 1.0))
+        target = self.rng.choices(candidates, weights=weights)[0]
+        naval = rivals[target]
+        how = " across the sea" if naval else ""
         self._emit(
             time,
             EventKind.WAR_DECLARED,
             (pid, target),
-            f"The {_p(pid)} declare war on the {_p(target)}.",
+            f"The {_p(pid)} declare war on the {_p(target)}{how}.",
+            payload={"by_sea": True} if naval else None,
         )
         duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
         self._push(time + duration, "resolve", war=pair_key(pid, target), war_started=time)
@@ -346,7 +386,7 @@ class _Engine:
         count = max(1, math.ceil(fraction * len(owned)))
         if p_win < _OVERWHELMING:
             count = min(count, len(owned) - 1)
-        neighbors = self.ctx.regions.neighbors
+        neighbors = self.ctx.reach  # land borders and sea links both count as 'bordering'
         held = set(self.state.regions_of.get(winner, ()))
         remaining = set(owned)
         border = [r for r in owned if neighbors[r] & held]
