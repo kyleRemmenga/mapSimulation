@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from mapsimulation.edit import (
@@ -462,6 +462,7 @@ def test_edited_projects_stay_valid_under_save_and_load(tmp_path: Path) -> None:
 
 
 @settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@example(pick=474, op=0, n_pinned=3)  # once crashed: a landless people awaiting a pinned extinction
 @given(st.integers(0, 10**6), st.integers(0, 3), st.integers(1, 3))
 def test_random_edits_never_corrupt_history_or_lose_pinned_events(
     pick: int, op: int, n_pinned: int
@@ -909,3 +910,35 @@ def test_engine_ids_never_collide_with_ids_kept_inside_warning_notes() -> None:
     assert fresh
     assert min(fresh) > 999990  # ids continue past the highest id in use, including inside notes
     assert_consistent(q)
+
+
+def test_a_landless_people_awaiting_a_pinned_extinction_does_not_crash_the_engine() -> None:
+    import random
+
+    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+
+    p = quiet()
+    victim = pids(p)[0]
+    ctx = SimContext(p.region_map(), {x.id: x for x in p.peoples}, p.config.sim)
+    engine = _Engine(ctx, random.Random(0), 0.0, 100.0)
+    engine.state.apply(make_event(K.FOUNDING, (victim,), region=0, population=500))
+    ruin = Event(
+        id="ruin",
+        time=1.0,
+        kind=K.DISASTER,
+        actors=(victim,),
+        region=0,
+        payload={
+            "type": "flood",
+            "severity": 0.9,
+            "regions": [0],
+            "casualties": {},
+            "lost_regions": [0],
+        },  # type: ignore[arg-type]
+    )
+    engine.state.apply(ruin)
+    assert engine.state.is_alive(victim)
+    assert engine.state.capacity_of(victim) == 0.0
+    engine.pending["extinct"].add(frozenset((victim,)))
+    engine._act(victim, 2.0)  # pyright: ignore[reportPrivateUsage]
+    assert engine.events == []  # nothing to decide; the pinned extinction will end it

@@ -471,6 +471,8 @@ class _Engine:
         params = self.ctx.params
         people = self.ctx.peoples[pid]
         capacity = self.state.capacity_of(pid)
+        if capacity <= 0.0:
+            return  # landless but alive: only a pinned extinction is pending, so nothing to decide
         pressure = self.state.population_at(pid, time) / capacity
         crowded = pressure >= params.expansion_threshold
         free = self._free_neighbors(pid)
