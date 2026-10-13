@@ -40,6 +40,7 @@ def simulate_project(project: Project) -> Project:
     if config.end_year - config.start_year > MAX_SPAN_YEARS:
         msg = f"simulated span is limited to {MAX_SPAN_YEARS:,} years"
         raise ProjectError(msg)
+    project.validate_references()  # DM-chosen homelands must exist on the current layout
     regions = project.region_map()
     ctx = SimContext(regions, {p.id: p for p in project.peoples}, config.sim)
     seed = config.seed
@@ -51,4 +52,4 @@ def simulate_project(project: Project) -> Project:
         start=config.start_year,
         end=config.end_year,
     )
-    return replace(project, events=result.events)
+    return replace(project, events=result.events, layout=regions.fingerprint())

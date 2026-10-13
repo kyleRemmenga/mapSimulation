@@ -48,8 +48,11 @@ def render_text(text: str, *, peoples: Mapping[str, str], regions: Sequence[str]
 def render_events(project: Project, events: Sequence[Event] | None = None) -> tuple[str, ...]:
     """Display text for each event (default: all of the project's, in stored order)."""
     chosen = project.events if events is None else events
-    # Resolving region names costs a region-map build; skip it when no text needs them.
+    # Resolving region names costs a region-map build; skip it when no text needs them. If the
+    # layout changed since the history was written, region numbers no longer point at the same
+    # places, so show plain numbers rather than the wrong names.
     needs_regions = any("{region:" in e.text for e in chosen)
-    names = project.region_names() if needs_regions else ()
+    trustworthy = needs_regions and project.layout_status() != "changed"
+    names = project.region_names() if trustworthy else ()
     peoples = {p.id: p.name for p in project.peoples}
     return tuple(render_text(e.text, peoples=peoples, regions=names) for e in chosen)

@@ -2,7 +2,7 @@
 
 Layout (fixed names; nothing from a project's contents ever becomes a path)::
 
-    <dir>/project.json              schema_version, map_file, config, peoples, events
+    <dir>/project.json              schema_version, map_file, config, peoples, events, layout
     <dir>/map-<sha256[:12]>.<ext>   the original uploaded image (png/jpg/webp/gif/bmp)
 
 ``project.json`` is the single commit point. The map is content-addressed and written
@@ -47,6 +47,7 @@ MAX_EVENTS = 200_000
 _EXTENSIONS = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp", "GIF": "gif", "BMP": "bmp"}
 _MAP_PATTERN = r"^map-[0-9a-f]{12}\.(png|jpg|webp|gif|bmp)$"
 MapFile = Annotated[str, StringConstraints(pattern=_MAP_PATTERN)]
+LayoutFingerprint = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
 
 # version -> function upgrading a parsed document from that version to the next.
 # Empty while only schema 1 exists; add ``1: _migrate_1_to_2`` etc. when the format changes.
@@ -60,6 +61,7 @@ class _ProjectFile:
     config: ProjectConfig
     peoples: Annotated[tuple[People, ...], Field(max_length=MAX_PEOPLES)]
     events: Annotated[tuple[Event, ...], Field(max_length=MAX_EVENTS)]
+    layout: LayoutFingerprint | None = None
 
 
 _ADAPTER = TypeAdapter(_ProjectFile)
@@ -81,7 +83,7 @@ def save_project(project: Project, directory: Path) -> None:
     digest = hashlib.sha256(project.map_bytes).hexdigest()[:12]
     map_file = f"map-{digest}.{_extension_for(project.map_bytes)}"
     document = _ProjectFile(
-        SCHEMA_VERSION, map_file, project.config, project.peoples, project.events
+        SCHEMA_VERSION, map_file, project.config, project.peoples, project.events, project.layout
     )
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -127,6 +129,7 @@ def load_project(directory: Path) -> Project:
             map_bytes=map_bytes,
             peoples=document.peoples,
             events=document.events,
+            layout=document.layout,
         )
     except ValueError as exc:  # includes ProjectError
         raise ProjectError(str(exc)[:500]) from exc

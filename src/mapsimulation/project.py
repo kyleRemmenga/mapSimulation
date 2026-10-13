@@ -1,19 +1,27 @@
 """A DM's project: map image + config + peoples + history events.
 
+Region ids are only meaningful relative to one region layout, so a project that stores ids
+(events, chosen homelands) also stores that layout's fingerprint in ``layout`` and can say
+whether it still matches (``layout_status``). Changes that affect the layout go through
+``modified()``, which refuses to silently orphan the history.
+
 Invariants enforced on construction: unique people ids, unique event ids, every event
 actor exists. Region references (``home_region``, ``Event.region``) depend on the
 generated map, so they are checked by ``region_map()`` rather than at construction.
 """
 
+import re
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
 from mapsimulation.mapgrid import MapImageError, TerrainGrid, grid_from_image_bytes
-from mapsimulation.model import Event, People, ProjectConfig, RegionName
+from mapsimulation.model import Event, EventKind, People, ProjectConfig, RegionName
 from mapsimulation.names import anchor_for, orphaned, resolve_names, resolve_region
 from mapsimulation.regions import RegionMap, build_regions
+
+LayoutStatus = Literal["not-applicable", "unverified", "ok", "changed"]
 
 
 class ProjectError(ValueError):
@@ -26,6 +34,7 @@ class Project:
     map_bytes: bytes
     peoples: tuple[People, ...] = ()
     events: tuple[Event, ...] = ()
+    layout: str | None = None  # fingerprint of the layout that stored region ids refer to
     # Memoised derived data. The project is immutable, so these never go stale; ``replace()``
     # creates a fresh (empty) cache for the new project.
     _derived: dict[str, Any] = field(
@@ -37,6 +46,9 @@ class Project:
         object.__setattr__(self, "peoples", tuple(self.peoples))
         object.__setattr__(self, "events", tuple(self.events))
         object.__setattr__(self, "map_bytes", bytes(self.map_bytes))
+        if self.layout is not None and not re.fullmatch(r"[0-9a-f]{16}", self.layout):
+            msg = "layout must be a 16-character hex fingerprint"
+            raise ProjectError(msg)
         people_ids = [p.id for p in self.peoples]
         if len(set(people_ids)) != len(people_ids):
             msg = "duplicate people ids"
@@ -87,12 +99,43 @@ class Project:
         return regions
 
     def _build_region_map(self) -> RegionMap:
-        regions = build_regions(
+        return build_regions(
             self.terrain_grid(),
             seed=self.config.seed,
             target_cells_per_region=self.config.target_cells_per_region,
         )
-        count = len(regions.regions)
+
+    # ---- layout safety --------------------------------------------------------------------
+
+    def has_region_references(self) -> bool:
+        """Does anything in the project store a region id (so a layout change would matter)?"""
+        return any(p.home_region is not None for p in self.peoples) or any(
+            e.region is not None or e.kind != EventKind.NOTE for e in self.events
+        )
+
+    def layout_status(self) -> LayoutStatus:
+        """How stored region ids relate to the map as it is now.
+
+        ``"not-applicable"``: no ids are stored.  ``"unverified"``: ids are stored but no
+        fingerprint was recorded, so they cannot be checked.  ``"ok"``: the layout is the one
+        the ids were created against.  ``"changed"``: it is not; the ids no longer apply.
+        """
+        if not self.has_region_references():
+            return "not-applicable"
+        if self.layout is None:
+            return "unverified"
+        return "ok" if self.region_map().fingerprint() == self.layout else "changed"
+
+    def validate_references(self) -> None:
+        """Raise ``ProjectError`` unless every stored region id is usable on the current map."""
+        if self.layout_status() == "changed":
+            msg = (
+                "the map layout changed since this project's regions were recorded "
+                "(map, seed, region size or terrain corrections were edited); region numbers "
+                "no longer apply. Restore the old settings or discard the history."
+            )
+            raise ProjectError(msg)
+        count = len(self.region_map().regions)
         for people in self.peoples:
             if people.home_region is not None and people.home_region >= count:
                 msg = f"people {people.id} has home_region {people.home_region} (map has {count})"
@@ -101,7 +144,64 @@ class Project:
             if event.region is not None and event.region >= count:
                 msg = f"event {event.id} has region {event.region} (map has {count})"
                 raise ProjectError(msg)
-        return regions
+
+    def modified(
+        self,
+        *,
+        config: ProjectConfig | None = None,
+        map_bytes: bytes | None = None,
+        discard_history: bool = False,
+    ) -> "Project":
+        """Return the project with a new config and/or map, guarding the stored history.
+
+        If the change leaves the region layout identical (e.g. only sim parameters, years or
+        names changed, or a terrain tweak that moves no border) the history is kept. If it
+        would change the layout while region ids are stored, this raises ``ProjectError``
+        unless ``discard_history=True``, which drops events and chosen homelands (their ids
+        would be meaningless) and forgets the fingerprint.
+        """
+        new_config = config or self.config
+        new_map = self.map_bytes if map_bytes is None else map_bytes
+        candidate = replace(self, config=new_config, map_bytes=new_map)
+        if not self.has_region_references() or not _layout_inputs_differ(self, candidate):
+            return candidate
+        if candidate.region_map().fingerprint() == self.region_map().fingerprint():
+            return candidate
+        if not discard_history:
+            msg = (
+                "this change would alter the region layout and orphan the existing history "
+                "and homelands; pass discard_history=True to drop them"
+            )
+            raise ProjectError(msg)
+        return replace(
+            candidate,
+            events=(),
+            layout=None,
+            peoples=tuple(replace(p, home_region=None) for p in self.peoples),
+        )
+
+    def clear_history(self) -> "Project":
+        """Drop all events (keeps peoples, their chosen homelands, and the layout record)."""
+        return replace(self, events=(), layout=self.layout if self._homes_chosen() else None)
+
+    def choose_homeland(self, people_id: str, region: int) -> "Project":
+        """Set a people's homeland, recording the layout the region id refers to."""
+        regions = self.region_map()
+        if not 0 <= region < len(regions.regions):
+            msg = f"region {region} does not exist (map has {len(regions.regions)})"
+            raise ProjectError(msg)
+        if people_id not in {p.id for p in self.peoples}:
+            msg = f"unknown people {people_id!r}"
+            raise ProjectError(msg)
+        if self.layout_status() == "changed":
+            self.validate_references()  # raises with the explanation
+        peoples = tuple(
+            replace(p, home_region=region) if p.id == people_id else p for p in self.peoples
+        )
+        return replace(self, peoples=peoples, layout=self.layout or regions.fingerprint())
+
+    def _homes_chosen(self) -> bool:
+        return any(p.home_region is not None for p in self.peoples)
 
     # ---- names (DM-editable; the project is immutable, so edits return a new Project) ------
 
@@ -185,3 +285,19 @@ def _entry(x: int, y: int, name: str) -> RegionName:
         return RegionName(x=x, y=y, name=name)
     except ValueError as exc:  # pydantic's ValidationError: empty name, control characters, ...
         raise ProjectError(str(exc)[:300]) from exc
+
+
+def _layout_inputs_differ(a: Project, b: Project) -> bool:
+    """Could ``b``'s region layout differ from ``a``'s? (Cheap, conservative check.)"""
+
+    def inputs(p: Project) -> tuple[object, ...]:
+        c = p.config
+        return (
+            p.map_bytes,
+            c.seed,
+            c.target_cells_per_region,
+            c.max_dimension,
+            c.terrain_overrides,
+        )
+
+    return inputs(a) != inputs(b)

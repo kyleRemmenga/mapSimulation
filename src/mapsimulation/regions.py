@@ -22,6 +22,7 @@ Behaviors worth knowing:
 
 from __future__ import annotations
 
+import hashlib
 import heapq
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -89,6 +90,16 @@ class RegionMap:
     @property
     def height(self) -> int:
         return int(self.labels.shape[0])
+
+    def fingerprint(self) -> str:
+        """Short hash identifying this exact region layout (which cell belongs to which id).
+
+        Region ids only mean something relative to a layout. Anything that stores ids (events,
+        homelands) should store this too, so it can tell when the ids no longer apply.
+        """
+        digest = hashlib.sha256(f"{self.height}x{self.width}:".encode())
+        digest.update(self.labels.tobytes())
+        return digest.hexdigest()[:16]
 
     def region_at(self, x: int, y: int) -> Region | None:
         """Region containing cell ``(x, y)``, or ``None`` for water."""

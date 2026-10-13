@@ -447,13 +447,15 @@ def test_terrain_grid_applies_overrides_and_region_map_validates() -> None:
     assert regions.region_at(0, 0) is None
 
 
-def test_region_map_rejects_out_of_range_references() -> None:
+def test_validate_references_rejects_out_of_range_ids() -> None:
     with pytest.raises(ProjectError, match="home_region"):
-        make_project(peoples=(People(id="a", name="A", home_region=999),), events=()).region_map()
+        make_project(
+            peoples=(People(id="a", name="A", home_region=999),), events=()
+        ).validate_references()
     with pytest.raises(ProjectError, match="region 999"):
         make_project(
             peoples=(), events=(Event(id="e", time=0, kind=EventKind.NOTE, region=999),)
-        ).region_map()
+        ).validate_references()
 
 
 def test_undecodable_map_is_a_project_error() -> None:
