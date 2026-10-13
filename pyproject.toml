@@ -36,6 +36,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "PT", "RUF", "N", "S", "PE
 "tests/**" = ["S101", "S311"]
 "src/mapsimulation/sim/**" = ["S311"]  # seeded simulation RNG, not cryptography
 "src/mapsimulation/names.py" = ["S311"]  # seeded name generation, not cryptography
+"src/mapsimulation/edit.py" = ["S311"]  # seeded re-simulation, not cryptography
 
 [tool.pyright]
 include = ["src", "tests"]

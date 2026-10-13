@@ -21,16 +21,19 @@ Engine event ids are ``e000001``, ``e000002``, ... in emission order.
 import heapq
 import math
 import random
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_ACTORS, Event, EventKind, People
 from mapsimulation.sim.state import (
     MAX_POPULATION,
     TRADE_ROUTE_CAP,
+    InvalidEventError,
     SimContext,
     WorldState,
     pair_key,
@@ -108,10 +111,13 @@ _STALEMATE_CASUALTIES = (0.05, 0.2)
 class _Scheduled:
     time: float
     seq: int
-    kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster"] = field(compare=False)
+    kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced"] = field(
+        compare=False
+    )
     people: str = field(compare=False, default="")
     war: frozenset[str] = field(compare=False, default=frozenset())
     war_started: float = field(compare=False, default=0.0)
+    event: Event | None = field(compare=False, default=None)
 
 
 @dataclass(frozen=True)
@@ -169,6 +175,15 @@ class _Engine:
         self.events: list[Event] = []
         self.queue: list[_Scheduled] = []
         self.seq = 0
+        self.used_ids: set[str] = set()  # ids that must not be reused (when resuming a history)
+        self.id_counter = 0
+
+    def _next_id(self) -> str:
+        while True:
+            self.id_counter += 1
+            candidate = f"e{self.id_counter:06d}"
+            if candidate not in self.used_ids:
+                return candidate
 
     # ---- driver ------------------------------------------------------------------------
 
@@ -179,9 +194,53 @@ class _Engine:
         for pid in self.state.living():
             self._schedule_action(pid, start)
         self._schedule_disaster(start)
+        self._loop()
+        return SimResult(tuple(self.events), self.state)
+
+    def resume(
+        self,
+        state: WorldState,
+        *,
+        from_time: float,
+        reserved_ids: set[str],
+        forced: Sequence[Event],
+    ) -> SimResult:
+        """Continue a history from ``state`` at ``from_time`` (new events only are returned).
+
+        ``forced`` events are DM-pinned facts: each is applied at its own time, ahead of anything
+        the engine generates then. One that can no longer happen is not applied; a warning note
+        carrying the original event takes its place. Everything else is generated afresh from
+        ``state``: peoples' decisions, ongoing wars' endings, treaty and route lapses, disasters.
+        """
+        self.state = state
+        self.used_ids = set(reserved_ids)
+        self.id_counter = max(
+            (int(i[1:]) for i in reserved_ids if re.fullmatch(r"e\d+", i)), default=0
+        )
+        for event in forced:  # first, so they win ties on time
+            self._push(event.time, "forced", event=event)
+        for pid in state.living():
+            self._schedule_action(pid, from_time)
+        for key in sorted(state.wars, key=sorted):
+            duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
+            self._push(
+                from_time + duration, "resolve", war=key, war_started=state.wars[key].started
+            )
+        for key in sorted(state.alliances, key=sorted):
+            span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
+            self._push(from_time + span, "lapse", war=key, war_started=state.alliances[key])
+        for key in sorted(state.trade, key=sorted):
+            span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
+            self._push(from_time + span, "trade_lapse", war=key, war_started=state.trade[key])
+        self._schedule_disaster(from_time)
+        self._loop()
+        return SimResult(tuple(self.events), self.state)
+
+    def _loop(self) -> None:
         while self.queue:
             item = heapq.heappop(self.queue)
             if item.time > self.end:
+                heapq.heappush(self.queue, item)  # keep it: a pinned event out here gets a warning
                 break
             if item.kind == "act":
                 self._act(item.people, item.time)
@@ -191,21 +250,79 @@ class _Engine:
                 self._trade_lapse(item)
             elif item.kind == "disaster":
                 self._natural_disaster(item.time)
+            elif item.kind == "forced":
+                assert item.event is not None  # noqa: S101
+                self._apply_forced(item.event)
             else:
                 self._resolve(item)
-        return SimResult(tuple(self.events), self.state)
+        for item in sorted(self.queue):  # pinned events beyond the end of the simulated span
+            if item.kind == "forced" and item.event is not None:
+                self._skip_forced(item.event, "it falls after the end of the simulated period")
+
+    # ---- pinned (forced) events ---------------------------------------------------------
+
+    def _apply_forced(self, event: Event) -> None:
+        try:
+            self.state.apply(event)
+        except InvalidEventError as exc:
+            self._skip_forced(event, str(exc))
+            return
+        self.events.append(event)
+        self._after_forced(event)
+
+    def _after_forced(self, event: Event) -> None:
+        """Do what the engine would have done right after generating this kind of event."""
+        time = event.time
+        if event.kind == EventKind.FOUNDING:
+            self._schedule_action(event.actors[0], time)
+        elif event.kind == EventKind.WAR_DECLARED:
+            duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
+            key = pair_key(*event.actors)
+            self._push(time + duration, "resolve", war=key, war_started=time)
+            if not event.payload.get("intervention"):
+                self._call_allies(event.actors[0], event.actors[1], time)
+        elif event.kind == EventKind.ALLIANCE:
+            span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
+            self._push(time + span, "lapse", war=pair_key(*event.actors), war_started=time)
+        elif event.kind == EventKind.TRADE and event.payload.get("action") == "open":
+            span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
+            self._push(time + span, "trade_lapse", war=pair_key(*event.actors), war_started=time)
+        elif event.kind in (EventKind.DISASTER, EventKind.WAR_ENDED):
+            for pid in event.actors:
+                if self.state.is_alive(pid):
+                    self._dies_out(pid, time)
+
+    def _skip_forced(self, event: Event, reason: str) -> None:
+        """Replace an impossible pinned event with a visible warning that carries the original."""
+        original = TypeAdapter(Event).dump_python(event, mode="json")
+        payload: dict[str, JsonValue] = {
+            "warning": "skipped_pinned_event",
+            "reason": reason[:300],
+            "skipped_event": original,
+        }
+        shown = event.text[:400]
+        self._emit(
+            event.time,
+            EventKind.NOTE,
+            event.actors,
+            f"WARNING: pinned {event.kind.value} {event.id} could not happen ({reason[:200]}). "
+            f"It said: {shown}",
+            region=event.region,
+            payload=payload,
+        )
 
     def _push(
         self,
         time: float,
-        kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster"],
+        kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced"],
         *,
         people: str = "",
         war: frozenset[str] = frozenset(),
         war_started: float = 0.0,
+        event: Event | None = None,
     ) -> None:
         self.seq += 1
-        item = _Scheduled(time, self.seq, kind, people, war, war_started)
+        item = _Scheduled(time, self.seq, kind, people, war, war_started, event)
         heapq.heappush(self.queue, item)
 
     def _emit(
@@ -219,7 +336,7 @@ class _Engine:
         payload: dict[str, JsonValue] | None = None,
     ) -> None:
         event = Event(
-            id=f"e{len(self.events) + 1:06d}",
+            id=self._next_id(),
             time=time,
             kind=kind,
             actors=actors,

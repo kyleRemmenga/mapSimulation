@@ -1,0 +1,308 @@
+"""Editing a world's history.
+
+A history is a list of events, and the world state is whatever those events add up to, so
+changing one event can change everything after it. There are two ways to make an edit, chosen
+per edit with ``mode``:
+
+``"record"``
+    Rewrite the record only. Nothing is regenerated. The edit is allowed only if the whole
+    history still adds up afterwards (every later event still makes sense); otherwise it is
+    refused with the first thing that breaks. Use it for text, pinning, and small corrections.
+
+``"resimulate"``
+    Make the edit canon and let the future follow from it. Everything *before* the edit is kept
+    exactly. Simulated events *after* it are discarded and generated afresh from the state at
+    that moment. Events the DM pinned (or wrote) after the edit are kept as fixed facts and
+    re-applied at their own times. If one of them can no longer happen, because earlier
+    changes made it impossible, it is **not** applied and **not** dropped: a visible warning
+    note takes its place (and is also returned in ``EditResult.warnings``), carrying the
+    original event, which is retried automatically on the next re-simulation.
+
+Any event the DM edits or adds is *pinned* and marked as the DM's (``source="dm"``), unless the
+edit says otherwise (``{"pinned": False}``). Pinned events are what later re-simulations treat as
+canon. Deleting an event removes it and regenerates what follows, but cannot forbid something
+similar from happening again; pin an alternative event if you need a specific outcome.
+
+Everything is deterministic: the same project and edit always give the same result.
+"""
+
+import json
+import random
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, replace
+from typing import Literal
+
+from pydantic import TypeAdapter, ValidationError
+
+from mapsimulation.model import Event, EventKind
+from mapsimulation.project import Project, ProjectError
+from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, replay
+
+Mode = Literal["record", "resimulate"]
+
+EDITABLE_FIELDS = frozenset({"text", "time", "kind", "actors", "region", "payload", "pinned"})
+_WARNING_KEY = "skipped_pinned_event"
+_EVENT = TypeAdapter(Event)
+
+
+class EditConflictError(ProjectError):
+    """The edit cannot be made: it contradicts the history around it."""
+
+
+@dataclass(frozen=True)
+class EditWarning:
+    """A pinned event that could not happen after an edit (kept inside a note in the log)."""
+
+    event_id: str
+    kind: EventKind
+    time: float
+    reason: str
+    note_id: str
+
+
+@dataclass(frozen=True)
+class EditResult:
+    project: Project
+    warnings: tuple[EditWarning, ...] = ()
+
+
+# ---- public operations ------------------------------------------------------------------------
+
+
+def edit_event(
+    project: Project, event_id: str, patch: Mapping[str, object], *, mode: Mode = "resimulate"
+) -> EditResult:
+    """Change fields of an existing event (see ``EDITABLE_FIELDS``) and pin it as the DM's."""
+    old = _find(project, event_id)
+    unknown = set(patch) - EDITABLE_FIELDS
+    if unknown:
+        msg = f"cannot edit {sorted(unknown)}; editable fields: {sorted(EDITABLE_FIELDS)}"
+        raise ProjectError(msg)
+    values: dict[str, object] = {f.name: getattr(old, f.name) for f in fields(old)}
+    values.update(patch)
+    values["pinned"] = patch.get(
+        "pinned", True
+    )  # an edit makes the event canon, unless told not to
+    values["source"] = "dm"
+    try:
+        new = Event(**values)  # type: ignore[arg-type]  # validated by the Event constructor
+    except ValidationError as exc:
+        raise ProjectError(f"invalid edit: {_short(exc)}") from exc
+    return _change(project, remove=old, add=new, mode=mode)
+
+
+def delete_event(project: Project, event_id: str, *, mode: Mode = "resimulate") -> EditResult:
+    """Remove an event (and, in ``"resimulate"`` mode, regenerate what followed it)."""
+    return _change(project, remove=_find(project, event_id), add=None, mode=mode)
+
+
+def insert_event(project: Project, event: Event, *, mode: Mode = "resimulate") -> EditResult:
+    """Add a new event as the DM's pinned fact. Its id must be unused (see ``new_event_id``)."""
+    if event.id in {e.id for e in project.events}:
+        msg = f"an event with id {event.id!r} already exists"
+        raise ProjectError(msg)
+    pinned = replace(event, pinned=True, source="dm")
+    return _change(project, remove=None, add=pinned, mode=mode)
+
+
+def reroll(project: Project, from_time: float, *, variant: int = 0) -> EditResult:
+    """Regenerate all unpinned simulated history from ``from_time`` on (``variant`` re-rolls)."""
+    return _change(
+        project, remove=None, add=None, mode="resimulate", cut=from_time, variant=variant
+    )
+
+
+def new_event_id(project: Project, prefix: str = "dm") -> str:
+    """An unused event id such as ``dm000001`` for a DM-written event."""
+    used = {e.id for e in project.events}
+    n = 1
+    while f"{prefix}{n:06d}" in used:
+        n += 1
+    return f"{prefix}{n:06d}"
+
+
+def warnings_in(project: Project) -> tuple[EditWarning, ...]:
+    """Every skipped-pinned-event warning currently recorded in the history."""
+    return _warnings(project.events)
+
+
+# ---- machinery ----------------------------------------------------------------------------------
+
+
+def _find(project: Project, event_id: str) -> Event:
+    for event in project.events:
+        if event.id == event_id:
+            return event
+    msg = f"no event with id {event_id!r}"
+    raise ProjectError(msg)
+
+
+def _short(exc: ValidationError) -> str:
+    errors = exc.errors(include_input=False, include_url=False, include_context=False)
+    return "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in errors[:3])
+
+
+def _context(project: Project) -> SimContext:
+    if project.layout_status() == "changed":
+        msg = (
+            "the map layout changed since this history was recorded, so its region numbers no "
+            "longer apply; restore the old settings or discard the history before editing"
+        )
+        raise ProjectError(msg)
+    return SimContext(project.region_map(), {p.id: p for p in project.peoples}, project.config.sim)
+
+
+def _replay_or_conflict(
+    ctx: SimContext, events: list[Event], start: float, what: str
+) -> WorldState:
+    try:
+        return replay(ctx, events, start)
+    except InvalidEventError as exc:
+        msg = f"{what}: {exc}"
+        raise EditConflictError(msg) from exc
+
+
+def _insert(events: list[Event], event: Event, at: int | None) -> list[Event]:
+    """Insert keeping chronological order: at ``at`` if that keeps it, else after equal times."""
+    out = list(events)
+    if (
+        at is not None
+        and (at == 0 or out[at - 1].time <= event.time)
+        and (at >= len(out) or event.time <= out[at].time)
+    ):
+        out.insert(at, event)
+        return out
+    position = len(out)
+    for i, other in enumerate(out):
+        if other.time > event.time:
+            position = i
+            break
+    out.insert(position, event)
+    return out
+
+
+def _change(
+    project: Project,
+    *,
+    remove: Event | None,
+    add: Event | None,
+    mode: Mode,
+    cut: float | None = None,
+    variant: int = 0,
+) -> EditResult:
+    ctx = _context(project)
+    if add is not None:
+        unknown = [a for a in add.actors if a not in ctx.peoples]
+        if unknown:
+            msg = f"unknown peoples: {', '.join(unknown)}"
+            raise ProjectError(msg)
+    ordered = list(project.ordered_events())
+    index = next((i for i, e in enumerate(ordered) if remove and e.id == remove.id), None)
+    rest = [e for e in ordered if not (remove and e.id == remove.id)]
+    start = project.config.start_year
+
+    if mode == "record":
+        events = _insert(rest, add, index) if add else rest
+        _replay_or_conflict(
+            ctx,
+            events,
+            start,
+            "that change would break the history after it; use mode='resimulate' to regenerate it",
+        )
+        return EditResult(_rebuilt(project, events), ())
+
+    # Where the history is cut: everything before this position is kept exactly, including events
+    # at the same instant that precede the edited one (a war's end just before an extinction).
+    if cut is not None:
+        from_time = cut
+        cut_index = next((i for i, e in enumerate(rest) if e.time >= cut), len(rest))
+    else:
+        positions: list[int] = []
+        times: list[float] = []
+        if remove is not None and index is not None:
+            positions.append(index)
+            times.append(remove.time)
+        if add is not None:
+            positions.append(sum(1 for e in rest if e.time <= add.time))  # after equal times
+            times.append(add.time)
+        cut_index = min(positions)
+        from_time = min(times)
+    past = rest[:cut_index]
+    future = rest[cut_index:]
+    forced = _forced_events(future, add)
+    state = _replay_or_conflict(ctx, past, start, "the history before the edit is inconsistent")
+
+    anchor = add or remove
+    key = f"{project.config.seed}:resim:{anchor.id if anchor else 'all'}"
+    key += f":{len(project.events)}:{from_time!r}:{variant}"
+    engine = _Engine(
+        ctx,
+        random.Random(key),
+        from_time,
+        project.config.end_year,
+        random.Random(key + ":disasters"),
+    )
+    reserved = {e.id for e in project.events} | {e.id for e in forced}
+    result = engine.resume(state, from_time=from_time, reserved_ids=reserved, forced=forced)
+    events = [*past, *result.events]
+    if add is not None:
+        for warning in _warnings(result.events):
+            if warning.event_id == add.id:
+                msg = f"that edit cannot happen: {warning.reason}"
+                raise EditConflictError(msg)
+    return EditResult(_rebuilt(project, events), _warnings(result.events))
+
+
+def _forced_events(future: list[Event], add: Event | None) -> list[Event]:
+    """Pinned/DM facts to keep after the cut, with skipped pinned events revived to retry."""
+    forced: list[tuple[float, int, int, Event]] = []
+    for i, event in enumerate(future):
+        original = _revived(event)
+        if original is not None:  # a warning note: try the event it replaced again
+            forced.append((original.time, 1, i, original))
+        elif event.pinned or event.source == "dm" or event.kind == EventKind.FOUNDING:
+            # (foundings are the world's setup, not simulated chance: never regenerated)
+            forced.append((event.time, 1, i, event))
+    if add is not None:
+        forced.append((add.time, 0, -1, add))  # the edit itself wins ties on time
+    forced.sort(key=lambda item: item[:3])
+    return [item[3] for item in forced]
+
+
+def _revived(event: Event) -> Event | None:
+    if event.kind != EventKind.NOTE or event.payload.get("warning") != _WARNING_KEY:
+        return None
+    if event.pinned or event.source == "dm":
+        return None  # a warning the DM adopted as their own note stays a note
+    try:  # the stored copy is plain JSON, so read it back as JSON (lists, string kinds)
+        return _EVENT.validate_json(json.dumps(event.payload.get("skipped_event")))
+    except (ValidationError, ValueError):
+        return None
+
+
+def _warnings(events: tuple[Event, ...] | list[Event]) -> tuple[EditWarning, ...]:
+    found: list[EditWarning] = []
+    for event in events:
+        if event.kind != EventKind.NOTE or event.payload.get("warning") != _WARNING_KEY:
+            continue
+        original = event.payload.get("skipped_event")
+        if not isinstance(original, dict):
+            continue
+        reason = event.payload.get("reason")
+        found.append(
+            EditWarning(
+                event_id=str(original.get("id")),
+                kind=EventKind(str(original.get("kind"))),
+                time=float(original.get("time")),  # type: ignore[arg-type]  # validated at emit
+                reason=reason if isinstance(reason, str) else "",
+                note_id=event.id,
+            )
+        )
+    return tuple(found)
+
+
+def _rebuilt(project: Project, events: list[Event]) -> Project:
+    rebuilt = replace(project, events=tuple(events))
+    rebuilt.validate_references()
+    return rebuilt
