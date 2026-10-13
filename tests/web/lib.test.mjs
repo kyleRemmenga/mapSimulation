@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  borderMasks,
+  cellAt,
+  debounce,
+  decodeRle,
+  describeWarning,
+  formatYear,
+  hexToRgb,
+  mix,
+  slugify,
+} from "../../src/mapsimulation/web/lib.js";
+
+test("decodeRle expands runs and checks the total", () => {
+  assert.deepEqual([...decodeRle([[-1, 2], [3, 3], [0, 1]], 6)], [-1, -1, 3, 3, 3, 0]);
+  assert.throws(() => decodeRle([[1, 2]], 5), /cover 2 cells, expected 5/);
+  assert.deepEqual([...decodeRle([], 0)], []);
+});
+
+test("slugify produces valid ids", () => {
+  assert.equal(slugify("The Ash Clans!"), "the-ash-clans");
+  assert.equal(slugify("  Ünïcode  Nämé "), "unicode-name");
+  assert.equal(slugify("---"), "");
+  assert.equal(slugify("a".repeat(100)).length, 32);
+  assert.equal(slugify("ab cd", 4), "ab-c");
+  assert.equal(slugify("ab c-", 3), "ab");
+  assert.match(slugify("Weird / Name ../x"), /^[a-z0-9][a-z0-9-]*$/);
+});
+
+test("formatYear", () => {
+  assert.equal(formatYear(12.9), "Year 12");
+  assert.equal(formatYear(0), "Year 0");
+  assert.equal(formatYear(-5), "5 BE");
+  assert.equal(formatYear(-0.5), "1 BE");
+});
+
+test("colour helpers", () => {
+  assert.deepEqual(hexToRgb("#ff8000"), [255, 128, 0]);
+  assert.deepEqual(mix([0, 0, 0], [100, 200, 50], 0.5), [50, 100, 25]);
+  assert.deepEqual(mix([10, 20, 30], [90, 80, 70], 0), [10, 20, 30]);
+});
+
+test("borderMasks marks where neighbouring labels differ", () => {
+  // 3x2:  0 0 1
+  //       2 2 1
+  const labels = Int32Array.from([0, 0, 1, 2, 2, 1]);
+  const { right, below } = borderMasks(labels, 3, 2);
+  assert.deepEqual([...right], [0, 1, 0, 0, 1, 0]);
+  assert.deepEqual([...below], [1, 1, 0, 0, 0, 0]);
+});
+
+test("cellAt maps pointer positions onto grid cells", () => {
+  const rect = { left: 10, top: 20, width: 100, height: 50 };
+  assert.deepEqual(cellAt(10, 20, rect, 10, 5), { x: 0, y: 0 });
+  assert.deepEqual(cellAt(109.9, 69.9, rect, 10, 5), { x: 9, y: 4 });
+  assert.equal(cellAt(5, 30, rect, 10, 5), null);
+  assert.equal(cellAt(110, 30, rect, 10, 5), null);
+  assert.equal(cellAt(50, 70, rect, 10, 5), null);
+});
+
+test("debounce keeps only the last call", async () => {
+  const calls = [];
+  const f = debounce((v) => calls.push(v), 10);
+  f(1);
+  f(2);
+  f(3);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual(calls, [3]);
+});
+
+test("describeWarning mentions the year, the kind and the reason", () => {
+  const text = describeWarning({ time: 400.5, kind: "war_declared", event_id: "e1", reason: "x is dead" });
+  assert.match(text, /Year 400/);
+  assert.match(text, /war declared/);
+  assert.match(text, /e1/);
+  assert.match(text, /x is dead/);
+});

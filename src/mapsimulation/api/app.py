@@ -8,6 +8,7 @@ changed) and 413 (too large).
 """
 
 import json
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from io import BytesIO
@@ -18,6 +19,7 @@ import numpy as np
 from fastapi import APIRouter, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -49,11 +51,13 @@ from mapsimulation.model import (
 )
 from mapsimulation.project import Project, ProjectError
 from mapsimulation.sim.run import fill_peoples, simulate_project
+from mapsimulation.sim.state import InvalidEventError, SimContext, replay
 from mapsimulation.storage import MAX_MAP_BYTES
 
 Slug = Annotated[str, PathParam(pattern=SLUG_PATTERN)]
 Mode = Literal["record", "resimulate"]
 
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 MAX_JSON_BODY = 5 * 1024 * 1024
 MAX_UPLOAD_BODY = MAX_MAP_BYTES + 1024 * 1024  # the file plus its form fields
 TERRAIN_CHARS = {
@@ -410,6 +414,50 @@ def create_app(root: Path) -> FastAPI:
     def clear_history(slug: Slug) -> dict[str, Any]:
         return mutate(slug, lambda p: p.clear_history())
 
+    @router.get("/projects/{slug}/state")
+    def world_state(slug: Slug, time: float | None = None) -> dict[str, Any]:
+        """The world as it stood at ``time`` (default: the end): owners, populations, relations."""
+        project = store.load(slug)
+        at = project.config.end_year if time is None else time
+        if not math.isfinite(at):
+            msg = "time must be a finite number"
+            raise ProjectError(msg)
+        ctx = SimContext(
+            project.region_map(), {p.id: p for p in project.peoples}, project.config.sim
+        )
+        try:
+            state = replay(
+                ctx,
+                [e for e in project.ordered_events() if e.time <= at],
+                project.config.start_year,
+            )
+        except InvalidEventError as exc:
+            msg = f"the history does not replay cleanly: {exc}"
+            raise ProjectError(msg) from exc
+        peoples = {
+            pid: {
+                "alive": s.alive,
+                "population": round(state.population_at(pid, at), 1),
+                "regions": len(state.regions_of.get(pid, ())),
+            }
+            for pid, s in sorted(state.peoples.items())
+        }
+
+        def pairs(keys: Any) -> list[list[str]]:
+            return sorted(sorted(k) for k in keys)
+
+        return {
+            "time": at,
+            "owners": state.owner,
+            "peoples": peoples,
+            "wars": [
+                {"aggressor": w.aggressor, "defender": w.defender, "since": w.started}
+                for w in state.wars.values()
+            ],
+            "alliances": pairs(state.alliances),
+            "trade": pairs(state.trade),
+        }
+
     @router.get("/projects/{slug}/events")
     def list_events(
         slug: Slug,
@@ -481,4 +529,6 @@ def create_app(root: Path) -> FastAPI:
         return mutate(slug, lambda p: reroll(p, body.from_time, variant=body.variant))
 
     app.include_router(router)
+    # The browser UI (plain files, no build step) is served from the same origin as the API.
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
     return app

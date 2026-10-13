@@ -12,6 +12,10 @@ uv run python -m mapsimulation.api --root worlds      # API at http://127.0.0.1:
 
 Projects are stored as plain folders under `worlds/` (`project.json` plus the map image).
 
+Open http://127.0.0.1:8000/ for the browser UI: upload a map, add peoples (or random ones),
+press **Simulate history**, drag the timeline, click regions to rename them, and edit any event
+from the **History** tab. The UI is plain HTML/JS served by the same server (no build step).
+
 ## Typical flow (HTTP)
 
 1. `POST /api/projects` (multipart: `slug`, `name`, `map` image, optional `seed`)
@@ -24,8 +28,7 @@ Projects are stored as plain folders under `worlds/` (`project.json` plus the ma
 
 ## Develop
 
-```
-./scripts/check.sh      # format, lint, strict types, tests (also runs before every commit)
-```
+- `./scripts/check.sh`: format, lint, strict types, tests (also runs before every commit).
+- `./scripts/e2e.sh`: drives the whole UI in Chromium (needs Playwright; see the script header).
 
 See `CLAUDE.md` for the architecture and conventions.

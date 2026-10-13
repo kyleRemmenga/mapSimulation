@@ -1,0 +1,884 @@
+// mapSimulation front end: no build step, no dependencies. All user-supplied text is inserted
+// with textContent (never innerHTML).
+import {
+  TERRAIN_COLORS, borderMasks, cellAt, debounce, decodeRle, describeWarning, formatYear,
+  hexToRgb, mix, slugify,
+} from "./lib.js";
+
+const $ = (selector, root = document) => root.querySelector(selector);
+
+/** Tiny element builder: h("button", {className: "x", onclick: fn}, "text", child...). */
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith("on") && typeof value === "function") el.addEventListener(key.slice(2), value);
+    else if (key === "className") el.className = value;
+    else if (key in el && key !== "list") el[key] = value;
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+
+// ---- talking to the server ------------------------------------------------------------------------
+
+class ApiError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+function messageFrom(body, fallback) {
+  const detail = body && body.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((d) => `${(d.loc || []).slice(1).join(".")}: ${d.msg}`).join("; ");
+  return fallback;
+}
+
+async function api(path, { method = "GET", json, form } = {}) {
+  const init = { method, headers: {} };
+  if (json !== undefined) {
+    init.headers["content-type"] = "application/json";
+    init.body = JSON.stringify(json);
+  } else if (form) {
+    init.body = form;
+  }
+  const response = await fetch(`/api${path}`, init);
+  if (response.status === 204) return null;
+  let body = null;
+  try { body = await response.json(); } catch { /* not JSON */ }
+  if (!response.ok) throw new ApiError(response.status, messageFrom(body, response.statusText));
+  return body;
+}
+
+// ---- state ---------------------------------------------------------------------------------------------
+
+const S = {
+  slug: null, summary: null, terrain: null, regions: null, labels: null, masks: null,
+  world: null, time: 0, selected: null, mode: null, homelandFor: null,
+  paint: new Map(), brush: "water", radius: 0,
+  log: { events: [], total: 0, people: "", kind: "" },
+  playing: null, scale: 1, hover: null,
+};
+
+function remember(slug) { try { localStorage.setItem("slug", slug); } catch { /* storage unavailable */ } }
+function remembered() { try { return localStorage.getItem("slug"); } catch { return null; } }
+
+function toast(message, kind = "info") {
+  const el = h("div", { className: `toast ${kind}`, role: kind === "error" ? "alert" : "status" }, message);
+  const box = $("#toasts");
+  box.append(el);
+  while (box.children.length > 3) box.firstElementChild.remove(); // never bury the page in messages
+  setTimeout(() => el.remove(), kind === "error" ? 9000 : 3500);
+}
+
+async function guard(fn) {
+  try { return await fn(); } catch (error) { toast(error.message || String(error), "error"); return undefined; }
+}
+
+function ask(text, okLabel = "OK") {
+  const dialog = $("#confirm-dialog");
+  $("#confirm-text").textContent = text;
+  const ok = $("#confirm-ok");
+  ok.textContent = okLabel;
+  ok.value = "ok";
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
+    dialog.returnValue = "";
+    dialog.showModal();
+  });
+}
+
+for (const dialog of document.querySelectorAll("dialog")) {
+  dialog.addEventListener("click", (event) => {
+    if (event.target instanceof HTMLElement && event.target.hasAttribute("data-close")) dialog.close("cancel");
+  });
+}
+
+// ---- loading ---------------------------------------------------------------------------------------------
+
+async function loadProjectList(select = null) {
+  const projects = await api("/projects");
+  const picker = $("#project-select");
+  picker.replaceChildren(...projects.map((p) => h("option", { value: p.slug }, p.name)));
+  $("#welcome").hidden = projects.length > 0;
+  $("#workspace").hidden = projects.length === 0;
+  for (const id of ["delete-project"]) $(`#${id}`).hidden = projects.length === 0;
+  $("#simulate").hidden = true;
+  $("#clear-history").hidden = true;
+  if (!projects.length) { S.slug = null; return; }
+  const wanted = select || remembered();
+  const slug = projects.some((p) => p.slug === wanted) ? wanted : projects[0].slug;
+  picker.value = slug;
+  await loadProject(slug);
+}
+
+async function loadProject(slug) {
+  stopPlaying();
+  S.slug = slug;
+  remember(slug);
+  S.selected = null;
+  S.paint.clear();
+  S.mode = null;
+  S.homelandFor = null;
+  const [summary, terrain] = await Promise.all([api(`/projects/${slug}`), api(`/projects/${slug}/terrain`)]);
+  S.summary = summary;
+  S.terrain = terrain;
+  S.time = summary.config.end_year;
+  await loadRegions();
+  configureTimeline();
+  await loadWorld();
+  $("#backdrop").src = `/api/projects/${slug}/map`;
+  renderAll();
+  await loadLog(true);
+}
+
+async function loadRegions() {
+  S.regions = await api(`/projects/${S.slug}/regions`);
+  S.labels = decodeRle(S.regions.labels_rle, S.regions.width * S.regions.height);
+  S.masks = borderMasks(S.labels, S.regions.width, S.regions.height);
+}
+
+async function loadWorld() {
+  S.world = await api(`/projects/${S.slug}/state?time=${S.time}`);
+}
+
+function configureTimeline() {
+  const { start_year: start, end_year: end } = S.summary.config;
+  const slider = $("#time");
+  slider.min = String(start);
+  slider.max = String(end);
+  slider.value = String(S.time);
+  updateTimeLabel();
+}
+
+function updateTimeLabel() { $("#time-label").textContent = formatYear(S.time); }
+
+/** After any change on the server: take the new summary, reload what depends on it. */
+async function applyChange(summary, { regions = true, log = true } = {}) {
+  const warnings = summary.edit_warnings || [];
+  S.summary = summary;
+  if (S.time > summary.config.end_year) S.time = summary.config.end_year;
+  configureTimeline();
+  if (regions) await loadRegions();
+  await loadWorld();
+  renderAll();
+  if (log) await loadLog(true);
+  for (const w of warnings) toast(`Warning: ${describeWarning(w)}`, "error");
+}
+
+async function mutate(path, options, message) {
+  return guard(async () => {
+    const summary = await api(`/projects/${S.slug}${path}`, options);
+    await applyChange(summary);
+    if (message) toast(message);
+    return summary;
+  });
+}
+
+// ---- the map -------------------------------------------------------------------------------------------------
+
+const peopleById = () => new Map(S.summary.peoples.map((p) => [p.id, p]));
+
+function ownerColor(regionId, people) {
+  const owner = S.world && S.world.owners[regionId];
+  if (owner === null || owner === undefined) return null;
+  const p = people.get(owner);
+  return hexToRgb(p ? p.color : "#888888");
+}
+
+function drawMap() {
+  const { width, height } = S.terrain;
+  const canvas = $("#map");
+  const scale = Math.max(1, Math.floor(900 / Math.max(width, height)));
+  S.scale = scale;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(canvas.width, canvas.height);
+  const pixels = new Uint32Array(image.data.buffer);
+  const people = peopleById();
+  const showOwners = $("#show-owners").checked;
+  const showBorders = $("#show-borders").checked;
+  const palette = Object.fromEntries(
+    Object.entries(S.terrain.legend).map(([ch, name]) => [ch, hexToRgb(TERRAIN_COLORS[name])]),
+  );
+  const regionTint = new Map();
+  if (showOwners) {
+    for (const r of S.regions.regions) {
+      const color = ownerColor(r.id, people);
+      if (color) regionTint.set(r.id, color);
+    }
+  }
+  const pack = ([r, g, b]) => (255 << 24) | (b << 16) | (g << 8) | r;
+  const cellColor = new Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const painted = S.paint.get(`${x},${y}`);
+      let rgb = painted ? hexToRgb(TERRAIN_COLORS[painted]) : palette[S.terrain.rows[y][x]];
+      const region = S.labels[i];
+      if (region >= 0) {
+        const tint = regionTint.get(region);
+        if (tint) rgb = mix(rgb, tint, 0.58);
+        if (region === S.selected) rgb = mix(rgb, [255, 255, 255], 0.4);
+      }
+      cellColor[i] = rgb;
+    }
+  }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const solid = pack(cellColor[i]);
+      const edge = pack(mix(cellColor[i], [0, 0, 0], 0.55));
+      for (let dy = 0; dy < scale; dy++) {
+        const row = (y * scale + dy) * canvas.width + x * scale;
+        for (let dx = 0; dx < scale; dx++) {
+          let value = solid;
+          if (showBorders && scale > 1) {
+            if (dx === scale - 1 && S.masks.right[i]) value = edge;
+            if (dy === scale - 1 && S.masks.below[i]) value = edge;
+          }
+          pixels[row + dx] = value;
+        }
+      }
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  $("#backdrop").hidden = !$("#show-backdrop").checked;
+  canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
+}
+
+function regionAtCell(cell) {
+  if (!cell) return null;
+  const id = S.labels[cell.y * S.regions.width + cell.x];
+  return id >= 0 ? S.regions.regions[id] : null;
+}
+
+function describeRegion(region) {
+  if (!region) return "Water";
+  const owner = S.world.owners[region.id];
+  const p = owner ? peopleById().get(owner) : null;
+  return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}`;
+}
+
+function setupMapEvents() {
+  const canvas = $("#map");
+  const pointerCell = (event) =>
+    cellAt(event.clientX, event.clientY, canvas.getBoundingClientRect(), S.terrain.width, S.terrain.height);
+  let painting = false;
+
+  const paintAt = (cell) => {
+    if (!cell) return;
+    for (let dy = -S.radius; dy <= S.radius; dy++) {
+      for (let dx = -S.radius; dx <= S.radius; dx++) {
+        const x = cell.x + dx;
+        const y = cell.y + dy;
+        if (x < 0 || y < 0 || x >= S.terrain.width || y >= S.terrain.height) continue;
+        S.paint.set(`${x},${y}`, S.brush);
+      }
+    }
+    drawMap();
+    renderSettings();
+  };
+
+  canvas.addEventListener("pointerdown", (event) => {
+    if (!S.terrain) return;
+    const cell = pointerCell(event);
+    if (S.mode === "paint") {
+      painting = true;
+      canvas.setPointerCapture(event.pointerId);
+      paintAt(cell);
+      return;
+    }
+    const region = regionAtCell(cell);
+    if (S.mode === "homeland" && S.homelandFor) {
+      if (!region) { toast("Choose a land region.", "error"); return; }
+      const who = S.homelandFor;
+      S.mode = null;
+      S.homelandFor = null;
+      renderHint();
+      mutate(`/peoples/${who}/homeland`, { method: "PUT", json: { region: region.id } }, "Homeland set.");
+      return;
+    }
+    S.selected = region ? region.id : null;
+    drawMap();
+    renderRegion();
+    if (region) selectTab("region");
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!S.terrain) return;
+    const cell = pointerCell(event);
+    if (painting) paintAt(cell);
+    $("#hover-info").textContent = cell ? describeRegion(regionAtCell(cell)) : "";
+  });
+  const stop = () => { painting = false; };
+  canvas.addEventListener("pointerup", stop);
+  canvas.addEventListener("pointercancel", stop);
+  canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
+  for (const id of ["show-owners", "show-borders", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
+}
+
+// ---- timeline -------------------------------------------------------------------------------------------------
+
+const scrub = debounce(async () => {
+  await guard(async () => { await loadWorld(); drawMap(); renderLegend(); renderPeoples(); renderRegion(); });
+}, 50);
+
+function stopPlaying() {
+  if (S.playing) clearInterval(S.playing);
+  S.playing = null;
+  $("#play").textContent = "▶";
+  $("#play").setAttribute("aria-label", "Play");
+}
+
+function setupTimeline() {
+  $("#time").addEventListener("input", (event) => {
+    S.time = Number(event.target.value);
+    updateTimeLabel();
+    scrub();
+  });
+  $("#play").addEventListener("click", () => {
+    if (S.playing) { stopPlaying(); return; }
+    const { start_year: start, end_year: end } = S.summary.config;
+    if (S.time >= end) S.time = start;
+    const step = Math.max(1, Math.round((end - start) / 200));
+    $("#play").textContent = "❚❚";
+    $("#play").setAttribute("aria-label", "Pause");
+    S.playing = setInterval(async () => {
+      S.time = Math.min(end, S.time + step);
+      $("#time").value = String(S.time);
+      updateTimeLabel();
+      await guard(async () => { await loadWorld(); drawMap(); renderLegend(); renderPeoples(); });
+      if (S.time >= end) stopPlaying();
+    }, 140);
+  });
+}
+
+// ---- tabs ------------------------------------------------------------------------------------------------------
+
+function selectTab(name) {
+  for (const tab of document.querySelectorAll('[role="tab"]')) {
+    const active = tab.id === `tab-${name}`;
+    tab.setAttribute("aria-selected", String(active));
+    $(`#${tab.getAttribute("aria-controls")}`).hidden = !active;
+  }
+}
+
+function setupTabs() {
+  for (const tab of document.querySelectorAll('[role="tab"]')) {
+    tab.addEventListener("click", () => selectTab(tab.id.replace("tab-", "")));
+  }
+}
+
+// ---- rendering the panels -----------------------------------------------------------------------------------------
+
+function renderAll() {
+  renderHeader();
+  renderWarnings();
+  drawMap();
+  renderLegend();
+  renderPeoples();
+  renderLogPanel();
+  renderRegion();
+  renderSettings();
+  renderHint();
+}
+
+function renderHeader() {
+  const hasHistory = S.summary.event_count > 0;
+  $("#simulate").hidden = hasHistory;
+  $("#clear-history").hidden = !hasHistory;
+}
+
+function renderWarnings() {
+  const box = $("#warnings");
+  const warnings = S.summary.warnings;
+  box.hidden = warnings.length === 0;
+  box.replaceChildren(
+    ...(warnings.length
+      ? [
+          h("strong", {}, `${warnings.length} pinned event${warnings.length > 1 ? "s" : ""} could not happen`),
+          h("ul", {}, warnings.map((w) => h("li", {}, describeWarning(w)))),
+        ]
+      : []),
+  );
+}
+
+function renderLegend() {
+  const legend = $("#legend");
+  if (!S.world) return;
+  const people = peopleById();
+  const living = Object.entries(S.world.peoples).filter(([, v]) => v.alive);
+  legend.replaceChildren(
+    ...living.map(([id, v]) => {
+      const p = people.get(id);
+      return h("span", { className: "legend-item", title: `${Math.round(v.population).toLocaleString()} people, ${v.regions} regions` },
+        h("span", { className: "swatch", style: `background:${p ? p.color : "#888"}` }), p ? p.name : id);
+    }),
+  );
+}
+
+function renderHint() {
+  const hint = $("#mode-hint");
+  let text = "";
+  if (S.mode === "homeland" && S.homelandFor) {
+    const p = peopleById().get(S.homelandFor);
+    text = `Click a land region to make it the homeland of ${p ? p.name : S.homelandFor}.`;
+  } else if (S.mode === "paint") {
+    text = "Paint mode: drag over the map to correct terrain, then apply the corrections in Settings.";
+  }
+  hint.hidden = !text;
+  hint.textContent = text;
+}
+
+function slider(label, name, value, onchange) {
+  const input = h("input", { type: "range", min: 0, max: 1, step: 0.05, value, name });
+  if (onchange) input.addEventListener("change", () => onchange(Number(input.value)));
+  return [h("label", { for: `s-${name}` }, label), Object.assign(input, { id: `s-${name}` })];
+}
+
+function renderPeoples() {
+  const panel = $("#panel-peoples");
+  const world = S.world;
+  const items = S.summary.peoples.map((p) => {
+    const live = world.peoples[p.id];
+    const status = !live ? "not yet founded" : live.alive ? `${Math.round(live.population).toLocaleString()} people · ${live.regions} regions` : "gone";
+    const row = h("div", { className: "people" },
+      h("span", { className: "swatch", style: `background:${p.color}` }),
+      h("strong", { className: live && !live.alive ? "dead" : "" }, p.name),
+      h("span", {},
+        h("button", { className: "small", type: "button", onclick: () => editPeople(p.id) }, "Edit"),
+        " ",
+        h("button", { className: "small", type: "button", onclick: () => beginHomeland(p.id) }, "Homeland"),
+      ),
+      h("span", { className: "stats" }, status + (p.home_region !== null ? ` · homeland: ${S.regions.regions[p.home_region]?.name ?? p.home_region}` : "")),
+    );
+    return row;
+  });
+  const add = h("form", { id: "add-people", onsubmit: (event) => { event.preventDefault(); addPeople(new FormData(event.target)); } },
+    h("h3", {}, "Add a people"),
+    h("label", {}, "Name", h("input", { name: "name", required: true, maxlength: 80, autocomplete: "off" })),
+    h("div", { className: "traits" },
+      ...["aggression", "expansionism", "diplomacy"].flatMap((trait) => [
+        h("label", { for: `add-${trait}` }, trait[0].toUpperCase() + trait.slice(1)),
+        h("input", { id: `add-${trait}`, type: "range", min: 0, max: 1, step: 0.05, name: trait, value: 0.5 }),
+      ])),
+    h("div", { className: "buttons left" }, h("button", { type: "submit" }, "Add people")),
+  );
+  const fill = h("form", { onsubmit: (event) => { event.preventDefault(); fillPeoples(Number(new FormData(event.target).get("count"))); } },
+    h("h3", {}, "Or add random peoples"),
+    h("label", { className: "inline" }, "How many", h("input", { name: "count", type: "number", min: 1, max: 50, value: 4 })),
+    h("button", { type: "submit" }, "Add"),
+  );
+  panel.replaceChildren(
+    h("p", { className: "muted" }, `At ${formatYear(S.time)}.`),
+    ...(items.length ? items : [h("p", { className: "muted" }, "No peoples yet. Add some, then simulate.")]),
+    add,
+    fill,
+  );
+}
+
+async function addPeople(form) {
+  const name = String(form.get("name")).trim();
+  const taken = new Set(S.summary.peoples.map((p) => p.id));
+  const base = slugify(name) || "people";
+  let id = base;
+  for (let n = 2; taken.has(id); n++) id = `${base.slice(0, 28)}-${n}`;
+  const palette = ["#c0504d", "#4f81bd", "#9bbb59", "#8064a2", "#f79646", "#2c9fab", "#c9a227", "#6d8764"];
+  await mutate("/peoples", {
+    method: "POST",
+    json: {
+      id, name, color: palette[S.summary.peoples.length % palette.length],
+      aggression: Number(form.get("aggression")), expansionism: Number(form.get("expansionism")),
+      diplomacy: Number(form.get("diplomacy")),
+    },
+  }, `Added ${name}.`);
+}
+
+async function fillPeoples(count) {
+  await mutate("/peoples/fill", { method: "POST", json: { count } }, `Added ${count} random peoples.`);
+}
+
+function beginHomeland(id) {
+  S.mode = "homeland";
+  S.homelandFor = id;
+  renderHint();
+  toast("Click a region on the map.");
+}
+
+function editPeople(id) {
+  const p = peopleById().get(id);
+  const dialog = $("#edit-dialog");
+  const name = h("input", { name: "name", value: p.name, maxlength: 80, required: true });
+  const color = h("input", { name: "color", type: "color", value: p.color });
+  const traits = ["aggression", "expansionism", "diplomacy"].map((t) =>
+    h("label", {}, `${t[0].toUpperCase()}${t.slice(1)} (${p[t]})`, h("input", { type: "range", min: 0, max: 1, step: 0.05, name: t, value: p[t] })));
+  const form = h("form", { method: "dialog" },
+    h("h2", {}, "Edit people"),
+    h("label", {}, "Name", name),
+    h("label", {}, "Colour", color),
+    ...traits,
+    h("div", { className: "buttons" },
+      h("button", { type: "button", className: "danger", onclick: async () => {
+        if (!(await ask(`Remove ${p.name}? This is only possible before any history exists.`, "Remove"))) return;
+        dialog.close("cancel");
+        await mutate(`/peoples/${id}`, { method: "DELETE" }, `Removed ${p.name}.`);
+      } }, "Remove"),
+      h("span", { className: "spacer" }),
+      h("button", { type: "button", "data-close": true }, "Cancel"),
+      h("button", { type: "submit", className: "primary", value: "save" }, "Save"),
+    ),
+  );
+  dialog.replaceChildren(form);
+  dialog.returnValue = "";
+  dialog.addEventListener("close", async () => {
+    if (dialog.returnValue !== "save") return;
+    const data = new FormData(form);
+    await mutate(`/peoples/${id}`, {
+      method: "PATCH",
+      json: {
+        name: String(data.get("name")).trim(), color: data.get("color"),
+        aggression: Number(data.get("aggression")), expansionism: Number(data.get("expansionism")),
+        diplomacy: Number(data.get("diplomacy")),
+      },
+    }, "Saved.");
+  }, { once: true });
+  dialog.showModal();
+}
+
+// ---- history ------------------------------------------------------------------------------------------------------------
+
+const KINDS = ["founding", "expansion", "war_declared", "war_ended", "alliance", "treaty_broken", "trade", "disaster", "extinction", "note"];
+
+async function loadLog(reset = false) {
+  if (!S.slug) return;
+  if (reset) S.log.events = [];
+  const params = new URLSearchParams({ limit: "100", offset: String(S.log.events.length) });
+  if (S.log.people) params.set("people", S.log.people);
+  if (S.log.kind) params.set("kind", S.log.kind);
+  await guard(async () => {
+    const page = await api(`/projects/${S.slug}/events?${params}`);
+    S.log.events = [...S.log.events, ...page.events];
+    S.log.total = page.total;
+    renderLogPanel();
+  });
+}
+
+function renderLogPanel() {
+  const panel = $("#panel-log");
+  if (!S.summary) return;
+  const peopleSelect = h("select", { "aria-label": "Filter by people", onchange: (e) => { S.log.people = e.target.value; loadLog(true); } },
+    h("option", { value: "" }, "All peoples"),
+    S.summary.peoples.map((p) => h("option", { value: p.id, selected: p.id === S.log.people }, p.name)));
+  const kindSelect = h("select", { "aria-label": "Filter by kind", onchange: (e) => { S.log.kind = e.target.value; loadLog(true); } },
+    h("option", { value: "" }, "All events"),
+    KINDS.map((k) => h("option", { value: k, selected: k === S.log.kind }, k.replace(/_/g, " "))));
+  const events = S.log.events.map((e) => {
+    const isWarning = e.kind === "note" && e.payload && e.payload.warning === "skipped_pinned_event";
+    return h("div", { className: `event${isWarning ? " note-warning" : ""}`, "data-id": e.id },
+      h("div", { className: "meta" },
+        h("span", {}, formatYear(e.time)),
+        h("span", {}, e.kind.replace(/_/g, " ")),
+        e.pinned ? h("span", { className: "badge" }, "pinned") : null,
+        e.source === "dm" ? h("span", { className: "badge" }, "yours") : null,
+      ),
+      h("div", {}, e.rendered),
+      h("div", { className: "actions" },
+        h("button", { className: "small", type: "button", onclick: () => editEvent(e) }, "Edit…"),
+        h("button", { className: "small", type: "button", onclick: () => jumpTo(e.time) }, "Show on map"),
+      ),
+    );
+  });
+  const more = S.log.events.length < S.log.total
+    ? h("button", { type: "button", onclick: () => loadLog(false) }, `Load more (${S.log.total - S.log.events.length} left)`)
+    : null;
+  const addNote = h("form", { onsubmit: (event) => { event.preventDefault(); addNoteFrom(new FormData(event.target)); } },
+    h("h3", {}, "Add your own entry"),
+    h("label", { className: "inline" }, "Year", h("input", { name: "time", type: "number", step: "any", value: Math.round(S.time), required: true, style: "width:6rem" })),
+    h("label", {}, "What happened", h("textarea", { name: "text", rows: 2, required: true, maxlength: 2000 })),
+    h("button", { type: "submit" }, "Add to history"),
+  );
+  panel.replaceChildren(
+    h("div", { className: "filters" }, peopleSelect, kindSelect),
+    h("p", { className: "muted" }, `${S.log.total} event${S.log.total === 1 ? "" : "s"}`),
+    ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
+    more,
+    addNote,
+  );
+}
+
+async function jumpTo(time) {
+  S.time = time;
+  $("#time").value = String(time);
+  updateTimeLabel();
+  await guard(async () => { await loadWorld(); drawMap(); renderLegend(); renderPeoples(); });
+}
+
+async function addNoteFrom(form) {
+  await mutate("/events", {
+    method: "POST",
+    json: { time: Number(form.get("time")), kind: "note", text: String(form.get("text")) },
+  }, "Added to the history.");
+}
+
+function editEvent(event) {
+  const dialog = $("#edit-dialog");
+  const text = h("textarea", { name: "text", rows: 4, maxlength: 2000 }, event.text);
+  const time = h("input", { name: "time", type: "number", step: "any", value: event.time });
+  const pinned = h("input", { name: "pinned", type: "checkbox", checked: event.pinned });
+  const mode = h("select", { name: "mode" },
+    h("option", { value: "" }, "Automatic (re-simulate only if facts change)"),
+    h("option", { value: "record" }, "Rewrite the record only"),
+    h("option", { value: "resimulate" }, "Re-simulate everything after this"));
+  const form = h("form", { method: "dialog" },
+    h("h2", {}, `Edit event · ${formatYear(event.time)}`),
+    h("p", { className: "muted" }, event.rendered),
+    h("label", {}, "Text (use {people:id} and {region:n} to follow renames)", text),
+    h("label", {}, "Year", time),
+    h("label", { className: "inline" }, pinned, "Pinned (re-simulation keeps it as canon)"),
+    h("label", {}, "When saving", mode),
+    h("div", { className: "buttons" },
+      h("button", { type: "button", className: "danger", onclick: async () => {
+        if (!(await ask("Delete this event and re-simulate what follows? A similar event may happen again unless you pin an alternative.", "Delete"))) return;
+        dialog.close("cancel");
+        await mutate(`/events/${event.id}`, { method: "DELETE" }, "Deleted. The future was regenerated.");
+      } }, "Delete…"),
+      h("button", { type: "button", onclick: async () => {
+        dialog.close("cancel");
+        await mutate("/reroll", { method: "POST", json: { from_time: event.time, variant: Math.floor(Math.random() * 1000) } }, "Re-rolled the future from here.");
+      } }, "Re-roll from here"),
+      h("span", { className: "spacer" }),
+      h("button", { type: "button", "data-close": true }, "Cancel"),
+      h("button", { type: "submit", className: "primary", value: "save" }, "Save"),
+    ),
+  );
+  dialog.replaceChildren(form);
+  dialog.returnValue = "";
+  dialog.addEventListener("close", async () => {
+    if (dialog.returnValue !== "save") return;
+    const patch = {};
+    if (text.value !== event.text) patch.text = text.value;
+    if (Number(time.value) !== event.time) patch.time = Number(time.value);
+    if (pinned.checked !== event.pinned) patch.pinned = pinned.checked;
+    if (!Object.keys(patch).length) return;
+    await mutate(`/events/${event.id}`, { method: "PATCH", json: { patch, mode: mode.value || null } }, "Saved.");
+  }, { once: true });
+  dialog.showModal();
+}
+
+// ---- regions ---------------------------------------------------------------------------------------------------------------
+
+function anchorCell(region) {
+  const [cx, cy] = region.centroid;
+  const { width } = S.regions;
+  let best = null;
+  let bestDistance = Infinity;
+  for (let i = 0; i < S.labels.length; i++) {
+    if (S.labels[i] !== region.id) continue;
+    const x = i % width;
+    const y = Math.floor(i / width);
+    const d = (x - cx) ** 2 + (y - cy) ** 2;
+    if (d < bestDistance) { bestDistance = d; best = { x, y }; }
+  }
+  return best;
+}
+
+function renderRegion() {
+  const panel = $("#panel-region");
+  if (!S.regions) return;
+  const choose = h("label", {}, "Choose a region",
+    h("select", { onchange: (e) => { S.selected = e.target.value === "" ? null : Number(e.target.value); drawMap(); renderRegion(); } },
+      h("option", { value: "" }, "(click the map or pick here)"),
+      S.regions.regions.map((r) => h("option", { value: r.id, selected: r.id === S.selected }, r.name))));
+  if (S.selected === null) {
+    panel.replaceChildren(choose, h("p", { className: "muted" }, "Select a region to rename it or see who holds it."));
+    return;
+  }
+  const region = S.regions.regions[S.selected];
+  const owner = S.world.owners[region.id];
+  const people = peopleById();
+  const nameInput = h("input", { name: "name", value: region.name, maxlength: 100, required: true });
+  panel.replaceChildren(
+    choose,
+    h("h2", {}, region.name),
+    h("p", {}, `${region.dominant_terrain}${region.coastal ? ", coastal" : ""} · ${region.cells} cells · landmass ${region.landmass}`),
+    h("p", {}, owner ? `Held by ${people.get(owner)?.name ?? owner} at ${formatYear(S.time)}.` : `Unclaimed at ${formatYear(S.time)}.`),
+    h("p", { className: "muted" }, `Borders: ${region.neighbors.map((n) => S.regions.regions[n].name).join(", ") || "none (an island)"}`),
+    h("form", { onsubmit: (event) => { event.preventDefault(); renameRegion(region, nameInput.value.trim()); } },
+      h("label", {}, "Name", nameInput),
+      h("div", { className: "buttons left" },
+        h("button", { type: "submit" }, "Rename"),
+        h("button", { type: "button", onclick: () => resetRegionName(region) }, "Restore generated name"),
+      )),
+    S.regions.orphaned_names.length
+      ? h("p", { className: "muted" }, `${S.regions.orphaned_names.length} of your region names no longer point at land.`)
+      : null,
+  );
+}
+
+async function renameRegion(region, name) {
+  const cell = anchorCell(region);
+  await mutate("/region-names", { method: "PUT", json: { x: cell.x, y: cell.y, name } }, "Renamed. Past history reads with the new name.");
+}
+
+async function resetRegionName(region) {
+  const cell = anchorCell(region);
+  await mutate(`/region-names?x=${cell.x}&y=${cell.y}`, { method: "DELETE" }, "Name restored.");
+}
+
+// ---- settings and terrain ----------------------------------------------------------------------------------------------------
+
+const SIM_LABELS = {
+  people_per_cell: "People per plains cell", growth_rate: "Growth rate / year", action_interval: "Years between decisions",
+  founding_fraction: "Starting population share", expansion_threshold: "Crowding before expanding",
+  war_chance: "War chance", war_duration: "War length (years)", truce_years: "Truce (years)",
+  stalemate_chance: "Stalemate chance", defender_bonus: "Defender bonus", min_viable_population: "Smallest viable people",
+  sea_range: "Sea range (cells; 0 = none)", sea_settlement_chance: "Sea settlement chance",
+  alliance_chance: "Alliance chance", alliance_duration: "Alliance length (years)", betrayal_chance: "Betrayal chance",
+  intervention_chance: "Allies joining wars", trade_chance: "Trade chance", trade_duration: "Trade route length (years)",
+  trade_bonus: "Trade bonus", disaster_rate: "Disasters per century", cataclysm_chance: "Cataclysm chance",
+};
+
+function renderSettings() {
+  const panel = $("#panel-settings");
+  if (!S.summary) return;
+  const c = S.summary.config;
+  const num = (name, value, extra = {}) => h("input", { name, type: "number", step: "any", value, required: true, ...extra });
+  const simInputs = Object.entries(c.sim).map(([key, value]) =>
+    h("label", {}, SIM_LABELS[key] ?? key, num(`sim.${key}`, value)));
+  const form = h("form", { onsubmit: (event) => { event.preventDefault(); saveConfig(new FormData(event.target)); } },
+    h("h2", {}, "World"),
+    h("label", {}, "Name", h("input", { name: "name", value: c.name, required: true, maxlength: 100 })),
+    h("div", { className: "settings-grid" },
+      h("label", {}, "First year", num("start_year", c.start_year)),
+      h("label", {}, "Last year", num("end_year", c.end_year)),
+      h("label", {}, "Seed", num("seed", c.seed, { min: 0 })),
+      h("label", {}, "Region size (cells)", num("target_cells_per_region", c.target_cells_per_region, { min: 1 })),
+    ),
+    h("p", { className: "muted" }, "Changing the seed or region size redraws the regions and discards existing history."),
+    h("h3", {}, "How the world behaves"),
+    h("div", { className: "settings-grid" }, simInputs),
+    h("div", { className: "buttons left" }, h("button", { type: "submit", className: "primary" }, "Save settings")),
+  );
+  const brush = h("select", { "aria-label": "Terrain brush", onchange: (e) => { S.brush = e.target.value; } },
+    Object.keys(TERRAIN_COLORS).map((t) => h("option", { value: t, selected: t === S.brush }, t)));
+  const radius = h("select", { "aria-label": "Brush size", onchange: (e) => { S.radius = Number(e.target.value); } },
+    [0, 1, 2, 3].map((r) => h("option", { value: r, selected: r === S.radius }, r === 0 ? "1 cell" : `${2 * r + 1}×${2 * r + 1}`)));
+  const terrain = h("div", {},
+    h("h2", {}, "Terrain"),
+    h("p", { className: "muted" }, "The picture is read automatically. Paint corrections where it guessed wrong."),
+    h("div", { className: "filters" },
+      brush, radius,
+      h("button", { type: "button", "aria-pressed": String(S.mode === "paint"), onclick: () => { S.mode = S.mode === "paint" ? null : "paint"; renderHint(); renderSettings(); } },
+        S.mode === "paint" ? "Stop painting" : "Paint terrain")),
+    h("div", { className: "buttons left" },
+      h("button", { type: "button", className: "primary", disabled: S.paint.size === 0, onclick: applyTerrain }, `Apply ${S.paint.size} correction${S.paint.size === 1 ? "" : "s"}`),
+      h("button", { type: "button", disabled: S.paint.size === 0, onclick: () => { S.paint.clear(); drawMap(); renderSettings(); } }, "Discard"),
+      h("span", { className: "muted" }, `${c.terrain_overrides.length} saved correction${c.terrain_overrides.length === 1 ? "" : "s"}`)),
+  );
+  panel.replaceChildren(form, terrain);
+}
+
+async function withDiscardRetry(request) {
+  try {
+    return await request(false);
+  } catch (error) {
+    if (!(error instanceof ApiError) || !error.message.includes("discard_history")) throw error;
+    if (!(await ask("This change would alter the map's regions, so the existing history can't be kept. Discard the history and apply it?", "Discard history and apply"))) return null;
+    return request(true);
+  }
+}
+
+async function saveConfig(form) {
+  const c = S.summary.config;
+  const sim = Object.fromEntries(Object.keys(c.sim).map((k) => [k, Number(form.get(`sim.${k}`))]));
+  const config = {
+    ...c, name: String(form.get("name")).trim(), start_year: Number(form.get("start_year")),
+    end_year: Number(form.get("end_year")), seed: Number(form.get("seed")),
+    target_cells_per_region: Number(form.get("target_cells_per_region")), sim,
+  };
+  await guard(async () => {
+    const summary = await withDiscardRetry((discard) =>
+      api(`/projects/${S.slug}/config`, { method: "PUT", json: { config, discard_history: discard } }));
+    if (summary) { await applyChange(summary); toast("Settings saved."); }
+  });
+}
+
+async function applyTerrain() {
+  const existing = new Map(S.summary.config.terrain_overrides.map((o) => [`${o.x},${o.y}`, o.terrain]));
+  for (const [key, terrain] of S.paint) existing.set(key, terrain);
+  const corrections = [...existing].map(([key, terrain]) => {
+    const [x, y] = key.split(",").map(Number);
+    return { x, y, terrain };
+  });
+  await guard(async () => {
+    const summary = await withDiscardRetry((discard) =>
+      api(`/projects/${S.slug}/terrain-corrections`, { method: "PUT", json: { corrections, discard_history: discard } }));
+    if (!summary) return;
+    S.paint.clear();
+    S.mode = null;
+    S.terrain = await api(`/projects/${S.slug}/terrain`);
+    await applyChange(summary);
+    toast("Terrain corrected.");
+  });
+}
+
+// ---- projects ------------------------------------------------------------------------------------------------------------------
+
+function setupProjectControls() {
+  $("#project-select").addEventListener("change", (e) => guard(() => loadProject(e.target.value)));
+  const open = () => { $("#new-form").reset(); $("#new-dialog").showModal(); };
+  $("#new-project").addEventListener("click", open);
+  $("#welcome-new").addEventListener("click", open);
+  $("#new-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const name = String(data.get("name")).trim();
+    const existing = new Set([...$("#project-select").options].map((o) => o.value));
+    const base = slugify(name, 56) || "world";
+    let slug = base;
+    for (let n = 2; existing.has(slug); n++) slug = `${base}-${n}`;
+    const form = new FormData();
+    form.set("slug", slug);
+    form.set("name", name);
+    form.set("seed", String(data.get("seed")));
+    form.set("target_cells_per_region", String(data.get("target")));
+    form.set("map", data.get("map"));
+    $("#new-dialog").close();
+    await guard(async () => {
+      await api("/projects", { method: "POST", form });
+      await loadProjectList(slug);
+      toast(`Created ${name}.`);
+    });
+  });
+  $("#delete-project").addEventListener("click", async () => {
+    const name = S.summary.name;
+    if (!(await ask(`Delete “${name}” and all its history? This cannot be undone.`, "Delete forever"))) return;
+    await guard(async () => {
+      await api(`/projects/${S.slug}?confirm=${S.slug}`, { method: "DELETE" });
+      await loadProjectList();
+      toast(`Deleted ${name}.`);
+    });
+  });
+  $("#simulate").addEventListener("click", async () => {
+    if (!S.summary.peoples.length) {
+      if (!(await ask("There are no peoples yet. Add 6 random peoples and simulate?", "Add and simulate"))) return;
+      await mutate("/peoples/fill", { method: "POST", json: { count: 6 } });
+    }
+    await mutate("/simulate", { method: "POST" }, "History simulated.");
+    selectTab("log");
+  });
+  $("#clear-history").addEventListener("click", async () => {
+    if (!(await ask("Clear all history? The map, peoples and settings stay.", "Clear history"))) return;
+    await mutate("/history", { method: "DELETE" }, "History cleared.");
+  });
+}
+
+setupTabs();
+setupMapEvents();
+setupTimeline();
+setupProjectControls();
+guard(() => loadProjectList());

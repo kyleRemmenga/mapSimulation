@@ -534,3 +534,70 @@ def test_skipped_pinned_events_are_reported_in_the_response_and_the_log(client: 
         reported = {w["kind"] for w in ended.json()["edit_warnings"]}
         notes = client.get("/api/projects/aldoria/events?kind=note&limit=1000").json()["events"]
         assert ("alliance" in reported) == any("WARNING" in n["rendered"] for n in notes)
+
+
+# ---- the world at a moment ---------------------------------------------------------------------
+
+
+def test_world_state_at_any_time(client: TestClient) -> None:
+    body = simulated(client)
+    ids = [p["id"] for p in body["peoples"]]
+    start = client.get("/api/projects/aldoria/state?time=0").json()
+    assert start["time"] == 0
+    assert sorted(start["peoples"]) == sorted(ids)
+    assert all(p["alive"] and p["regions"] == 1 for p in start["peoples"].values())
+    assert sum(o is not None for o in start["owners"]) == len(ids)
+    assert start["wars"] == []
+
+    end = client.get("/api/projects/aldoria/state").json()
+    assert end["time"] == body["config"]["end_year"]
+    assert sum(o is not None for o in end["owners"]) > len(ids)  # peoples have expanded
+    assert all(o is None or o in ids for o in end["owners"])
+    assert len(end["owners"]) == body["region_count"]
+    mid = client.get("/api/projects/aldoria/state?time=300").json()
+    assert _claimed(start) <= _claimed(mid)
+    for pair in end["alliances"] + end["trade"]:
+        assert pair == sorted(pair)
+        assert set(pair) <= set(ids)
+
+
+def test_world_state_agrees_with_the_event_log(client: TestClient) -> None:
+    simulated(client)
+    events = client.get("/api/projects/aldoria/events?limit=1000").json()["events"]
+    first_war = next(e for e in events if e["kind"] == "war_declared")
+    before = client.get(f"/api/projects/aldoria/state?time={first_war['time'] - 0.001}").json()
+    during = client.get(f"/api/projects/aldoria/state?time={first_war['time']}").json()
+    pair = {first_war["actors"][0], first_war["actors"][1]}
+    assert not any({w["aggressor"], w["defender"]} == pair for w in before["wars"])
+    assert any({w["aggressor"], w["defender"]} == pair for w in during["wars"])
+
+
+def test_world_state_rejects_non_finite_times_and_unknown_projects(client: TestClient) -> None:
+    make(client)
+    assert client.get("/api/projects/aldoria/state?time=nan").status_code == 400
+    assert client.get("/api/projects/aldoria/state?time=inf").status_code == 400
+    assert client.get("/api/projects/aldoria/state?time=abc").status_code == 422
+    assert client.get("/api/projects/nope/state").status_code == 404
+    empty = client.get("/api/projects/aldoria/state").json()  # no peoples, no history: all unowned
+    assert empty["peoples"] == {}
+    assert all(o is None for o in empty["owners"])
+
+
+def _claimed(state: dict[str, Any]) -> int:
+    return sum(o is not None for o in state["owners"])
+
+
+# ---- the browser UI is served -------------------------------------------------------------------
+
+
+def test_the_ui_is_served_from_the_same_origin(client: TestClient) -> None:
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "<title>mapSimulation</title>" in page.text
+    for asset, kind in (("main.js", "javascript"), ("lib.js", "javascript"), ("style.css", "css")):
+        response = client.get(f"/{asset}")
+        assert response.status_code == 200
+        assert kind in response.headers["content-type"]
+    assert client.get("/api/health").json() == {"status": "ok"}  # the API still wins its own paths
+    assert client.get("/no-such-file.js").status_code == 404
+    assert client.get("/../pyproject.toml").status_code in {404, 400}
