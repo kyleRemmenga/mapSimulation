@@ -24,17 +24,21 @@ def duel(
     attacker_aggression: float = 0.5,
     regions_each: int = 2,
 ) -> dict[str, object]:
-    """Resolve one war between two peoples of the given populations; return the payload."""
+    """Resolve one war between two bordering peoples of the given populations."""
     a = make_people("a", aggression=attacker_aggression)
     b = make_people("b", aggression=0.5)
-    ctx = make_ctx(width=40, height=20, target=24, peoples=(a, b), params=params)
+    # a strip of regions, so the two sides' holdings meet at one border
+    ctx = make_ctx(width=120, height=4, target=32, peoples=(a, b), params=params)
+    strip = sorted(ctx.regions.regions, key=lambda r: r.centroid[0])
+    assert len(strip) >= 2 * regions_each
     engine = _Engine(ctx, random.Random(seed), 0.0, 100.0)
-    # give both sides several regions so there is something to take
-    engine.state.apply(make_event(K.FOUNDING, ("a",), region=0, population=attacker_pop))
-    engine.state.apply(make_event(K.FOUNDING, ("b",), region=1, population=defender_pop))
-    for k in range(regions_each - 1):
-        engine.state.apply(make_event(K.EXPANSION, ("a",), region=2 + 2 * k))
-        engine.state.apply(make_event(K.EXPANSION, ("b",), region=3 + 2 * k))
+    mine, theirs = strip[:regions_each], strip[regions_each : 2 * regions_each]
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=mine[-1].id, population=attacker_pop))
+    engine.state.apply(make_event(K.FOUNDING, ("b",), region=theirs[0].id, population=defender_pop))
+    for region in mine[:-1]:
+        engine.state.apply(make_event(K.EXPANSION, ("a",), region=region.id))
+    for region in theirs[1:]:
+        engine.state.apply(make_event(K.EXPANSION, ("b",), region=region.id))
     engine.state.apply(make_event(K.WAR_DECLARED, ("a", "b"), time=0.0))
     engine._resolve(  # pyright: ignore[reportPrivateUsage]
         _Scheduled(0.0, 1, "resolve", war=pair_key("a", "b"), war_started=0.0)

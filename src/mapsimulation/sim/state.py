@@ -13,6 +13,10 @@ founding   actors=(people,), region=homeland, payload.population
 expansion  actors=(people,), region=newly claimed region; optional payload.by_sea (bool)
            and payload.from_region (the owned region the boats left from)
 war_declared  actors=(aggressor, defender)
+alliance   actors=(a, b), both alive, not at war, not already allied
+treaty_broken  actors=(a, b), must be allied; payload.reason (optional text)
+war_declared (also) rejected between allies: the treaty must be broken first;
+           optional payload.intervention (bool) / payload.on_behalf_of (people id)
 war_ended  actors=(aggressor, defender), payload: outcome ("attacker_victory",
            "defender_victory", "stalemate"), winner/loser (people ids, null on
            stalemate), regions_taken [region ids], casualties {people: fraction}
@@ -107,6 +111,8 @@ class WorldState:
         self.peoples: dict[str, PeopleState] = {}
         self.wars: dict[frozenset[str], War] = {}
         self.last_war_end: dict[frozenset[str], float] = {}
+        self.alliances: dict[frozenset[str], float] = {}  # pair -> when sworn
+        self.last_treaty_end: dict[frozenset[str], float] = {}
 
     # ---- queries -----------------------------------------------------------------------
 
@@ -135,6 +141,9 @@ class WorldState:
         decay = math.exp(-self.ctx.params.growth_rate * dt)
         return n * capacity / (n * (1.0 - decay) + capacity * decay)
 
+    def allies_of(self, people_id: str) -> list[str]:
+        return sorted(next(iter(k - {people_id})) for k in self.alliances if people_id in k)
+
     def at_war(self, people_id: str) -> bool:
         return any(people_id in key for key in self.wars)
 
@@ -146,6 +155,8 @@ class WorldState:
             tuple(sorted((p, s.alive, s.population, s.as_of) for p, s in self.peoples.items())),
             tuple(sorted((tuple(sorted(k)), w.aggressor, w.started) for k, w in self.wars.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_war_end.items())),
+            tuple(sorted((tuple(sorted(k)), t) for k, t in self.alliances.items())),
+            tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_treaty_end.items())),
         )
 
     def copy(self) -> "WorldState":
@@ -158,6 +169,8 @@ class WorldState:
         }
         clone.wars = dict(self.wars)
         clone.last_war_end = dict(self.last_war_end)
+        clone.alliances = dict(self.alliances)
+        clone.last_treaty_end = dict(self.last_treaty_end)
         return clone
 
     # ---- reducer -----------------------------------------------------------------------
@@ -171,6 +184,8 @@ class WorldState:
             EventKind.EXPANSION: self._expansion,
             EventKind.WAR_DECLARED: self._war_declared,
             EventKind.WAR_ENDED: self._war_ended,
+            EventKind.ALLIANCE: self._alliance,
+            EventKind.TREATY_BROKEN: self._treaty_broken,
             EventKind.EXTINCTION: self._extinction,
             EventKind.NOTE: self._note,
         }.get(event.kind)
@@ -232,7 +247,46 @@ class WorldState:
         if key in self.wars:
             msg = f"event {e.id}: {a} and {d} are already at war"
             raise InvalidEventError(msg)
+        if key in self.alliances:
+            msg = f"event {e.id}: {a} and {d} are allied; break the treaty first"
+            raise InvalidEventError(msg)
+        intervention = e.payload.get("intervention", False)
+        if not isinstance(intervention, bool):
+            msg = f"event {e.id}: intervention must be true or false"
+            raise InvalidEventError(msg)
+        principal = e.payload.get("on_behalf_of")
+        if principal is not None and (
+            not isinstance(principal, str) or principal not in self.ctx.peoples
+        ):
+            msg = f"event {e.id}: on_behalf_of must be a known people"
+            raise InvalidEventError(msg)
         self.wars[key] = War(aggressor=a, defender=d, started=e.time)
+
+    def _alliance(self, e: Event) -> None:
+        a, b = self._actors(e, 2)
+        self._require_alive(a, e)
+        self._require_alive(b, e)
+        key = pair_key(a, b)
+        if key in self.wars:
+            msg = f"event {e.id}: {a} and {b} are at war and cannot ally"
+            raise InvalidEventError(msg)
+        if key in self.alliances:
+            msg = f"event {e.id}: {a} and {b} are already allied"
+            raise InvalidEventError(msg)
+        self.alliances[key] = e.time
+
+    def _treaty_broken(self, e: Event) -> None:
+        a, b = self._actors(e, 2)
+        key = pair_key(a, b)
+        if key not in self.alliances:
+            msg = f"event {e.id}: {a} and {b} are not allied"
+            raise InvalidEventError(msg)
+        reason = e.payload.get("reason", "")
+        if not isinstance(reason, str):
+            msg = f"event {e.id}: reason must be text"
+            raise InvalidEventError(msg)
+        del self.alliances[key]
+        self.last_treaty_end[key] = e.time
 
     def _war_ended(self, e: Event) -> None:
         a, d = self._actors(e, 2)
@@ -281,6 +335,8 @@ class WorldState:
         state.as_of = e.time
         for key in [k for k in self.wars if pid in k]:
             del self.wars[key]
+        for key in [k for k in self.alliances if pid in k]:
+            del self.alliances[key]
 
     # ---- helpers -----------------------------------------------------------------------
 

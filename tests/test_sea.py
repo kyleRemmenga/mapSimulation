@@ -117,6 +117,20 @@ def test_range_below_two_or_zero_disables_sea_travel() -> None:
     assert linked(regions, 2) == {(0, 1), (1, 0)}
 
 
+def test_all_water_is_navigable_including_inland_lakes() -> None:
+    """Design decision: people may cross any water. An island in an inland lake is reachable."""
+    cells = np.full((30, 30), PLAINS, dtype=np.uint8)
+    cells[8:22, 8:22] = 0  # an inland lake, entirely surrounded by the continent
+    cells[13:17, 13:17] = PLAINS  # an islet in the middle of it
+    regions = layout(cells, target=60)
+    islet = regions.region_at(14, 14)
+    assert islet is not None
+    shore = {r.id for r in regions.regions if r.landmass != islet.landmass}
+    assert shore
+    links = compute_sea_links(regions, 25)
+    assert links[islet.id] & shore  # the islet is boat-reachable from the mainland shore
+
+
 def test_no_regions_means_no_links() -> None:
     assert compute_sea_links(layout(np.zeros((5, 5), dtype=np.uint8)), 10) == ()
 

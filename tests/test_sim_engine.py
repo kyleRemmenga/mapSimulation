@@ -53,6 +53,9 @@ def check_history(ctx: SimContext, result: SimResult, start: float, end: float) 
     assert all(s.population >= 0 for s in state.peoples.values())
     for key in state.wars:
         assert all(state.is_alive(p) for p in key)
+    for key in state.alliances:
+        assert all(state.is_alive(p) for p in key)
+        assert key not in state.wars  # allies never fight each other
     declared = {pair_key(*e.actors) for e in kinds(events, K.WAR_DECLARED)}
     assert {pair_key(*e.actors) for e in kinds(events, K.WAR_ENDED)} <= declared
 
@@ -134,7 +137,8 @@ def test_busy_peoples_do_not_expand_or_declare_during_a_war() -> None:
     open_wars: dict[frozenset[str], float] = {}
     for e in result.events:
         if e.kind == K.WAR_DECLARED:
-            assert not any(set(e.actors) & set(k) for k in open_wars)
+            if not e.payload.get("intervention"):  # allies are pulled in; others choose freely
+                assert not any(set(e.actors) & set(k) for k in open_wars)
             open_wars[pair_key(*e.actors)] = e.time
         elif e.kind == K.WAR_ENDED:
             del open_wars[pair_key(*e.actors)]

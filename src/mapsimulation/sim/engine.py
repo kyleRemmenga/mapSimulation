@@ -71,7 +71,7 @@ _STALEMATE_CASUALTIES = (0.05, 0.2)
 class _Scheduled:
     time: float
     seq: int
-    kind: Literal["act", "resolve"] = field(compare=False)
+    kind: Literal["act", "resolve", "lapse"] = field(compare=False)
     people: str = field(compare=False, default="")
     war: frozenset[str] = field(compare=False, default=frozenset())
     war_started: float = field(compare=False, default=0.0)
@@ -136,6 +136,8 @@ class _Engine:
                 break
             if item.kind == "act":
                 self._act(item.people, item.time)
+            elif item.kind == "lapse":
+                self._lapse(item)
             else:
                 self._resolve(item)
         return SimResult(tuple(self.events), self.state)
@@ -143,7 +145,7 @@ class _Engine:
     def _push(
         self,
         time: float,
-        kind: Literal["act", "resolve"],
+        kind: Literal["act", "resolve", "lapse"],
         *,
         people: str = "",
         war: frozenset[str] = frozenset(),
@@ -230,6 +232,9 @@ class _Engine:
         if crowded and not free and self._try_sea_settlement(pid, time):
             return
 
+        if self._try_alliance(pid, time) or self._try_betrayal(pid, time, crowded, bool(free)):
+            return
+
         war_odds = (
             params.war_chance * people.aggression * (1.0 - _DIPLOMACY_DAMPING * people.diplomacy)
         )
@@ -274,9 +279,8 @@ class _Engine:
         }
         return sorted(found)
 
-    def _rival_peoples(self, pid: str, time: float) -> dict[str, bool]:
-        """Peoples ``pid`` could attack now, mapped to whether contact is by sea only."""
-        truce = self.ctx.params.truce_years
+    def _contacts(self, pid: str) -> tuple[set[str], set[str]]:
+        """Living peoples whose land touches ``pid``'s, by land and by a sea link."""
         by_land: set[str] = set()
         by_sea: set[str] = set()
         for r in self.state.regions_of.get(pid, ()):
@@ -286,12 +290,118 @@ class _Engine:
             ):
                 for n in contacts:
                     other = self.state.owner[n]
-                    if other is None or other == pid or self.state.at_war(other):
-                        continue
-                    last = self.state.last_war_end.get(pair_key(pid, other))
-                    if last is None or time - last >= truce:
+                    if other is not None and other != pid:
                         found.add(other)
-        return {other: other not in by_land for other in sorted(by_land | by_sea)}
+        return by_land, by_sea
+
+    def _rival_peoples(self, pid: str, time: float) -> dict[str, bool]:
+        """Peoples ``pid`` could attack now, mapped to whether contact is by sea only."""
+        truce = self.ctx.params.truce_years
+        by_land, by_sea = self._contacts(pid)
+        rivals: dict[str, bool] = {}
+        for other in sorted(by_land | by_sea):
+            key = pair_key(pid, other)
+            if self.state.at_war(other) or key in self.state.alliances:
+                continue
+            last = self.state.last_war_end.get(key)
+            if last is None or time - last >= truce:
+                rivals[other] = other not in by_land
+        return rivals
+
+    # ---- diplomacy ---------------------------------------------------------------------
+
+    def _try_alliance(self, pid: str, time: float) -> bool:
+        """A diplomatic people may swear an alliance with a neighbour it is not fighting."""
+        params = self.ctx.params
+        by_land, by_sea = self._contacts(pid)
+        enemies = {o for key in self.state.wars if pid in key for o in key if o != pid}
+        options: list[str] = []
+        weights: list[float] = []
+        for other in sorted(by_land | by_sea):
+            key = pair_key(pid, other)
+            last_break = self.state.last_treaty_end.get(key)
+            recent = last_break is not None and time - last_break < params.truce_years
+            if key in self.state.alliances or key in self.state.wars or recent:
+                continue
+            options.append(other)
+            shared = any(pair_key(other, e) in self.state.wars for e in enemies)
+            weights.append(3.0 if shared else 1.0)
+        if not options:
+            return False
+        mine = self.ctx.peoples[pid].diplomacy
+        target = self.rng.choices(options, weights=weights)[0]
+        theirs = self.ctx.peoples[target].diplomacy
+        if self.rng.random() >= params.alliance_chance * (mine + theirs) / 2.0:
+            return False
+        self._emit(
+            time,
+            EventKind.ALLIANCE,
+            (pid, target),
+            f"The {_p(pid)} and the {_p(target)} swear an alliance.",
+        )
+        span = self.rng.expovariate(1.0 / params.alliance_duration)
+        self._push(time + max(1.0, span), "lapse", war=pair_key(pid, target), war_started=time)
+        return True
+
+    def _lapse(self, item: _Scheduled) -> None:
+        since = self.state.alliances.get(item.war)
+        if since is None or since != item.war_started:
+            return  # already ended (betrayal, or a partner died out), or re-sworn since
+        a, b = sorted(item.war)
+        self._emit(
+            item.time,
+            EventKind.TREATY_BROKEN,
+            (a, b),
+            f"The alliance between the {_p(a)} and the {_p(b)} lapses.",
+            payload={"reason": "lapsed"},
+        )
+
+    def _try_betrayal(self, pid: str, time: float, crowded: bool, has_free_land: bool) -> bool:
+        """A land-hungry, undiplomatic people may break faith with a neighbouring ally.
+
+        Only the treaty is broken; whether war follows is up to the usual war decision.
+        """
+        if not crowded or has_free_land:
+            return False
+        people = self.ctx.peoples[pid]
+        odds = self.ctx.params.betrayal_chance * people.aggression * (1.0 - people.diplomacy)
+        by_land, by_sea = self._contacts(pid)
+        victims = [a for a in self.state.allies_of(pid) if a in by_land | by_sea]
+        if not victims or self.rng.random() >= odds:
+            return False
+        victim = self.rng.choice(victims)
+        self._emit(
+            time,
+            EventKind.TREATY_BROKEN,
+            (pid, victim),
+            f"The {_p(pid)} betray their alliance with the {_p(victim)}.",
+            payload={"reason": "betrayal"},
+        )
+        return True  # any war that follows goes through the normal war rules and settings
+
+    def _call_allies(self, aggressor: str, defender: str, time: float) -> None:
+        """Allies of either side may join the war against the other principal."""
+        chance = self.ctx.params.intervention_chance
+        for principal, enemy in ((defender, aggressor), (aggressor, defender)):
+            for ally in self.state.allies_of(principal):
+                key = pair_key(ally, enemy)
+                if (
+                    ally == enemy
+                    or not self.state.is_alive(ally)
+                    or not self.state.is_alive(enemy)
+                    or key in self.state.wars
+                    or key in self.state.alliances  # allied to both sides: stays neutral
+                ):
+                    continue
+                if self.rng.random() < chance:
+                    self._declare(
+                        ally,
+                        enemy,
+                        time,
+                        {"intervention": True, "on_behalf_of": principal},
+                        text=f"The {_p(ally)} join the war against the {_p(enemy)}.",
+                        call_allies=False,
+                    )
 
     def _maybe_declare_war(self, pid: str, time: float) -> None:
         rivals = self._rival_peoples(pid, time)
@@ -307,15 +417,35 @@ class _Engine:
         target = self.rng.choices(candidates, weights=weights)[0]
         naval = rivals[target]
         how = " across the sea" if naval else ""
+        self._declare(
+            pid,
+            target,
+            time,
+            {"by_sea": True} if naval else None,
+            text=f"The {_p(pid)} declare war on the {_p(target)}{how}.",
+        )
+
+    def _declare(
+        self,
+        aggressor: str,
+        defender: str,
+        time: float,
+        payload: dict[str, JsonValue] | None,
+        *,
+        text: str | None = None,
+        call_allies: bool = True,
+    ) -> None:
         self._emit(
             time,
             EventKind.WAR_DECLARED,
-            (pid, target),
-            f"The {_p(pid)} declare war on the {_p(target)}{how}.",
-            payload={"by_sea": True} if naval else None,
+            (aggressor, defender),
+            text or f"The {_p(aggressor)} declare war on the {_p(defender)}.",
+            payload=payload,
         )
         duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
-        self._push(time + duration, "resolve", war=pair_key(pid, target), war_started=time)
+        self._push(time + duration, "resolve", war=pair_key(aggressor, defender), war_started=time)
+        if call_allies:
+            self._call_allies(aggressor, defender, time)
 
     def _strength(self, pid: str, time: float, *, defending: bool) -> float:
         people: People = self.ctx.peoples[pid]
@@ -392,13 +522,10 @@ class _Engine:
         border = [r for r in owned if neighbors[r] & held]
         queued = set(border)
         taken: list[int] = []
-        while len(taken) < count:
-            if border:
-                i = self.rng.randrange(len(border))
-                border[i], border[-1] = border[-1], border[i]
-                pick = border.pop()
-            else:  # the loser's remaining land touches nothing the winner holds
-                pick = self.rng.choice(sorted(remaining))
+        while len(taken) < count and border:
+            i = self.rng.randrange(len(border))
+            border[i], border[-1] = border[-1], border[i]
+            pick = border.pop()
             queued.discard(pick)
             remaining.discard(pick)
             taken.append(pick)

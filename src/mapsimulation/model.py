@@ -167,9 +167,10 @@ _Fraction = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
 class SimParams:
     """DM-tunable simulation knobs.
 
-    Defaults were calibrated on generated peoples over 1,000 years: on a map of ~160 regions,
-    4 peoples see roughly 0.5 wars per century and 8 peoples about 1.5, with ~5-25% of
-    peoples dying out. Crowding is the main driver: more peoples per region means more war.
+    Defaults were calibrated on generated peoples over 1,000 years on maps of ~160 regions:
+    4 peoples start about 0.4 wars per century (allies joining add ~0.15 more), 8 peoples about
+    1.3 (+0.8), and 2-22% of peoples die out, more when the map is crowded. Crowding is the
+    main driver: more peoples per region means more war.
     """
 
     people_per_cell: _Positive = 25.0  # carrying capacity per map cell of plains
@@ -189,6 +190,10 @@ class SimParams:
     # neighbouring coasts are linked, so values above the widest gap you care about change little.
     sea_range: Annotated[float, Field(ge=0.0, le=1024.0, allow_inf_nan=False)] = 25.0
     sea_settlement_chance: _Fraction = 0.3  # chance a crowded people with no free land sails off
+    alliance_chance: _Fraction = 0.2  # base chance per decision that a diplomatic people allies
+    alliance_duration: _Positive = 150.0  # mean years before an alliance lapses
+    betrayal_chance: _Fraction = 0.1  # base chance per decision that a hard people breaks faith
+    intervention_chance: _Fraction = 0.5  # chance each ally joins a war on its friend's side
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)
