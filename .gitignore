@@ -221,3 +221,4 @@ __marimo__/
 
 # Claude local overrides
 .claude/settings.local.json
+.claude/worktrees/

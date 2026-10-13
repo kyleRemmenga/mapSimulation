@@ -110,7 +110,8 @@ class Project:
     def has_region_references(self) -> bool:
         """Does anything in the project store a region id (so a layout change would matter)?"""
         return any(p.home_region is not None for p in self.peoples) or any(
-            e.region is not None or e.kind != EventKind.NOTE for e in self.events
+            e.region is not None or e.kind != EventKind.NOTE or "{region:" in e.text
+            for e in self.events
         )
 
     def layout_status(self) -> LayoutStatus:
@@ -154,27 +155,43 @@ class Project:
     ) -> "Project":
         """Return the project with a new config and/or map, guarding the stored history.
 
-        If the change leaves the region layout identical (e.g. only sim parameters, years or
-        names changed, or a terrain tweak that moves no border) the history is kept. If it
-        would change the layout while region ids are stored, this raises ``ProjectError``
-        unless ``discard_history=True``, which drops events and chosen homelands (their ids
-        would be meaningless) and forgets the fingerprint.
+        The history is kept when the change leaves the layout the ids were recorded against
+        intact (only sim parameters, years or names changed; a terrain tweak that moves no
+        border; or settings restored to what they were). Otherwise this raises
+        ``ProjectError`` unless ``discard_history=True``, which drops events and chosen
+        homelands (their ids would be meaningless) and forgets the fingerprint. That also
+        recovers a project that is already out of date (status ``"changed"``).
         """
-        new_config = config or self.config
-        new_map = self.map_bytes if map_bytes is None else map_bytes
-        candidate = replace(self, config=new_config, map_bytes=new_map)
-        if not self.has_region_references() or not _layout_inputs_differ(self, candidate):
+        candidate = self._evolve(
+            config=config or self.config,
+            map_bytes=self.map_bytes if map_bytes is None else map_bytes,
+        )
+        if not self.has_region_references():
+            return replace(candidate, layout=None)  # nothing to protect; drop any stale record
+        inputs_changed = _layout_inputs_differ(self, candidate)
+        status = self.layout_status()
+        if status == "ok" and not inputs_changed:
             return candidate
-        if candidate.region_map().fingerprint() == self.region_map().fingerprint():
-            return candidate
+        if status == "unverified" and not inputs_changed:
+            return candidate  # no new damage; still unverifiable
+        if self.layout is not None and candidate.region_map().fingerprint() == self.layout:
+            return candidate  # unchanged by this edit, or restored to the recorded layout
         if not discard_history:
             msg = (
-                "this change would alter the region layout and orphan the existing history "
-                "and homelands; pass discard_history=True to drop them"
+                "the existing history and homelands refer to a region layout that "
+                + (
+                    "this change would alter"
+                    if status == "ok"
+                    else "is already out of date or cannot be verified"
+                )
+                + "; restore the old settings, or pass discard_history=True to drop them"
             )
             raise ProjectError(msg)
-        return replace(
-            candidate,
+        return candidate.discard_history()
+
+    def discard_history(self) -> "Project":
+        """Drop events, chosen homelands and the layout record (the peoples themselves stay)."""
+        return self._evolve(
             events=(),
             layout=None,
             peoples=tuple(replace(p, home_region=None) for p in self.peoples),
@@ -182,7 +199,7 @@ class Project:
 
     def clear_history(self) -> "Project":
         """Drop all events (keeps peoples, their chosen homelands, and the layout record)."""
-        return replace(self, events=(), layout=self.layout if self._homes_chosen() else None)
+        return self._evolve(events=(), layout=self.layout if self._homes_chosen() else None)
 
     def choose_homeland(self, people_id: str, region: int) -> "Project":
         """Set a people's homeland, recording the layout the region id refers to."""
@@ -193,12 +210,30 @@ class Project:
         if people_id not in {p.id for p in self.peoples}:
             msg = f"unknown people {people_id!r}"
             raise ProjectError(msg)
-        if self.layout_status() == "changed":
+        status = self.layout_status()
+        if status == "changed":
             self.validate_references()  # raises with the explanation
+        if status == "unverified":
+            msg = (
+                "the region numbers already in this project cannot be verified against the "
+                "current map; discard_history() first, then choose homelands"
+            )
+            raise ProjectError(msg)
         peoples = tuple(
             replace(p, home_region=region) if p.id == people_id else p for p in self.peoples
         )
-        return replace(self, peoples=peoples, layout=self.layout or regions.fingerprint())
+        layout = self.layout if status == "ok" else regions.fingerprint()
+        return self._evolve(peoples=peoples, layout=layout)
+
+    def _evolve(self, **changes: Any) -> "Project":
+        """``dataclasses.replace`` that reuses the (expensive) terrain/region caches whenever the
+        change cannot affect the layout."""
+        new = replace(self, **changes)
+        if not _layout_inputs_differ(self, new):
+            for key in ("grid", "regions"):
+                if key in self._derived:
+                    new._derived[key] = self._derived[key]
+        return new
 
     def _homes_chosen(self) -> bool:
         return any(p.home_region is not None for p in self.peoples)
@@ -244,7 +279,7 @@ class Project:
         """Drop the DM's name for ``region``, restoring its generated name."""
         regions = regions or self.region_map()
         kept = self._names_except(regions, region)
-        return replace(self, config=replace(self.config, region_names=kept))
+        return self._evolve(config=replace(self.config, region_names=kept))
 
     def reset_region_name_at(self, x: int, y: int) -> "Project":
         regions = self.region_map()
@@ -265,7 +300,7 @@ class Project:
             peoples = tuple(replace(p, name=name) if p.id == people_id else p for p in self.peoples)
         except ValueError as exc:
             raise ProjectError(str(exc)[:300]) from exc
-        return replace(self, peoples=peoples)
+        return self._evolve(peoples=peoples)
 
     def _with_name(self, regions: RegionMap, region: int, entry: RegionName) -> "Project":
         kept = self._names_except(regions, region)
@@ -274,7 +309,7 @@ class Project:
         except ValidationError as exc:
             msg = "too many region names; reset some or remove orphaned ones"
             raise ProjectError(msg) from exc
-        return replace(self, config=config)
+        return self._evolve(config=config)
 
     def _names_except(self, regions: RegionMap, region: int) -> tuple[RegionName, ...]:
         return tuple(o for o in self.config.region_names if resolve_region(regions, o) != region)

@@ -96,9 +96,14 @@ class RegionMap:
 
         Region ids only mean something relative to a layout. Anything that stores ids (events,
         homelands) should store this too, so it can tell when the ids no longer apply.
+
+        It covers which cell belongs to which id, not what terrain the cells hold: a terrain
+        tweak that moves no border keeps every id valid (the history is a list of facts about
+        regions), though capacities, and so the *derived* populations, are recomputed from the
+        new terrain. Bytes are little-endian so the value is the same on every platform.
         """
         digest = hashlib.sha256(f"{self.height}x{self.width}:".encode())
-        digest.update(self.labels.tobytes())
+        digest.update(self.labels.astype("<i4").tobytes())
         return digest.hexdigest()[:16]
 
     def region_at(self, x: int, y: int) -> Region | None:

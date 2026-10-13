@@ -223,7 +223,8 @@ def test_simulating_on_a_stale_layout_is_refused() -> None:
 def test_logs_show_plain_region_numbers_instead_of_wrong_names_after_a_layout_change() -> None:
     done = simulated()
     good = render_events(done)
-    assert any("{" not in t and "region " not in t for t in good)
+    assert any("{region:" in e.text for e in done.events)  # the history really names regions
+    assert not any("region " in t and "{" in t for t in good)
     broken = replace(done, config=replace(done.config, target_cells_per_region=33))
     assert broken.layout_status() == "changed"
     shown = render_events(broken)
@@ -263,3 +264,138 @@ def test_a_malformed_fingerprint_in_a_file_is_rejected(tmp_path: Path) -> None:
     path.write_text(json.dumps(doc))
     with pytest.raises(ProjectError, match="layout"):
         load_project(tmp_path)
+
+
+# ---- regressions from review of the fingerprint logic --------------------------
+
+
+def stale(p: Project, **config_changes: object) -> Project:
+    """A project whose layout inputs were changed behind modified()'s back."""
+    return replace(p, config=replace(p.config, **config_changes))
+
+
+def test_an_unverified_project_cannot_be_blessed_by_choosing_a_homeland() -> None:
+    done = simulated()
+    unverified = stale(replace(done, layout=None), seed=done.config.seed + 9)
+    assert unverified.layout_status() == "unverified"
+    with pytest.raises(ProjectError, match="cannot be verified"):
+        unverified.choose_homeland(done.peoples[0].id, 0)
+    recovered = unverified.discard_history().choose_homeland(done.peoples[0].id, 0)
+    assert recovered.layout_status() == "ok"
+    assert recovered.events == ()
+
+
+def test_a_project_that_is_already_stale_can_be_recovered() -> None:
+    done = simulated()
+    chosen = done.choose_homeland(done.peoples[0].id, 3)
+    broken = stale(chosen, target_cells_per_region=33)
+    assert broken.layout_status() == "changed"
+    with pytest.raises(ProjectError, match="out of date"):
+        broken.modified(config=replace(broken.config, name="rename only"))
+    fixed = broken.modified(config=broken.config, discard_history=True)
+    assert fixed.events == ()
+    assert fixed.layout is None
+    assert all(p.home_region is None for p in fixed.peoples)
+    assert fixed.layout_status() == "not-applicable"
+    fixed.choose_homeland(fixed.peoples[0].id, 0)  # and it is usable again
+
+
+def test_restoring_the_original_settings_makes_a_stale_project_valid_again() -> None:
+    done = simulated()
+    broken = stale(done, target_cells_per_region=33)
+    assert broken.layout_status() == "changed"
+    restored = broken.modified(config=done.config)
+    assert restored.events == done.events
+    assert restored.layout_status() == "ok"
+
+
+def test_a_stale_fingerprint_with_nothing_to_protect_is_dropped() -> None:
+    done = simulated()
+    orphaned_record = replace(
+        done, events=(), peoples=tuple(replace(p, home_region=None) for p in done.peoples)
+    )
+    assert orphaned_record.layout is not None
+    assert orphaned_record.layout_status() == "not-applicable"
+    moved = orphaned_record.modified(config=replace(done.config, seed=done.config.seed + 1))
+    assert moved.layout is None
+    chosen = moved.choose_homeland(moved.peoples[0].id, 1)
+    assert chosen.layout_status() == "ok"  # no false "changed" from the leftover record
+
+
+def test_unverified_projects_can_still_change_non_layout_settings() -> None:
+    done = simulated()
+    unverified = replace(done, layout=None)
+    ok = unverified.modified(config=replace(done.config, sim=SimParams(war_chance=0.5)))
+    assert ok.events == done.events
+    with pytest.raises(ProjectError, match="cannot be verified"):
+        unverified.modified(config=replace(done.config, seed=done.config.seed + 1))
+
+
+def test_region_placeholders_in_note_text_count_as_references() -> None:
+    bare = fill_peoples(project(), 2)
+    note = replace(make_event(K.NOTE), text="A battle at {region:3}.")
+    with_note = replace(bare, events=(note,))
+    assert with_note.has_region_references()
+    assert with_note.layout_status() == "unverified"
+    with pytest.raises(ProjectError, match="cannot be verified"):
+        with_note.modified(config=replace(bare.config, seed=bare.config.seed + 77))
+    prose = replace(bare, events=(replace(make_event(K.NOTE), text="No places here."),))
+    assert not prose.has_region_references()
+
+
+def test_every_layout_input_is_noticed() -> None:
+    done = simulated()
+    cases = {
+        "seed": replace(done.config, seed=done.config.seed + 1),
+        "target": replace(
+            done.config, target_cells_per_region=done.config.target_cells_per_region + 7
+        ),
+        "max_dimension": replace(done.config, max_dimension=40),
+    }
+    for label, config in cases.items():
+        with pytest.raises(ProjectError, match="discard_history=True"):
+            done.modified(config=config)
+        assert label  # (parametrised by hand so a failure names the input in the traceback)
+    with pytest.raises(ProjectError, match="discard_history=True"):
+        done.modified(map_bytes=map_png(seed=99))
+
+
+def test_fingerprint_bytes_are_platform_independent() -> None:
+    import hashlib
+
+    regions = project().region_map()
+    expected = hashlib.sha256(f"{regions.height}x{regions.width}:".encode())
+    expected.update(regions.labels.astype("<i4").tobytes())
+    assert regions.fingerprint() == expected.hexdigest()[:16]
+
+
+def test_layout_preserving_edits_reuse_the_expensive_caches() -> None:
+    done = simulated()
+    grid, regions = done.terrain_grid(), done.region_map()
+    renamed = done.rename_people(done.peoples[0].id, "Renamed")
+    assert renamed.terrain_grid() is grid
+    assert renamed.region_map() is regions
+    tuned = done.modified(config=replace(done.config, sim=SimParams(war_chance=0.5)))
+    assert tuned.region_map() is regions
+    homed = done.choose_homeland(done.peoples[0].id, 2)
+    assert homed.region_map() is regions
+    assert (
+        done.modified(
+            config=replace(done.config, seed=done.config.seed + 1), discard_history=True
+        ).region_map()
+        is not regions
+    )
+
+
+def test_a_terrain_tweak_that_moves_no_border_keeps_history_replayable() -> None:
+    """Documented trade-off: ids stay valid, derived populations recompute from new terrain."""
+    from mapsimulation.sim.state import SimContext, replay
+
+    done = simulated()
+    harmless, _ = _terrain_corrections(done)
+    kept = done.modified(config=harmless)
+    assert kept.events == done.events
+    ctx = SimContext(kept.region_map(), {p.id: p for p in kept.peoples}, kept.config.sim)
+    state = replay(ctx, kept.ordered_events(), kept.config.start_year)  # must not raise
+    original = SimContext(done.region_map(), {p.id: p for p in done.peoples}, done.config.sim)
+    assert replay(original, done.ordered_events(), done.config.start_year).owner == state.owner

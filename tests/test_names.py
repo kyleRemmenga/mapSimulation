@@ -243,9 +243,12 @@ def test_derived_data_is_computed_once_per_project() -> None:
     assert p.terrain_grid() is p.terrain_grid()
     assert p.region_names() is p.region_names()
     renamed = p.rename_region(0, "Fresh")
-    assert renamed.region_map() is not p.region_map()  # a new project recomputes
+    assert renamed.region_map() is p.region_map()  # a rename cannot move borders: reuse the map
+    assert renamed.region_names() is not p.region_names()  # but the names are recomputed
     assert renamed.region_names()[0] == "Fresh"
     assert p.region_names()[0] != "Fresh"
+    reseeded = replace(p, config=replace(p.config, seed=p.config.seed + 1))
+    assert reseeded.region_map() is not p.region_map()  # a different layout is a new map
 
 
 def test_names_survive_save_and_load(tmp_path: Path) -> None:
