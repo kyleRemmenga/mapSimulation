@@ -29,6 +29,31 @@ from pydantic import JsonValue
 from mapsimulation.model import Event, EventKind, People
 from mapsimulation.sim.state import MAX_POPULATION, SimContext, WorldState, pair_key
 
+
+def _p(pid: str) -> str:
+    return "{people:" + pid + "}"
+
+
+def _r(region: int) -> str:
+    return "{region:" + str(region) + "}"
+
+
+_LISTED_REGIONS = 4  # keeps log lines far below the 2,000-character limit on huge conquests
+
+
+def _taking(taken: list[int]) -> str:
+    """ ", taking A, B and 12 other regions" - the full list is in the event payload."""
+    if not taken:
+        return ""
+    shown = [_r(r) for r in sorted(taken)[:_LISTED_REGIONS]]
+    rest = len(taken) - len(shown)
+    if rest > 0:
+        return f", taking {', '.join(shown)} and {rest} other region{'s' if rest > 1 else ''}"
+    if len(shown) > 1:
+        return f", taking {', '.join(shown[:-1])} and {shown[-1]}"
+    return f", taking {shown[0]}"
+
+
 # Decisions come _MIN_ACTION_RATE..(_MIN_ACTION_RATE + 1) times as often as the mean
 # interval, depending on how aggressive/expansionist a people is (0.5x..1.5x).
 _MIN_ACTION_RATE = 0.5
@@ -152,7 +177,6 @@ class _Engine:
 
     def _found(self, pid: str, region: int, time: float) -> None:
         params = self.ctx.params
-        name = self.ctx.peoples[pid].name
         population = min(
             MAX_POPULATION,
             max(
@@ -164,7 +188,7 @@ class _Engine:
             time,
             EventKind.FOUNDING,
             (pid,),
-            f"The {name} are established in region {region}.",
+            f"The {_p(pid)} are established in {_r(region)}.",
             region=region,
             payload={"population": population},
         )
@@ -196,7 +220,7 @@ class _Engine:
                 time,
                 EventKind.EXPANSION,
                 (pid,),
-                f"The {people.name} settle region {region}.",
+                f"The {_p(pid)} settle {_r(region)}.",
                 region=region,
             )
             return
@@ -244,13 +268,11 @@ class _Engine:
             for r in rivals
         ]
         target = self.rng.choices(rivals, weights=weights)[0]
-        name_a = self.ctx.peoples[pid].name
-        name_d = self.ctx.peoples[target].name
         self._emit(
             time,
             EventKind.WAR_DECLARED,
             (pid, target),
-            f"The {name_a} declare war on the {name_d}.",
+            f"The {_p(pid)} declare war on the {_p(target)}.",
         )
         duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
         self._push(time + duration, "resolve", war=pair_key(pid, target), war_started=time)
@@ -272,7 +294,6 @@ class _Engine:
         strength_a = self._strength(a, time, defending=False)
         strength_d = self._strength(d, time, defending=True)
         p_attacker = strength_a**2 / (strength_a**2 + strength_d**2)
-        names = self.ctx.peoples
 
         winner: str | None = None
         loser: str | None = None
@@ -283,9 +304,7 @@ class _Engine:
                 a: self.rng.uniform(*_STALEMATE_CASUALTIES),
                 d: self.rng.uniform(*_STALEMATE_CASUALTIES),
             }
-            text = (
-                f"The war between the {names[a].name} and the {names[d].name} ends in a stalemate."
-            )
+            text = f"The war between the {_p(a)} and the {_p(d)} ends in a stalemate."
         else:
             attacker_wins = self.rng.random() < p_attacker
             outcome = "attacker_victory" if attacker_wins else "defender_victory"
@@ -296,8 +315,8 @@ class _Engine:
                 loser: self.rng.uniform(*_WAR_LOSER_CASUALTIES),
                 winner: self.rng.uniform(*_WAR_WINNER_CASUALTIES),
             }
-            land = f" and take {len(taken)} region(s)" if taken else ""
-            text = f"The {names[winner].name} defeat the {names[loser].name}{land}."
+            land = _taking(taken)
+            text = f"The {_p(winner)} defeat the {_p(loser)}{land}."
         self._emit(
             time,
             EventKind.WAR_ENDED,
@@ -353,6 +372,5 @@ class _Engine:
         """Emit an extinction if ``pid`` can no longer sustain a viable population."""
         if self.state.population_at(pid, time) >= self.ctx.params.min_viable_population:
             return False
-        name = self.ctx.peoples[pid].name
-        self._emit(time, EventKind.EXTINCTION, (pid,), f"The {name} pass out of history.")
+        self._emit(time, EventKind.EXTINCTION, (pid,), f"The {_p(pid)} pass out of history.")
         return True

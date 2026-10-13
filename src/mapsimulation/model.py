@@ -32,6 +32,7 @@ from mapsimulation.regions import DEFAULT_TARGET_CELLS
 
 MAX_ACTORS = 64
 MAX_TERRAIN_OVERRIDES = 200_000
+MAX_REGION_NAMES = 20_000
 _STRICT_SHAPE = ConfigDict(extra="forbid", strict=True)
 
 
@@ -187,6 +188,20 @@ class SimParams:
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)
+class RegionName:
+    """A DM-chosen region name, anchored to map cell ``(x, y)``.
+
+    Anchoring to a cell (not a region id, which changes whenever the layout is recomputed)
+    keeps the name with its place. If the cell stops being land the name is "orphaned": it
+    is kept, reported, and not applied to any other region.
+    """
+
+    x: Annotated[int, Field(ge=0)]
+    y: Annotated[int, Field(ge=0)]
+    name: Name
+
+
+@dataclass(frozen=True, config=_STRICT_SHAPE)
 class ProjectConfig:
     name: Name
     seed: Annotated[int, Field(ge=0, lt=2**63)] = 0
@@ -195,6 +210,7 @@ class ProjectConfig:
     start_year: Year = 0.0
     end_year: Year = 1000.0
     sim: SimParams = Field(default_factory=SimParams)
+    region_names: Annotated[tuple[RegionName, ...], Field(max_length=MAX_REGION_NAMES)] = ()
     terrain_overrides: Annotated[
         tuple[TerrainOverride, ...], Field(max_length=MAX_TERRAIN_OVERRIDES)
     ] = ()
