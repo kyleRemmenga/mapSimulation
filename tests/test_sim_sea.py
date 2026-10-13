@@ -229,6 +229,85 @@ def test_less_expansionist_peoples_sail_less_often() -> None:
     assert 0.25 < rate(1.0) < 0.35  # 0.3 * (0.3 + 0.7 * 1) = 0.30
 
 
+def test_boats_leave_from_the_lowest_numbered_owned_region_that_reaches_the_target() -> None:
+    cells = np.zeros((10, 36), dtype=np.uint8)
+    cells[:, 0:10] = PLAINS  # left island
+    cells[:, 14:24] = PLAINS  # middle island: owned, and also within range of the right island
+    cells[:, 28:36] = PLAINS  # right island: the free coast
+    ctx = make_ctx(
+        cells,
+        target=100,
+        peoples=(make_people("a", expansionism=1.0),),
+        params=SimParams(sea_settlement_chance=1.0),
+    )
+    by_x = sorted(ctx.regions.regions, key=lambda r: r.centroid[0])
+    left, middle, right = (r.id for r in by_x)
+    assert right in ctx.sea[middle]
+    for seed in range(20):
+        engine = _Engine(ctx, random.Random(seed), 0.0, 100.0)
+        engine.state.apply(make_event(K.FOUNDING, ("a",), region=left, population=500))
+        engine.state.apply(make_event(K.EXPANSION, ("a",), region=middle))
+        engine._try_sea_settlement("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+        voyage = engine.events[-1]
+        assert voyage.region == right
+        assert voyage.payload["from_region"] == middle  # the only owned region that can reach it
+
+
+def test_with_several_coasts_to_sail_from_the_lowest_numbered_is_used() -> None:
+    cells = np.zeros((20, 24), dtype=np.uint8)
+    cells[:, 0:10] = PLAINS  # tall left island: two regions (top and bottom), both on the coast
+    cells[5:15, 14:24] = PLAINS  # right island facing the middle of the tall one: both halves
+    ctx = make_ctx(
+        cells,
+        target=100,
+        peoples=(make_people("a", expansionism=1.0),),
+        params=SimParams(sea_settlement_chance=1.0),
+    )
+    left = sorted(r.id for r in ctx.regions.regions_on_landmass(0))
+    (right,) = (r.id for r in ctx.regions.regions_on_landmass(1))
+    assert len(left) == 2
+    assert all(right in ctx.sea[r] for r in left)
+    for seed in range(20):
+        engine = _Engine(ctx, random.Random(seed), 0.0, 100.0)
+        engine.state.apply(make_event(K.FOUNDING, ("a",), region=left[1], population=500))
+        engine.state.apply(make_event(K.EXPANSION, ("a",), region=left[0]))
+        engine._try_sea_settlement("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+        voyage = engine.events[-1]
+        assert voyage.region == right
+        assert voyage.payload["from_region"] == left[0]
+
+
+def test_a_people_that_sails_does_not_also_declare_war_that_turn() -> None:
+    cells = np.zeros((10, 34), dtype=np.uint8)
+    cells[:, :20] = PLAINS  # left island: a's shore region and a rival's inland region
+    cells[:, 24:] = PLAINS  # right island: free
+    peoples = (
+        make_people("a", aggression=1.0, expansionism=1.0, diplomacy=0.0),
+        make_people("rival"),
+    )
+    ctx = make_ctx(
+        cells,
+        target=100,
+        peoples=peoples,
+        params=SimParams(sea_settlement_chance=1.0, war_chance=1.0),
+    )
+    right = ctx.regions.regions_on_landmass(ctx.regions.regions[-1].landmass)[0].id
+    (shore,) = ctx.sea[right]
+    (inland,) = ctx.regions.neighbors[shore]
+    sailed = 0
+    for seed in range(30):
+        engine = _Engine(ctx, random.Random(seed), 0.0, 100.0)
+        crowded = 0.9 * ctx.capacity[shore]  # well past the 70% crowding threshold
+        engine.state.apply(make_event(K.FOUNDING, ("a",), region=shore, population=crowded))
+        engine.state.apply(make_event(K.FOUNDING, ("rival",), region=inland, population=2200))
+        engine._act("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+        kinds = [(e.kind, e.payload.get("by_sea")) for e in engine.events]
+        if (K.EXPANSION, True) in kinds:
+            sailed += 1
+            assert not any(kind == K.WAR_DECLARED for kind, _ in kinds)
+    assert sailed == 30  # sailing is certain here, so the war roll is what the test is about
+
+
 # ---- naval war ------------------------------
 
 

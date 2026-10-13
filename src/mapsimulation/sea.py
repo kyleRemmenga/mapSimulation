@@ -7,7 +7,13 @@ Method: a breadth-first flood from every coastal land cell claims each water cel
 nearest coastal region (ties go to whichever the row-major scan reached first, so the result
 is deterministic). Wherever two claims meet, or a claim touches foreign land, the two regions
 are linked if the shortest boat route through that spot is at most ``max_distance`` cells.
-This links *neighbouring* coasts (the nearest on each side), not every pair within range.
+This links *neighbouring* coasts (the nearest on each side), not every pair within range, so
+raising the range beyond the widest gap you want crossed changes little. Any two regions of
+different landmasses that touch the same water cell (a one-cell strait) are always linked, even
+if another coast claimed that cell first.
+
+All water counts as navigable, including inland lakes: a lake with an island in it is a boat
+route between the island and the shore.
 """
 
 from collections import deque
@@ -29,7 +35,7 @@ def compute_sea_links(regions: RegionMap, max_distance: float) -> tuple[frozense
         return empty
     labels = regions.labels
     landmass = np.array([r.landmass for r in regions.regions], dtype=np.intp)
-    owner, dist = _flood(labels, int(max_distance))
+    owner, dist, shared = _flood(labels, int(max_distance))
     pairs: set[tuple[int, int]] = set()
 
     for a, b, da, db in _neighbour_pairs(labels, owner, dist):
@@ -38,6 +44,13 @@ def compute_sea_links(regions: RegionMap, max_distance: float) -> tuple[frozense
         if da + db + 1 <= max_distance:
             pairs.add((a, b) if a < b else (b, a))
 
+    for regions_at_cell in shared.values():  # a strait one water cell wide: distance 2
+        ordered = sorted(regions_at_cell)
+        for i, a in enumerate(ordered):
+            for b in ordered[i + 1 :]:
+                if landmass[a] != landmass[b]:
+                    pairs.add((a, b))
+
     links: list[set[int]] = [set() for _ in range(count)]
     for a, b in pairs:
         links[a].add(b)
@@ -45,13 +58,19 @@ def compute_sea_links(regions: RegionMap, max_distance: float) -> tuple[frozense
     return tuple(frozenset(s) for s in links)
 
 
-def _flood(labels: NDArray[np.int32], limit: int) -> tuple[NDArray[np.int32], NDArray[np.int32]]:
-    """Nearest coastal region (``owner``) and boat distance to it (``dist``) per water cell."""
+def _flood(
+    labels: NDArray[np.int32], limit: int
+) -> tuple[NDArray[np.int32], NDArray[np.int32], dict[tuple[int, int], set[int]]]:
+    """Nearest coastal region (``owner``) and boat distance to it (``dist``) per water cell.
+
+    Also returns, for every water cell, the set of land regions directly touching it.
+    """
     height, width = labels.shape
     grid = labels.tolist()
     owner = [[-1] * width for _ in range(height)]
     dist = [[0] * width for _ in range(height)]
     queue: deque[tuple[int, int]] = deque()
+    touching: dict[tuple[int, int], set[int]] = {}
     for y in range(height):
         for x in range(width):
             region = grid[y][x]
@@ -59,10 +78,12 @@ def _flood(labels: NDArray[np.int32], limit: int) -> tuple[NDArray[np.int32], ND
                 continue
             for dx, dy in _STEPS:
                 nx, ny = x + dx, y + dy
-                if 0 <= nx < width and 0 <= ny < height and grid[ny][nx] < 0 and owner[ny][nx] < 0:
-                    owner[ny][nx] = region
-                    dist[ny][nx] = 1
-                    queue.append((nx, ny))
+                if 0 <= nx < width and 0 <= ny < height and grid[ny][nx] < 0:
+                    touching.setdefault((nx, ny), set()).add(region)
+                    if owner[ny][nx] < 0:
+                        owner[ny][nx] = region
+                        dist[ny][nx] = 1
+                        queue.append((nx, ny))
     while queue:
         x, y = queue.popleft()
         if dist[y][x] >= limit:
@@ -73,7 +94,8 @@ def _flood(labels: NDArray[np.int32], limit: int) -> tuple[NDArray[np.int32], ND
                 owner[ny][nx] = owner[y][x]
                 dist[ny][nx] = dist[y][x] + 1
                 queue.append((nx, ny))
-    return np.array(owner, dtype=np.int32), np.array(dist, dtype=np.int32)
+    shared = {cell: regions for cell, regions in touching.items() if len(regions) > 1}
+    return np.array(owner, dtype=np.int32), np.array(dist, dtype=np.int32), shared
 
 
 def _neighbour_pairs(

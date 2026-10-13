@@ -185,7 +185,8 @@ class SimParams:
     stalemate_chance: _Fraction = 0.15  # chance a war ends with no winner and no land change
     defender_bonus: _Positive = 1.2  # strength multiplier for the defending side
     min_viable_population: _Positive = 20.0  # below this a people dies out
-    # Map cells of open water a boat can cross between coasts; 0 turns sea travel off.
+    # Map cells of open water a boat can cross between coasts; 0 turns sea travel off. Only
+    # neighbouring coasts are linked, so values above the widest gap you care about change little.
     sea_range: Annotated[float, Field(ge=0.0, le=1024.0, allow_inf_nan=False)] = 25.0
     sea_settlement_chance: _Fraction = 0.3  # chance a crowded people with no free land sails off
 
