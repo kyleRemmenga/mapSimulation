@@ -194,6 +194,11 @@ class SimParams:
     alliance_duration: _Positive = 150.0  # mean years before an alliance lapses
     betrayal_chance: _Fraction = 0.1  # base chance per decision that a hard people breaks faith
     intervention_chance: _Fraction = 0.5  # chance each ally joins a war on its friend's side
+    trade_chance: _Fraction = (
+        0.25  # base chance per decision that a diplomatic people opens a route
+    )
+    trade_duration: _Positive = 100.0  # mean years before a trade route lapses
+    trade_bonus: _Fraction = 0.08  # capacity gained per open route (at most 3 routes count)
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

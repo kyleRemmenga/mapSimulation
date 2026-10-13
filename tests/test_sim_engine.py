@@ -56,6 +56,9 @@ def check_history(ctx: SimContext, result: SimResult, start: float, end: float) 
     for key in state.alliances:
         assert all(state.is_alive(p) for p in key)
         assert key not in state.wars  # allies never fight each other
+    for key in state.trade:
+        assert all(state.is_alive(p) for p in key)
+        assert key not in state.wars  # trading partners never fight each other
     declared = {pair_key(*e.actors) for e in kinds(events, K.WAR_DECLARED)}
     assert {pair_key(*e.actors) for e in kinds(events, K.WAR_ENDED)} <= declared
 

@@ -260,7 +260,7 @@ def test_time_must_not_go_backwards() -> None:
 
 def test_unsupported_kinds_are_rejected_not_ignored() -> None:
     state = founded()
-    for kind in (K.TRADE, K.DISASTER, K.COLLAPSE):
+    for kind in (K.DISASTER, K.COLLAPSE):
         with pytest.raises(InvalidEventError, match="not supported yet"):
             state.apply(make_event(kind, ("a",), time=1.0))
 

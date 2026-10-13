@@ -27,7 +27,13 @@ from typing import Literal
 from pydantic import JsonValue
 
 from mapsimulation.model import Event, EventKind, People
-from mapsimulation.sim.state import MAX_POPULATION, SimContext, WorldState, pair_key
+from mapsimulation.sim.state import (
+    MAX_POPULATION,
+    TRADE_ROUTE_CAP,
+    SimContext,
+    WorldState,
+    pair_key,
+)
 
 
 def _p(pid: str) -> str:
@@ -71,7 +77,7 @@ _STALEMATE_CASUALTIES = (0.05, 0.2)
 class _Scheduled:
     time: float
     seq: int
-    kind: Literal["act", "resolve", "lapse"] = field(compare=False)
+    kind: Literal["act", "resolve", "lapse", "trade_lapse"] = field(compare=False)
     people: str = field(compare=False, default="")
     war: frozenset[str] = field(compare=False, default=frozenset())
     war_started: float = field(compare=False, default=0.0)
@@ -138,6 +144,8 @@ class _Engine:
                 self._act(item.people, item.time)
             elif item.kind == "lapse":
                 self._lapse(item)
+            elif item.kind == "trade_lapse":
+                self._trade_lapse(item)
             else:
                 self._resolve(item)
         return SimResult(tuple(self.events), self.state)
@@ -145,7 +153,7 @@ class _Engine:
     def _push(
         self,
         time: float,
-        kind: Literal["act", "resolve", "lapse"],
+        kind: Literal["act", "resolve", "lapse", "trade_lapse"],
         *,
         people: str = "",
         war: frozenset[str] = frozenset(),
@@ -232,7 +240,11 @@ class _Engine:
         if crowded and not free and self._try_sea_settlement(pid, time):
             return
 
-        if self._try_alliance(pid, time) or self._try_betrayal(pid, time, crowded, bool(free)):
+        if (
+            self._try_alliance(pid, time)
+            or self._try_trade(pid, time)
+            or self._try_betrayal(pid, time, crowded, bool(free))
+        ):
             return
 
         war_odds = (
@@ -356,6 +368,55 @@ class _Engine:
             payload={"reason": "lapsed"},
         )
 
+    def _try_trade(self, pid: str, time: float) -> bool:
+        """A diplomatic people may open a trade route with a neighbour (allies preferred)."""
+        params = self.ctx.params
+        if len(self.state.trade_partners(pid)) >= TRADE_ROUTE_CAP:
+            return False
+        by_land, by_sea = self._contacts(pid)
+        options: list[str] = []
+        weights: list[float] = []
+        for other in sorted(by_land | by_sea):
+            key = pair_key(pid, other)
+            if key in self.state.trade or key in self.state.wars:
+                continue
+            if len(self.state.trade_partners(other)) >= TRADE_ROUTE_CAP:
+                continue
+            options.append(other)
+            weights.append(2.0 if key in self.state.alliances else 1.0)
+        if not options:
+            return False
+        target = self.rng.choices(options, weights=weights)[0]
+        mine = self.ctx.peoples[pid].diplomacy
+        theirs = self.ctx.peoples[target].diplomacy
+        if self.rng.random() >= params.trade_chance * (mine + theirs) / 2.0:
+            return False
+        self._emit(
+            time,
+            EventKind.TRADE,
+            (pid, target),
+            f"The {_p(pid)} and the {_p(target)} open a trade route.",
+            payload={"action": "open"},
+        )
+        span = max(1.0, self.rng.expovariate(1.0 / params.trade_duration))
+        self._push(time + span, "trade_lapse", war=pair_key(pid, target), war_started=time)
+        return True
+
+    def _trade_lapse(self, item: _Scheduled) -> None:
+        since = self.state.trade.get(item.war)
+        if since is None or since != item.war_started:
+            return  # already closed (war, or a partner died out), or reopened since
+        self._close_route(item.war, item.time, "lapsed")
+
+    def _close_route(self, pair: frozenset[str], time: float, reason: str) -> None:
+        a, b = sorted(pair)
+        text = f"The trade route between the {_p(a)} and the {_p(b)} closes" + (
+            " as war breaks out." if reason == "war" else "."
+        )
+        self._emit(
+            time, EventKind.TRADE, (a, b), text, payload={"action": "close", "reason": reason}
+        )
+
     def _try_betrayal(self, pid: str, time: float, crowded: bool, has_free_land: bool) -> bool:
         """A land-hungry, undiplomatic people may break faith with a neighbouring ally.
 
@@ -435,6 +496,8 @@ class _Engine:
         text: str | None = None,
         call_allies: bool = True,
     ) -> None:
+        if pair_key(aggressor, defender) in self.state.trade:
+            self._close_route(pair_key(aggressor, defender), time, "war")
         self._emit(
             time,
             EventKind.WAR_DECLARED,

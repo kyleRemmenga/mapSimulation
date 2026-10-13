@@ -15,7 +15,11 @@ expansion  actors=(people,), region=newly claimed region; optional payload.by_se
 war_declared  actors=(aggressor, defender)
 alliance   actors=(a, b), both alive, not at war, not already allied
 treaty_broken  actors=(a, b), must be allied; payload.reason (optional text)
-war_declared (also) rejected between allies: the treaty must be broken first;
+trade      actors=(a, b), payload.action "open" (both alive, not at war, not already trading)
+           or "close" (must be open); optional payload.reason. Each open route adds
+           ``trade_bonus`` to both peoples' capacity (at most TRADE_ROUTE_CAP routes count).
+war_declared (also) rejected between trading peoples: close the route first;
+           rejected between allies: the treaty must be broken first;
            optional payload.intervention (bool) / payload.on_behalf_of (people id)
 war_ended  actors=(aggressor, defender), payload: outcome ("attacker_victory",
            "defender_victory", "stalemate"), winner/loser (people ids, null on
@@ -52,6 +56,7 @@ TERRAIN_DENSITY: dict[Terrain, float] = {
 Snapshot = tuple[object, ...]
 
 MIN_FOUNDING_POPULATION = 1.0
+TRADE_ROUTE_CAP = 3  # routes beyond this add no further capacity (and the engine opens none)
 MAX_POPULATION = 1e12
 OUTCOMES = ("attacker_victory", "defender_victory", "stalemate")
 
@@ -112,6 +117,7 @@ class WorldState:
         self.wars: dict[frozenset[str], War] = {}
         self.last_war_end: dict[frozenset[str], float] = {}
         self.alliances: dict[frozenset[str], float] = {}  # pair -> when sworn
+        self.trade: dict[frozenset[str], float] = {}  # pair -> when the route opened
         self.last_treaty_end: dict[frozenset[str], float] = {}
 
     # ---- queries -----------------------------------------------------------------------
@@ -123,8 +129,14 @@ class WorldState:
     def living(self) -> list[str]:
         return sorted(pid for pid, s in self.peoples.items() if s.alive)
 
+    def trade_partners(self, people_id: str) -> list[str]:
+        return sorted(next(iter(k - {people_id})) for k in self.trade if people_id in k)
+
     def capacity_of(self, people_id: str) -> float:
-        return sum(self.ctx.capacity[r] for r in self.regions_of.get(people_id, ()))
+        """Land capacity, plus ``trade_bonus`` per open trade route (up to TRADE_ROUTE_CAP)."""
+        land = sum(self.ctx.capacity[r] for r in self.regions_of.get(people_id, ()))
+        routes = min(len(self.trade_partners(people_id)), TRADE_ROUTE_CAP)
+        return land * (1.0 + self.ctx.params.trade_bonus * routes)
 
     def population_at(self, people_id: str, time: float) -> float:
         """Logistic growth from the last committed population toward current capacity."""
@@ -156,6 +168,7 @@ class WorldState:
             tuple(sorted((tuple(sorted(k)), w.aggressor, w.started) for k, w in self.wars.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_war_end.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.alliances.items())),
+            tuple(sorted((tuple(sorted(k)), t) for k, t in self.trade.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_treaty_end.items())),
         )
 
@@ -170,6 +183,7 @@ class WorldState:
         clone.wars = dict(self.wars)
         clone.last_war_end = dict(self.last_war_end)
         clone.alliances = dict(self.alliances)
+        clone.trade = dict(self.trade)
         clone.last_treaty_end = dict(self.last_treaty_end)
         return clone
 
@@ -186,6 +200,7 @@ class WorldState:
             EventKind.WAR_ENDED: self._war_ended,
             EventKind.ALLIANCE: self._alliance,
             EventKind.TREATY_BROKEN: self._treaty_broken,
+            EventKind.TRADE: self._trade,
             EventKind.EXTINCTION: self._extinction,
             EventKind.NOTE: self._note,
         }.get(event.kind)
@@ -250,6 +265,9 @@ class WorldState:
         if key in self.alliances:
             msg = f"event {e.id}: {a} and {d} are allied; break the treaty first"
             raise InvalidEventError(msg)
+        if key in self.trade:
+            msg = f"event {e.id}: {a} and {d} trade; close the route first"
+            raise InvalidEventError(msg)
         intervention = e.payload.get("intervention", False)
         if not isinstance(intervention, bool):
             msg = f"event {e.id}: intervention must be true or false"
@@ -287,6 +305,38 @@ class WorldState:
             raise InvalidEventError(msg)
         del self.alliances[key]
         self.last_treaty_end[key] = e.time
+
+    def _trade(self, e: Event) -> None:
+        a, b = self._actors(e, 2)
+        key = pair_key(a, b)
+        action = e.payload.get("action")
+        reason = e.payload.get("reason", "")
+        if not isinstance(reason, str):
+            msg = f"event {e.id}: reason must be text"
+            raise InvalidEventError(msg)
+        if action == "open":
+            self._require_alive(a, e)
+            self._require_alive(b, e)
+            if key in self.wars:
+                msg = f"event {e.id}: {a} and {b} are at war and cannot trade"
+                raise InvalidEventError(msg)
+            if key in self.trade:
+                msg = f"event {e.id}: {a} and {b} already trade"
+                raise InvalidEventError(msg)
+            self._commit(a, e.time)  # growth up to now happens at the old capacity
+            self._commit(b, e.time)
+            self.trade[key] = e.time
+        elif action == "close":
+            if key not in self.trade:
+                msg = f"event {e.id}: {a} and {b} do not trade"
+                raise InvalidEventError(msg)
+            for pid in (a, b):
+                if self.is_alive(pid):
+                    self._commit(pid, e.time)
+            del self.trade[key]
+        else:
+            msg = f"event {e.id}: action must be 'open' or 'close'"
+            raise InvalidEventError(msg)
 
     def _war_ended(self, e: Event) -> None:
         a, d = self._actors(e, 2)
@@ -337,6 +387,10 @@ class WorldState:
             del self.wars[key]
         for key in [k for k in self.alliances if pid in k]:
             del self.alliances[key]
+        for key in [k for k in self.trade if pid in k]:
+            (partner,) = key - {pid}
+            self._commit(partner, e.time)  # their growth so far used the route's capacity
+            del self.trade[key]
 
     # ---- helpers -----------------------------------------------------------------------
 
