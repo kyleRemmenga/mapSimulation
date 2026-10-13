@@ -177,6 +177,18 @@ class _Engine:
         self.seq = 0
         self.used_ids: set[str] = set()  # ids that must not be reused (when resuming a history)
         self.id_counter = 0
+        # Pinned (forced) events still waiting to happen. The engine steers around them so it does
+        # not pre-empt a fact the DM has fixed: it forms no rival alliance/route/war for a pair
+        # with one pending, and does not extinguish a people whose extinction is pending.
+        self.pending: dict[str, set[frozenset[str]]] = {
+            "alliance": set(),
+            "trade": set(),
+            "war": set(),
+            "extinct": set(),
+            "war_end": set(),
+            "alliance_end": set(),
+            "trade_end": set(),
+        }
 
     def _next_id(self) -> str:
         while True:
@@ -219,19 +231,24 @@ class _Engine:
         )
         for event in forced:  # first, so they win ties on time
             self._push(event.time, "forced", event=event)
+            self._reserve(event, add=True)
         for pid in state.living():
             self._schedule_action(pid, from_time)
+        # (a regenerated ending is not scheduled where a pinned one is waiting: it could fire first)
         for key in sorted(state.wars, key=sorted):
-            duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
-            self._push(
-                from_time + duration, "resolve", war=key, war_started=state.wars[key].started
-            )
+            if key not in self.pending["war_end"]:
+                duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
+                self._push(
+                    from_time + duration, "resolve", war=key, war_started=state.wars[key].started
+                )
         for key in sorted(state.alliances, key=sorted):
-            span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
-            self._push(from_time + span, "lapse", war=key, war_started=state.alliances[key])
+            if key not in self.pending["alliance_end"]:
+                span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
+                self._push(from_time + span, "lapse", war=key, war_started=state.alliances[key])
         for key in sorted(state.trade, key=sorted):
-            span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
-            self._push(from_time + span, "trade_lapse", war=key, war_started=state.trade[key])
+            if key not in self.pending["trade_end"]:
+                span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
+                self._push(from_time + span, "trade_lapse", war=key, war_started=state.trade[key])
         self._schedule_disaster(from_time)
         self._loop()
         return SimResult(tuple(self.events), self.state)
@@ -261,7 +278,30 @@ class _Engine:
 
     # ---- pinned (forced) events ---------------------------------------------------------
 
+    def _reserve(self, event: Event, *, add: bool) -> None:
+        key = frozenset(event.actors)
+        bucket: set[frozenset[str]] | None = None
+        if event.kind == EventKind.ALLIANCE:
+            bucket = self.pending["alliance"]
+        elif event.kind == EventKind.TRADE and event.payload.get("action") == "open":
+            bucket = self.pending["trade"]
+        elif event.kind == EventKind.WAR_DECLARED:
+            bucket = self.pending["war"]
+        elif event.kind == EventKind.EXTINCTION:
+            bucket = self.pending["extinct"]
+        elif event.kind == EventKind.WAR_ENDED:
+            bucket = self.pending["war_end"]
+        elif event.kind == EventKind.TREATY_BROKEN:
+            bucket = self.pending["alliance_end"]
+        elif event.kind == EventKind.TRADE and event.payload.get("action") == "close":
+            bucket = self.pending["trade_end"]
+        if bucket is not None:
+            (bucket.add if add else bucket.discard)(key)
+
     def _apply_forced(self, event: Event) -> None:
+        self._reserve(event, add=False)
+        if event.kind == EventKind.WAR_DECLARED:
+            self._clear_the_way_for_war(event)
         try:
             self.state.apply(event)
         except InvalidEventError as exc:
@@ -269,6 +309,27 @@ class _Engine:
             return
         self.events.append(event)
         self._after_forced(event)
+
+    def _clear_the_way_for_war(self, event: Event) -> None:
+        """A pinned war between trading peoples or allies: close the route / break the treaty first.
+
+        The engine does this itself before any war it declares; the companion events it generated
+        were unpinned and so were regenerated away, and the pinned war should not suffer for that.
+        """
+        a, b = event.actors
+        if not (self.state.is_alive(a) and self.state.is_alive(b)):
+            return
+        key = pair_key(a, b)
+        if key in self.state.trade:
+            self._close_route(key, event.time, "war")
+        if key in self.state.alliances:
+            self._emit(
+                event.time,
+                EventKind.TREATY_BROKEN,
+                (a, b),
+                f"The alliance between the {_p(a)} and the {_p(b)} ends as war breaks out.",
+                payload={"reason": "war"},
+            )
 
     def _after_forced(self, event: Event) -> None:
         """Do what the engine would have done right after generating this kind of event."""
@@ -278,19 +339,44 @@ class _Engine:
         elif event.kind == EventKind.WAR_DECLARED:
             duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
             key = pair_key(*event.actors)
-            self._push(time + duration, "resolve", war=key, war_started=time)
+            if key not in self.pending["war_end"]:
+                self._push(time + duration, "resolve", war=key, war_started=time)
             if not event.payload.get("intervention"):
                 self._call_allies(event.actors[0], event.actors[1], time)
         elif event.kind == EventKind.ALLIANCE:
             span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
-            self._push(time + span, "lapse", war=pair_key(*event.actors), war_started=time)
+            if pair_key(*event.actors) not in self.pending["alliance_end"]:
+                self._push(time + span, "lapse", war=pair_key(*event.actors), war_started=time)
         elif event.kind == EventKind.TRADE and event.payload.get("action") == "open":
             span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
-            self._push(time + span, "trade_lapse", war=pair_key(*event.actors), war_started=time)
+            if pair_key(*event.actors) not in self.pending["trade_end"]:
+                self._push(
+                    time + span, "trade_lapse", war=pair_key(*event.actors), war_started=time
+                )
         elif event.kind in (EventKind.DISASTER, EventKind.WAR_ENDED):
             for pid in event.actors:
                 if self.state.is_alive(pid):
                     self._dies_out(pid, time)
+
+    def _end_anyway(self, event: Event) -> None:
+        """A pinned ending that cannot happen must not leave its war/treaty/route open forever."""
+        key = pair_key(*event.actors) if len(event.actors) == 2 else None
+        if key is None:
+            return
+        time = event.time
+        if event.kind == EventKind.WAR_ENDED and key in self.state.wars:
+            wait = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
+            self._push(time + wait, "resolve", war=key, war_started=self.state.wars[key].started)
+        elif event.kind == EventKind.TREATY_BROKEN and key in self.state.alliances:
+            wait = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
+            self._push(time + wait, "lapse", war=key, war_started=self.state.alliances[key])
+        elif (
+            event.kind == EventKind.TRADE
+            and event.payload.get("action") == "close"
+            and key in self.state.trade
+        ):
+            wait = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
+            self._push(time + wait, "trade_lapse", war=key, war_started=self.state.trade[key])
 
     def _skip_forced(self, event: Event, reason: str) -> None:
         """Replace an impossible pinned event with a visible warning that carries the original."""
@@ -301,6 +387,7 @@ class _Engine:
             "skipped_event": original,
         }
         shown = event.text[:400]
+        self._end_anyway(event)
         self._emit(
             event.time,
             EventKind.NOTE,
@@ -477,6 +564,8 @@ class _Engine:
             key = pair_key(pid, other)
             if self.state.at_war(other) or key in self.state.alliances:
                 continue
+            if key in self.pending["war"]:
+                continue  # a pinned war for this pair is waiting to happen
             last = self.state.last_war_end.get(key)
             if last is None or time - last >= truce:
                 rivals[other] = other not in by_land
@@ -503,6 +592,8 @@ class _Engine:
             recent = last_break is not None and time - last_break < params.truce_years
             if key in self.state.alliances or key in self.state.wars or recent:
                 continue
+            if key in self.pending["alliance"]:
+                continue  # a pinned alliance for this pair is waiting to happen
             if len(self.state.allies_of(other)) >= _MAX_ALLIES:
                 continue
             options.append(other)
@@ -552,7 +643,7 @@ class _Engine:
         weights: list[float] = []
         for other in sorted(by_land | by_sea):
             key = pair_key(pid, other)
-            if key in self.state.trade or key in self.state.wars:
+            if key in self.state.trade or key in self.state.wars or key in self.pending["trade"]:
                 continue
             if len(self.state.trade_partners(other)) >= TRADE_ROUTE_CAP:
                 continue
@@ -915,6 +1006,8 @@ class _Engine:
         """Emit an extinction if ``pid`` can no longer sustain a viable population."""
         if self.state.population_at(pid, time) >= self.ctx.params.min_viable_population:
             return False
+        if frozenset((pid,)) in self.pending["extinct"]:
+            return False  # a pinned extinction for this people is waiting; let that one happen
         self._emit(time, EventKind.EXTINCTION, (pid,), f"The {_p(pid)} pass out of history.")
         return True
 

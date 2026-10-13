@@ -20,13 +20,19 @@ per edit with ``mode``:
 
 Any event the DM edits or adds is *pinned* and marked as the DM's (``source="dm"``), unless the
 edit says otherwise (``{"pinned": False}``). Pinned events are what later re-simulations treat as
-canon. Deleting an event removes it and regenerates what follows, but cannot forbid something
+canon; an unpinned event, even one the DM wrote, is regenerated like any simulated one. A text-only
+or pin-only edit defaults to ``mode="record"`` (it changes no fact, so nothing needs regenerating);
+anything else defaults to ``"resimulate"``. Pinning a war between peoples that trade or are allied
+closes the route / breaks the treaty first, as the engine does, so the pin is not warned away.
+A skipped pinned event lives on inside its warning note: edit or delete the note.
+Deleting an event removes it and regenerates what follows, but cannot forbid something
 similar from happening again; pin an alternative event if you need a specific outcome.
 
 Everything is deterministic: the same project and edit always give the same result.
 """
 
 import json
+import math
 import random
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, replace
@@ -71,14 +77,23 @@ class EditResult:
 
 
 def edit_event(
-    project: Project, event_id: str, patch: Mapping[str, object], *, mode: Mode = "resimulate"
+    project: Project,
+    event_id: str,
+    patch: Mapping[str, object],
+    *,
+    mode: Mode | None = None,
 ) -> EditResult:
-    """Change fields of an existing event (see ``EDITABLE_FIELDS``) and pin it as the DM's."""
+    """Change fields of an existing event (see ``EDITABLE_FIELDS``) and pin it as the DM's.
+
+    ``kind`` may be given as text and ``actors`` as a list. Without ``mode``, an edit that only
+    touches ``text`` and/or ``pinned`` is a record edit; anything else re-simulates.
+    """
     old = _find(project, event_id)
     unknown = set(patch) - EDITABLE_FIELDS
     if unknown:
         msg = f"cannot edit {sorted(unknown)}; editable fields: {sorted(EDITABLE_FIELDS)}"
         raise ProjectError(msg)
+    chosen: Mode = mode or ("record" if set(patch) <= {"text", "pinned"} else "resimulate")
     values: dict[str, object] = {f.name: getattr(old, f.name) for f in fields(old)}
     values.update(patch)
     values["pinned"] = patch.get(
@@ -86,10 +101,16 @@ def edit_event(
     )  # an edit makes the event canon, unless told not to
     values["source"] = "dm"
     try:
+        if isinstance(values["kind"], str):
+            values["kind"] = EventKind(values["kind"])
+        raw_actors = values["actors"]
+        if isinstance(raw_actors, list | tuple):
+            values["actors"] = tuple(raw_actors)  # pyright: ignore[reportUnknownArgumentType]
         new = Event(**values)  # type: ignore[arg-type]  # validated by the Event constructor
-    except ValidationError as exc:
-        raise ProjectError(f"invalid edit: {_short(exc)}") from exc
-    return _change(project, remove=old, add=new, mode=mode)
+    except (ValidationError, ValueError) as exc:
+        detail = _short(exc) if isinstance(exc, ValidationError) else str(exc)
+        raise ProjectError(f"invalid edit: {detail}") from exc
+    return _change(project, remove=old, add=new, mode=chosen)
 
 
 def delete_event(project: Project, event_id: str, *, mode: Mode = "resimulate") -> EditResult:
@@ -99,8 +120,8 @@ def delete_event(project: Project, event_id: str, *, mode: Mode = "resimulate") 
 
 def insert_event(project: Project, event: Event, *, mode: Mode = "resimulate") -> EditResult:
     """Add a new event as the DM's pinned fact. Its id must be unused (see ``new_event_id``)."""
-    if event.id in {e.id for e in project.events}:
-        msg = f"an event with id {event.id!r} already exists"
+    if event.id in all_ids(project):
+        msg = f"an event with id {event.id!r} already exists (or was skipped into a warning)"
         raise ProjectError(msg)
     pinned = replace(event, pinned=True, source="dm")
     return _change(project, remove=None, add=pinned, mode=mode)
@@ -115,11 +136,23 @@ def reroll(project: Project, from_time: float, *, variant: int = 0) -> EditResul
 
 def new_event_id(project: Project, prefix: str = "dm") -> str:
     """An unused event id such as ``dm000001`` for a DM-written event."""
-    used = {e.id for e in project.events}
+    used = all_ids(project)
     n = 1
     while f"{prefix}{n:06d}" in used:
         n += 1
     return f"{prefix}{n:06d}"
+
+
+def all_ids(project: Project) -> set[str]:
+    """Every event id in use: live events plus originals preserved inside warning notes."""
+    used = {e.id for e in project.events}
+    for event in project.events:
+        original = event.payload.get("skipped_event")
+        if event.payload.get("warning") == _WARNING_KEY and isinstance(original, dict):
+            skipped = original.get("id")
+            if isinstance(skipped, str):
+                used.add(skipped)
+    return used
 
 
 def warnings_in(project: Project) -> tuple[EditWarning, ...]:
@@ -192,6 +225,9 @@ def _change(
     variant: int = 0,
 ) -> EditResult:
     ctx = _context(project)
+    if cut is not None and not math.isfinite(cut):
+        msg = "the time to re-roll from must be a finite number"
+        raise ProjectError(msg)
     if add is not None:
         unknown = [a for a in add.actors if a not in ctx.peoples]
         if unknown:
@@ -230,7 +266,7 @@ def _change(
         from_time = min(times)
     past = rest[:cut_index]
     future = rest[cut_index:]
-    forced = _forced_events(future, add)
+    forced = _forced_events(future, add, from_time)
     state = _replay_or_conflict(ctx, past, start, "the history before the edit is inconsistent")
 
     anchor = add or remove
@@ -243,7 +279,7 @@ def _change(
         project.config.end_year,
         random.Random(key + ":disasters"),
     )
-    reserved = {e.id for e in project.events} | {e.id for e in forced}
+    reserved = all_ids(project) | {e.id for e in forced}
     result = engine.resume(state, from_time=from_time, reserved_ids=reserved, forced=forced)
     events = [*past, *result.events]
     if add is not None:
@@ -254,15 +290,16 @@ def _change(
     return EditResult(_rebuilt(project, events), _warnings(result.events))
 
 
-def _forced_events(future: list[Event], add: Event | None) -> list[Event]:
-    """Pinned/DM facts to keep after the cut, with skipped pinned events revived to retry."""
+def _forced_events(future: list[Event], add: Event | None, from_time: float) -> list[Event]:
+    """Pinned facts to keep after the cut, with skipped pinned events revived to retry."""
     forced: list[tuple[float, int, int, Event]] = []
     for i, event in enumerate(future):
         original = _revived(event)
-        if original is not None:  # a warning note: try the event it replaced again
-            forced.append((original.time, 1, i, original))
-        elif event.pinned or event.source == "dm" or event.kind == EventKind.FOUNDING:
-            # (foundings are the world's setup, not simulated chance: never regenerated)
+        if original is not None and original.time >= from_time:
+            forced.append((original.time, 1, i, original))  # a warning note: retry what it replaced
+        elif original is not None or event.pinned or event.kind == EventKind.FOUNDING:
+            # (foundings are the world's setup, not simulated chance: never regenerated; a warning
+            # whose original lies before the cut cannot be retried there and stays as a note)
             forced.append((event.time, 1, i, event))
     if add is not None:
         forced.append((add.time, 0, -1, add))  # the edit itself wins ties on time
@@ -273,7 +310,7 @@ def _forced_events(future: list[Event], add: Event | None) -> list[Event]:
 def _revived(event: Event) -> Event | None:
     if event.kind != EventKind.NOTE or event.payload.get("warning") != _WARNING_KEY:
         return None
-    if event.pinned or event.source == "dm":
+    if event.pinned:
         return None  # a warning the DM adopted as their own note stays a note
     try:  # the stored copy is plain JSON, so read it back as JSON (lists, string kinds)
         return _EVENT.validate_json(json.dumps(event.payload.get("skipped_event")))
@@ -290,19 +327,25 @@ def _warnings(events: tuple[Event, ...] | list[Event]) -> tuple[EditWarning, ...
         if not isinstance(original, dict):
             continue
         reason = event.payload.get("reason")
-        found.append(
-            EditWarning(
-                event_id=str(original.get("id")),
-                kind=EventKind(str(original.get("kind"))),
-                time=float(original.get("time")),  # type: ignore[arg-type]  # validated at emit
-                reason=reason if isinstance(reason, str) else "",
-                note_id=event.id,
+        try:  # a hand-edited note may be garbage: report only what can be read
+            found.append(
+                EditWarning(
+                    event_id=str(original["id"]),
+                    kind=EventKind(str(original["kind"])),
+                    time=float(original["time"]),  # type: ignore[arg-type]
+                    reason=reason if isinstance(reason, str) else "",
+                    note_id=event.id,
+                )
             )
-        )
+        except (KeyError, ValueError, TypeError):
+            continue
     return tuple(found)
 
 
 def _rebuilt(project: Project, events: list[Event]) -> Project:
     rebuilt = replace(project, events=tuple(events))
+    if project.layout_status() == "not-applicable" and rebuilt.has_region_references():
+        # the first region ids to enter this project: record the layout they refer to
+        rebuilt = replace(rebuilt, layout=project.region_map().fingerprint())
     rebuilt.validate_references()
     return rebuilt

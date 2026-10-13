@@ -19,7 +19,7 @@ from mapsimulation.edit import (
     warnings_in,
 )
 from mapsimulation.history import render_events
-from mapsimulation.model import Event, EventKind, ProjectConfig, SimParams
+from mapsimulation.model import Event, EventKind, People, ProjectConfig, SimParams
 from mapsimulation.project import Project, ProjectError
 from mapsimulation.sim.run import fill_peoples, simulate_project
 from mapsimulation.sim.state import SimContext, replay
@@ -505,3 +505,407 @@ def test_a_hand_edited_malformed_warning_note_is_ignored_not_revived() -> None:
     again = reroll(broken, 0.0).project
     assert_consistent(again)
     assert not any(e.id == garbage.id for e in again.events if e.kind != K.NOTE)
+
+
+# ---- regressions from the review of editing ------------------------
+
+
+def quiet_with(people: int = 3, **sim: float) -> Project:
+    config = ProjectConfig(
+        name="quiet",
+        seed=5,
+        target_cells_per_region=60,
+        end_year=600.0,
+        sim=replace(QUIET, **sim),
+    )
+    return simulate_project(fill_peoples(project(config=config), people))
+
+
+STALEMATE: dict[str, object] = {
+    "outcome": "stalemate",
+    "winner": None,
+    "loser": None,
+    "regions_taken": [],
+    "casualties": {},
+}
+
+
+def test_a_pinned_war_between_trading_peoples_closes_the_route_first() -> None:
+    p = quiet_with(alliance_duration=100000.0, trade_duration=100000.0)
+    a, b, _ = pids(p)
+    p1 = insert_event(p, dm_event(p, K.TRADE, (a, b), 5.0, action="open")).project
+    war = dm_event(p1, K.WAR_DECLARED, (a, b), 100.0)
+    result = insert_event(p1, war)
+    assert result.warnings == ()
+    at_100 = [e for e in result.project.events if e.time == 100.0]
+    assert [(e.kind, e.payload.get("reason")) for e in at_100][:2] == [
+        (K.TRADE, "war"),
+        (K.WAR_DECLARED, None),
+    ]
+    assert_consistent(result.project)
+    # and it still holds when an earlier edit makes the world regenerate around it
+    again = reroll(result.project, 50.0)
+    assert again.warnings == ()
+    assert war.id in ids(again.project)
+
+
+def test_a_pinned_war_between_allies_breaks_the_treaty_first() -> None:
+    p = quiet_with(alliance_duration=100000.0, trade_duration=100000.0)
+    a, b, _ = pids(p)
+    p1 = insert_event(p, dm_event(p, K.ALLIANCE, (a, b), 5.0)).project
+    war = dm_event(p1, K.WAR_DECLARED, (a, b), 100.0)
+    result = insert_event(p1, war)
+    assert result.warnings == ()
+    at_100 = [e for e in result.project.events if e.time == 100.0]
+    assert [e.kind for e in at_100][:2] == [K.TREATY_BROKEN, K.WAR_DECLARED]
+    assert at_100[0].payload["reason"] == "war"
+    assert_consistent(result.project)
+
+
+def test_a_pinned_war_ending_is_not_pre_empted_by_a_regenerated_one() -> None:
+    p = quiet()
+    a, b, _ = pids(p)
+    p1 = insert_event(p, dm_event(p, K.WAR_DECLARED, (a, b), 100.0), mode="record").project
+    end = dm_event(p1, K.WAR_ENDED, (a, b), 130.0, **STALEMATE)
+    p2 = insert_event(p1, end, mode="record").project
+    for variant in range(15):
+        result = reroll(p2, 50.0, variant=variant)
+        assert result.warnings == (), variant
+        assert end.id in ids(result.project)
+
+
+def test_an_impossible_pinned_ending_does_not_leave_the_war_open_forever() -> None:
+    p = quiet()
+    a, b, _ = pids(p)
+    p1 = insert_event(p, dm_event(p, K.WAR_DECLARED, (a, b), 100.0)).project
+    wrong_order = dm_event(p1, K.WAR_ENDED, (b, a), 110.0, **STALEMATE)  # (b, a) never attacked
+    pinned = replace(wrong_order, pinned=True, source="dm")
+    with_bad = replace(p1, events=tuple(sorted([*p1.events, pinned], key=lambda e: e.time)))
+    result = reroll(with_bad, 50.0)
+    assert [w.event_id for w in result.warnings] == [pinned.id]
+    assert any(e.kind == K.WAR_ENDED and e.id != pinned.id for e in result.project.events)
+    assert not full_replay(result.project).wars  # the war was ended anyway
+
+
+def test_the_engine_does_not_pre_empt_a_pinned_alliance() -> None:
+    base = quiet()
+    hot = base.modified(
+        config=replace(base.config, sim=replace(base.config.sim, alliance_chance=1.0))
+    )
+    a, b, _ = pids(hot)
+    p1 = insert_event(hot, dm_event(hot, K.ALLIANCE, (a, b), 300.0)).project
+    for variant in range(10):
+        result = reroll(p1, 100.0, variant=variant)
+        assert result.warnings == (), variant
+
+
+def test_new_event_ids_avoid_ids_kept_inside_warnings() -> None:
+    p = quiet()
+    a, b, _ = pids(p)
+    alliance = dm_event(p, K.ALLIANCE, (a, b), 400.0)
+    p1 = insert_event(p, alliance).project
+    p2 = insert_event(p1, dm_event(p1, K.EXTINCTION, (a,), 100.0)).project
+    assert warnings_in(p2)
+    assert new_event_id(p2) != alliance.id
+    with pytest.raises(ProjectError, match="already exists"):
+        insert_event(p2, replace(make_event(K.NOTE), id=alliance.id))
+
+
+def test_harmless_edits_default_to_record_mode_and_fact_edits_regenerate() -> None:
+    p = busy()
+    target = p.events[5]
+    text_only = edit_event(p, target.id, {"text": "just words"}).project
+    assert [e.id for e in text_only.events] == ids(p)  # nothing regenerated
+    assert text_only.events[6:] == p.events[6:]
+    pin_only = edit_event(p, target.id, {"pinned": True}).project
+    assert pin_only.events[6:] == p.events[6:]
+    war = next(e for e in p.events if e.kind == K.WAR_DECLARED and e.time > 100.0)
+    changed = edit_event(p, war.id, {"time": war.time + 0.001}).project
+    assert changed.events != p.events  # a fact edit re-simulates by default
+
+
+def test_the_first_region_ids_in_a_project_record_the_layout() -> None:
+    bare = fill_peoples(project(), 3)
+    assert bare.layout is None
+    region = 4
+    founding = dm_event(bare, K.FOUNDING, (bare.peoples[0].id,), 0.0, population=300)
+    founding = replace(founding, region=region)
+    result = insert_event(bare, founding, mode="record")
+    assert result.project.layout == bare.region_map().fingerprint()
+    assert result.project.layout_status() == "ok"
+
+
+def test_unpinning_really_unpins() -> None:
+    p = quiet()
+    note = replace(dm_event(p, K.NOTE, (), 200.0), text="Fleeting.")
+    p1 = insert_event(p, note).project
+    kept = reroll(p1, 100.0).project
+    assert note.id in ids(kept)  # pinned: survives
+    p2 = edit_event(p1, note.id, {"pinned": False}).project
+    gone = reroll(p2, 100.0).project
+    assert note.id not in ids(gone)  # unpinned: regenerated away like any simulated event
+
+
+def test_malformed_warning_notes_do_not_crash_anything() -> None:
+    p = quiet()
+    bad_payloads = [
+        {"warning": "skipped_pinned_event", "skipped_event": {"id": "x"}},
+        {
+            "warning": "skipped_pinned_event",
+            "skipped_event": {"id": "x", "kind": "nope", "time": 1},
+        },
+        {
+            "warning": "skipped_pinned_event",
+            "skipped_event": {"id": "x", "kind": "note", "time": "soon"},
+        },
+        {"warning": "skipped_pinned_event", "skipped_event": None},
+    ]
+    for i, payload in enumerate(bad_payloads):
+        note = replace(
+            dm_event(p, K.NOTE, (), 50.0 + i),
+            text="odd",
+            pinned=False,
+            source="sim",
+            payload=payload,  # type: ignore[arg-type]
+        )
+        broken = replace(p, events=tuple(sorted([*p.events, note], key=lambda e: e.time)))
+        assert warnings_in(broken) == ()
+        assert_consistent(reroll(broken, 0.0).project)
+
+
+def test_a_warning_whose_original_lies_before_the_cut_stays_a_note() -> None:
+    p = quiet()
+    original = replace(make_event(K.NOTE), id="old1", time=10.0, text="old")
+    note = replace(
+        dm_event(p, K.NOTE, (), 300.0),
+        text="WARNING: old",
+        pinned=False,
+        source="sim",
+        payload={
+            "warning": "skipped_pinned_event",
+            "reason": "r",
+            "skipped_event": json.loads(
+                json.dumps(
+                    {
+                        "id": "old1",
+                        "time": 10.0,
+                        "kind": "note",
+                        "actors": [],
+                        "region": None,
+                        "text": "old",
+                        "payload": {},
+                        "pinned": True,
+                        "source": "dm",
+                    }
+                )
+            ),
+        },  # type: ignore[arg-type]
+    )
+    del original
+    with_note = replace(p, events=tuple(sorted([*p.events, note], key=lambda e: e.time)))
+    result = reroll(with_note, 200.0)  # the original (t=10) is before the cut: cannot be retried
+    assert note.id in ids(result.project)
+
+
+def test_rerolling_from_a_non_finite_time_is_a_clean_error() -> None:
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ProjectError, match="finite"):
+            reroll(busy(), bad)
+
+
+def test_json_friendly_values_are_accepted_for_kind_and_actors() -> None:
+    p = quiet()
+    a = pids(p)[0]
+    note = replace(dm_event(p, K.NOTE, (), 100.0), text="n")
+    p1 = insert_event(p, note).project
+    q = edit_event(p1, note.id, {"kind": "note", "actors": [a], "text": "with an actor"}).project
+    edited = next(e for e in q.events if e.id == note.id)
+    assert edited.kind == K.NOTE
+    assert edited.actors == (a,)
+
+
+def test_an_edit_that_wins_a_tie_on_time_goes_before_the_pinned_event_there() -> None:
+    p = quiet()
+    pinned = replace(dm_event(p, K.NOTE, (), 300.0), text="pinned")
+    p1 = insert_event(p, pinned).project
+    mover = replace(dm_event(p1, K.NOTE, (), 100.0), text="mover")
+    p2 = insert_event(p1, mover).project
+    q = edit_event(p2, mover.id, {"time": 300.0}).project
+    order = [e.id for e in q.events if e.id in {pinned.id, mover.id}]
+    assert order == [mover.id, pinned.id]
+
+
+def test_a_record_edit_moving_an_event_earlier_keeps_chronological_order() -> None:
+    p = quiet()
+    early = replace(dm_event(p, K.NOTE, (), 10.0), text="early")
+    with_early = insert_event(p, early, mode="record").project
+    late = replace(dm_event(with_early, K.NOTE, (), 500.0), text="late")
+    p1 = insert_event(with_early, late, mode="record").project
+    q = edit_event(p1, late.id, {"time": 5.0}, mode="record").project
+    assert_consistent(q)
+    assert [e.id for e in q.events if e.id in {early.id, late.id}] == [late.id, early.id]
+
+
+def test_record_edits_range_check_region_ids_that_do_not_affect_replay() -> None:
+    p = quiet()
+    note = replace(dm_event(p, K.NOTE, (), 10.0), text="n")
+    p1 = insert_event(p, note, mode="record").project
+    with pytest.raises(ProjectError, match="has region 99999"):
+        edit_event(p1, note.id, {"region": 99999}, mode="record")
+
+
+# ---- what a resumed engine must go on to do ------------------------
+
+
+def test_after_a_cut_treaties_and_routes_lapse_wars_end_and_peoples_keep_acting() -> None:
+    p = quiet_with(alliance_duration=40.0, trade_duration=40.0)
+    a, b, c = pids(p)
+    p1 = insert_event(p, dm_event(p, K.ALLIANCE, (a, b), 5.0)).project
+    p2 = insert_event(p1, dm_event(p1, K.TRADE, (b, c), 5.0, action="open")).project
+    p3 = insert_event(p2, dm_event(p2, K.WAR_DECLARED, (a, c), 6.0)).project
+    result = reroll(p3, 6.5)
+    after = [e for e in result.project.events if e.time > 6.5]
+    kinds = {(e.kind, e.payload.get("reason")) for e in after}
+    assert (K.TREATY_BROKEN, "lapsed") in kinds  # the alliance's lapse was rescheduled
+    assert (K.TRADE, "lapsed") in kinds  # so was the route's
+    assert any(e.kind == K.WAR_ENDED for e in after)  # and the war that was open at the cut
+    assert any(e.kind == K.EXPANSION for e in after)  # peoples go on acting after the cut
+
+
+def test_disasters_resume_after_a_cut() -> None:
+    p = quiet_with(disaster_rate=40.0)
+    after = [e for e in reroll(p, 50.0).project.events if e.time > 50.0]
+    assert any(e.kind == K.DISASTER for e in after)
+
+
+def test_a_pinned_ending_to_a_war_that_was_open_at_the_cut_wipes_out_a_landless_loser() -> None:
+    p = quiet()
+    a, _, c = pids(p)
+    p1 = insert_event(p, dm_event(p, K.WAR_DECLARED, (a, c), 100.0)).project
+    held = sorted(
+        full_replay(replace(p1, events=tuple(e for e in p1.events if e.time <= 100.0))).regions_of[
+            c
+        ]
+    )
+    end = dm_event(
+        p1,
+        K.WAR_ENDED,
+        (a, c),
+        100.5,
+        outcome="attacker_victory",
+        winner=a,
+        loser=c,
+        regions_taken=held,
+        casualties={c: 0.1},
+    )
+    result = insert_event(p1, end)
+    q = result.project
+    assert result.warnings == ()
+    extinct = [e for e in q.events if e.kind == K.EXTINCTION and e.actors == (c,)]
+    assert extinct
+    assert (
+        extinct[0].time == 100.5
+    )  # a forced war ending triggers the same check as a generated one
+
+
+def test_a_forced_intervention_does_not_call_in_further_allies() -> None:
+    config = ProjectConfig(
+        name="q",
+        seed=5,
+        target_cells_per_region=60,
+        end_year=400.0,
+        sim=replace(QUIET, intervention_chance=1.0, alliance_duration=100000.0),
+    )
+    p = simulate_project(fill_peoples(project(config=config), 4))
+    a, b, c, d = pids(p)
+    p1 = insert_event(p, dm_event(p, K.ALLIANCE, (b, d), 5.0)).project
+    war = dm_event(p1, K.WAR_DECLARED, (b, a), 100.0, intervention=True, on_behalf_of=c)
+    q = insert_event(p1, war).project
+    joined = [
+        e for e in q.events if e.time == 100.0 and e.payload.get("intervention") and e.id != war.id
+    ]
+    assert joined == []  # an intervention war pulls in nobody else
+
+
+def test_a_pinned_founding_makes_a_new_people_start_acting() -> None:
+    config = ProjectConfig(
+        name="short", seed=5, target_cells_per_region=60, sim=QUIET, end_year=20.0
+    )
+    short = simulate_project(fill_peoples(project(config=config), 2))
+    newcomer = People(id="newcomers", name="Newcomers")
+    with_people = replace(short, peoples=(*short.peoples, newcomer))
+    owned = {r for rs in full_replay(short).regions_of.values() for r in rs}
+    free = next(r for r in range(len(short.region_map().regions)) if r not in owned)
+    founding = replace(
+        dm_event(with_people, K.FOUNDING, ("newcomers",), 10.0, population=300), region=free
+    )
+    founded = insert_event(with_people, founding).project
+    longer = founded.modified(config=replace(founded.config, end_year=600.0))
+    q = reroll(longer, 12.0).project
+    assert_consistent(q)
+    assert any(e.kind == K.EXPANSION and e.actors == ("newcomers",) for e in q.events)
+
+
+def test_a_war_open_at_the_cut_is_not_ended_early_by_a_regenerated_resolution() -> None:
+    p = quiet()
+    a, b, _ = pids(p)
+    p1 = insert_event(p, dm_event(p, K.WAR_DECLARED, (a, b), 100.0), mode="record").project
+    end = dm_event(p1, K.WAR_ENDED, (a, b), 160.0, **STALEMATE)
+    p2 = insert_event(p1, end, mode="record").project
+    for variant in range(15):
+        result = reroll(p2, 110.0, variant=variant)  # the war is open at the cut
+        assert result.warnings == (), variant
+        assert end.id in ids(result.project)
+
+
+def test_the_engine_leaves_a_people_alone_whose_pinned_extinction_is_pending() -> None:
+    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+
+    p = quiet()
+    victim = pids(p)[0]
+    ctx = SimContext(
+        p.region_map(),
+        {x.id: x for x in p.peoples},
+        replace(p.config.sim, min_viable_population=1e6),
+    )
+    import random
+
+    def engine() -> _Engine:
+        e = _Engine(ctx, random.Random(0), 0.0, 100.0)
+        e.state.apply(make_event(K.FOUNDING, (victim,), region=0, population=500))
+        return e
+
+    plain = engine()
+    assert plain._dies_out(victim, 1.0)  # pyright: ignore[reportPrivateUsage]  # unviable: dies out
+    reserved = engine()
+    reserved.pending["extinct"].add(frozenset((victim,)))
+    assert not reserved._dies_out(victim, 1.0)  # pyright: ignore[reportPrivateUsage]
+    assert reserved.events == []  # the pinned extinction will be the one that happens
+
+
+def test_engine_ids_never_collide_with_ids_kept_inside_warning_notes() -> None:
+    p = quiet()
+    skipped: dict[str, object] = {
+        "id": "e999990",
+        "time": 10.0,  # before the cut: it stays inside the note, never revived
+        "kind": "note",
+        "actors": [],
+        "region": None,
+        "text": "kept in a note",
+        "payload": {},
+        "pinned": True,
+        "source": "dm",
+    }
+    note = replace(
+        dm_event(p, K.NOTE, (), 300.0),
+        text="WARNING",
+        pinned=False,
+        source="sim",
+        payload={"warning": "skipped_pinned_event", "reason": "r", "skipped_event": skipped},  # type: ignore[arg-type]
+    )
+    with_note = replace(p, events=tuple(sorted([*p.events, note], key=lambda e: e.time)))
+    q = reroll(with_note, 100.0).project
+    fresh = [int(i[1:]) for i in ids(q) if i.startswith("e") and i not in ids(with_note)]
+    assert fresh
+    assert min(fresh) > 999990  # ids continue past the highest id in use, including inside notes
+    assert_consistent(q)
