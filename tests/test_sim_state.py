@@ -1,0 +1,282 @@
+import math
+
+import pytest
+
+from mapsimulation.model import EventKind as K
+from mapsimulation.model import SimParams
+from mapsimulation.sim.state import InvalidEventError, WorldState, pair_key
+from sim_helpers import make_ctx, make_event, make_event_with, make_people, replay
+
+A, B = make_people("a"), make_people("b")
+
+
+def fresh(**kwargs: object) -> tuple[WorldState, int]:
+    ctx = make_ctx(peoples=(A, B), **kwargs)  # type: ignore[arg-type]
+    return WorldState(ctx, 0.0), len(ctx.regions.regions)
+
+
+def founded(a_region: int = 0, b_region: int = 1, **kwargs: object) -> WorldState:
+    state, _ = fresh(**kwargs)
+    state.apply(make_event(K.FOUNDING, ("a",), region=a_region, population=100))
+    state.apply(make_event(K.FOUNDING, ("b",), region=b_region, population=100))
+    return state
+
+
+def adjacent_pair(state: WorldState) -> tuple[int, int]:
+    for r, ns in enumerate(state.ctx.regions.neighbors):
+        for n in sorted(ns):
+            return r, n
+    raise AssertionError("map has no adjacent regions")
+
+
+# ---- founding ---------------------------------------------------------------------------
+
+
+def test_founding_claims_region_and_sets_population() -> None:
+    state = founded()
+    assert state.owner[0] == "a"
+    assert state.regions_of["a"] == {0}
+    assert state.peoples["a"].population == 100
+    assert state.is_alive("a")
+    assert state.living() == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"actors": ("ghost",), "region": 0, "population": 5}, "unknown people"),
+        ({"actors": ("a",), "region": 1, "population": 5}, "already owned"),
+        ({"actors": ("a",), "region": None, "population": 5}, "valid region"),
+        ({"actors": ("a",), "region": 9999, "population": 5}, "valid region"),
+        ({"actors": ("a",), "region": 2, "population": 0}, "population must be between"),
+        ({"actors": ("a",), "region": 2, "population": 0.5}, "population must be between"),
+        ({"actors": ("a",), "region": 2, "population": 1e13}, "population must be between"),
+        ({"actors": ("a",), "region": 2, "population": "lots"}, "must be a number"),
+        ({"actors": ("a",), "region": 2, "population": True}, "must be a number"),
+        ({"actors": (), "region": 2, "population": 5}, "exactly 1"),
+    ],
+)
+def test_founding_validation(kwargs: dict[str, object], match: str) -> None:
+    state, _ = fresh()
+    state.apply(make_event(K.FOUNDING, ("b",), region=1, population=10))
+    with pytest.raises(InvalidEventError, match=match):
+        state.apply(make_event(K.FOUNDING, **kwargs))  # type: ignore[arg-type]
+
+
+def test_cannot_found_twice() -> None:
+    state = founded()
+    with pytest.raises(InvalidEventError, match="already founded"):
+        state.apply(make_event(K.FOUNDING, ("a",), region=2, population=5))
+
+
+# ---- population -------------------------------------------------------------------------
+
+
+def test_population_follows_logistic_curve() -> None:
+    state = founded()
+    capacity = state.capacity_of("a")
+    rate = state.ctx.params.growth_rate
+    n0 = state.peoples["a"].population
+    for t in (0.0, 10.0, 50.0, 500.0):
+        expected = capacity / (1 + (capacity / n0 - 1) * math.exp(-rate * t))
+        assert state.population_at("a", t) == pytest.approx(expected)
+    assert state.population_at("a", 0.0) == pytest.approx(n0)
+    assert state.population_at("a", 10_000.0) == pytest.approx(capacity)
+    assert state.population_at("a", -5.0) == pytest.approx(n0)  # no time travel
+
+
+def test_population_above_capacity_shrinks_toward_it() -> None:
+    state, _ = fresh()
+    state.apply(make_event(K.FOUNDING, ("a",), region=0, population=1e9))
+    capacity = state.capacity_of("a")
+    assert capacity < state.population_at("a", 0.0)
+    assert capacity < state.population_at("a", 50.0) < 1e9
+
+
+def test_population_is_zero_for_unknown_or_dead() -> None:
+    state = founded()
+    assert state.population_at("ghost", 5.0) == 0.0
+    state.apply(make_event(K.EXTINCTION, ("a",), time=1.0))
+    assert state.population_at("a", 5.0) == 0.0
+
+
+# ---- expansion --------------------------------------------------------------------------
+
+
+def test_expansion_adds_region_and_commits_growth() -> None:
+    state = founded()
+    target = next(iter(sorted(state.ctx.regions.neighbors_of(0) - {1})))
+    before = state.population_at("a", 20.0)
+    state.apply(make_event(K.EXPANSION, ("a",), time=20.0, region=target))
+    assert state.owner[target] == "a"
+    assert state.peoples["a"].population == pytest.approx(before)
+    assert state.peoples["a"].as_of == 20.0
+    assert state.capacity_of("a") > state.ctx.capacity[0]
+
+
+def test_expansion_validation() -> None:
+    state = founded()
+    with pytest.raises(InvalidEventError, match="already owned"):
+        state.apply(make_event(K.EXPANSION, ("a",), time=1.0, region=1))
+    with pytest.raises(InvalidEventError, match="not a living"):
+        state.apply(make_event(K.EXPANSION, ("ghost",), time=1.0, region=2))
+
+
+# ---- wars -------------------------------------------------------------------------------
+
+
+def test_war_declaration_rules() -> None:
+    state = founded()
+    state.apply(make_event(K.WAR_DECLARED, ("a", "b"), time=1.0))
+    assert state.at_war("a")
+    assert state.at_war("b")
+    assert state.wars[pair_key("a", "b")].aggressor == "a"
+    with pytest.raises(InvalidEventError, match="already at war"):
+        state.apply(make_event(K.WAR_DECLARED, ("b", "a"), time=2.0))
+    with pytest.raises(InvalidEventError, match="not a living"):
+        state.apply(make_event(K.WAR_DECLARED, ("a", "ghost"), time=2.0))
+    with pytest.raises(InvalidEventError, match="exactly 2"):
+        state.apply(make_event(K.WAR_DECLARED, ("a",), time=2.0))
+
+
+def at_war() -> WorldState:
+    state = founded()
+    state.apply(make_event(K.WAR_DECLARED, ("a", "b"), time=1.0))
+    return state
+
+
+def end(state: WorldState, **overrides: object) -> None:
+    payload: dict[str, object] = {
+        "outcome": "attacker_victory",
+        "winner": "a",
+        "loser": "b",
+        "regions_taken": [],
+        "casualties": {"a": 0.1, "b": 0.3},
+    }
+    payload.update(overrides)
+    state.apply(make_event_with(K.WAR_ENDED, ("a", "b"), 5.0, payload))
+
+
+def test_war_end_applies_casualties_transfers_regions_and_sets_truce() -> None:
+    state = at_war()
+    before_a = state.population_at("a", 5.0)
+    before_b = state.population_at("b", 5.0)
+    end(state, regions_taken=[1])
+    assert state.owner[1] == "a"
+    assert state.regions_of["b"] == set()
+    assert state.regions_of["a"] == {0, 1}
+    assert state.peoples["a"].population == pytest.approx(before_a * 0.9)
+    assert state.peoples["b"].population == pytest.approx(before_b * 0.7)
+    assert not state.at_war("a")
+    assert state.last_war_end[pair_key("a", "b")] == 5.0
+
+
+def test_defender_victory_transfers_to_defender() -> None:
+    state = at_war()
+    state.apply(
+        make_event(
+            K.EXPANSION,
+            ("a",),
+            time=2.0,
+            region=next(iter(sorted(state.ctx.regions.neighbors_of(0) - {1}))),
+        )
+    )
+    mine = sorted(state.regions_of["a"])[0]
+    end(state, outcome="defender_victory", winner="b", loser="a", regions_taken=[mine])
+    assert state.owner[mine] == "b"
+
+
+def test_stalemate_changes_no_ownership() -> None:
+    state = at_war()
+    end(state, outcome="stalemate", winner=None, loser=None, casualties={"a": 0.1, "b": 0.1})
+    assert state.owner[0] == "a"
+    assert state.owner[1] == "b"
+    assert not state.wars
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        ({"outcome": "draw"}, "outcome must be"),
+        ({"winner": "b"}, "do not match"),
+        ({"loser": "a"}, "do not match"),
+        ({"regions_taken": [0]}, "does not belong"),
+        ({"regions_taken": [9999]}, "does not belong"),
+        ({"regions_taken": [1, 1]}, "duplicate"),
+        ({"regions_taken": ["x"]}, "list of integers"),
+        ({"regions_taken": [True]}, "list of integers"),
+        ({"regions_taken": 5}, "list of integers"),
+        ({"casualties": {"a": 1.0}}, "invalid casualty"),
+        ({"casualties": {"a": -0.1}}, "invalid casualty"),
+        ({"casualties": {"zed": 0.1}}, "invalid casualty"),
+        ({"casualties": [0.1]}, "must be an object"),
+        ({"casualties": {"a": "lots"}}, "must be a number"),
+        (
+            {"outcome": "stalemate", "winner": None, "loser": None, "regions_taken": [1]},
+            "stalemate",
+        ),
+    ],
+)
+def test_war_end_validation(overrides: dict[str, object], match: str) -> None:
+    state = at_war()
+    with pytest.raises(InvalidEventError, match=match):
+        end(state, **overrides)
+    assert state.wars  # a rejected event leaves the war in place
+
+
+def test_war_end_needs_a_matching_war() -> None:
+    state = founded()
+    with pytest.raises(InvalidEventError, match="no war"):
+        end(state)
+    state.apply(make_event(K.WAR_DECLARED, ("b", "a"), time=1.0))
+    with pytest.raises(InvalidEventError, match="no war with aggressor a"):
+        end(state)
+
+
+# ---- extinction, ordering, kinds ---------------------------------------------------------
+
+
+def test_extinction_frees_regions_and_ends_wars() -> None:
+    state = at_war()
+    state.apply(make_event(K.EXTINCTION, ("b",), time=3.0))
+    assert not state.is_alive("b")
+    assert state.owner[1] is None
+    assert state.regions_of["b"] == set()
+    assert not state.wars
+    assert state.living() == ["a"]
+    with pytest.raises(InvalidEventError, match="not a living"):
+        state.apply(make_event(K.EXTINCTION, ("b",), time=4.0))
+    with pytest.raises(InvalidEventError, match="already founded"):
+        state.apply(make_event(K.FOUNDING, ("b",), time=4.0, region=1, population=50))
+
+
+def test_time_must_not_go_backwards() -> None:
+    state = founded()
+    state.apply(make_event(K.NOTE, time=10.0))
+    with pytest.raises(InvalidEventError, match="earlier than current time"):
+        state.apply(make_event(K.NOTE, time=9.0))
+    state.apply(make_event(K.NOTE, time=10.0))  # equal times are fine
+
+
+def test_unsupported_kinds_are_rejected_not_ignored() -> None:
+    state = founded()
+    for kind in (K.ALLIANCE, K.TRADE, K.DISASTER, K.COLLAPSE, K.TREATY_BROKEN):
+        with pytest.raises(InvalidEventError, match="not supported yet"):
+            state.apply(make_event(kind, ("a",), time=1.0))
+
+
+def test_snapshot_identifies_state_and_replay_is_exact() -> None:
+    events = (
+        make_event(K.FOUNDING, ("a",), region=0, population=100),
+        make_event(K.FOUNDING, ("b",), region=1, population=100),
+        make_event(K.WAR_DECLARED, ("a", "b"), time=2.0),
+    )
+    ctx = make_ctx(peoples=(A, B))
+    assert replay(ctx, events).snapshot() == replay(ctx, events).snapshot()
+    assert replay(ctx, events[:2]).snapshot() != replay(ctx, events).snapshot()
+
+
+def test_custom_params_change_capacity() -> None:
+    small = make_ctx(peoples=(A,), params=SimParams(people_per_cell=1.0))
+    big = make_ctx(peoples=(A,), params=SimParams(people_per_cell=100.0))
+    assert big.capacity[0] == pytest.approx(100 * small.capacity[0])

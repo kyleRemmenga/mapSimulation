@@ -158,6 +158,34 @@ class TerrainOverride:
     terrain: TerrainName
 
 
+_Positive = Annotated[float, Field(gt=0.0, le=1e6, allow_inf_nan=False)]
+_Fraction = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+
+
+@dataclass(frozen=True, config=_STRICT_SHAPE)
+class SimParams:
+    """DM-tunable simulation knobs.
+
+    Defaults were calibrated on generated peoples over 1,000 years: on a map of ~160 regions,
+    4 peoples see roughly 0.5 wars per century and 8 peoples about 1.5, with ~5-25% of
+    peoples dying out. Crowding is the main driver: more peoples per region means more war.
+    """
+
+    people_per_cell: _Positive = 25.0  # carrying capacity per map cell of plains
+    growth_rate: _Fraction = 0.03  # logistic growth per year
+    action_interval: _Positive = 8.0  # mean years between a people's decisions
+    founding_fraction: _Fraction = 0.5  # starting population as a share of homeland capacity
+    expansion_threshold: _Fraction = 0.7  # population/capacity needed before expanding or warring
+    war_chance: _Fraction = (
+        0.1  # base chance per decision that a maximally aggressive people attacks
+    )
+    war_duration: _Positive = 6.0  # mean years a war lasts
+    truce_years: _Positive = 50.0  # years before the same pair may fight again
+    stalemate_chance: _Fraction = 0.15  # chance a war ends with no winner and no land change
+    defender_bonus: _Positive = 1.2  # strength multiplier for the defending side
+    min_viable_population: _Positive = 20.0  # below this a people dies out
+
+
 @dataclass(frozen=True, config=_STRICT_SHAPE)
 class ProjectConfig:
     name: Name
@@ -166,6 +194,7 @@ class ProjectConfig:
     target_cells_per_region: Annotated[int, Field(ge=1, le=10**6)] = DEFAULT_TARGET_CELLS
     start_year: Year = 0.0
     end_year: Year = 1000.0
+    sim: SimParams = Field(default_factory=SimParams)
     terrain_overrides: Annotated[
         tuple[TerrainOverride, ...], Field(max_length=MAX_TERRAIN_OVERRIDES)
     ] = ()

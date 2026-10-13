@@ -1,0 +1,54 @@
+"""Run a whole simulation for a ``Project``."""
+
+import random
+from dataclasses import replace
+
+from mapsimulation.project import Project, ProjectError
+from mapsimulation.sim.engine import simulate
+from mapsimulation.sim.setup import assign_homes, generate_peoples
+from mapsimulation.sim.state import SimContext
+
+MAX_SPAN_YEARS = 100_000
+
+
+def fill_peoples(project: Project, count: int) -> Project:
+    """Add ``count`` randomly generated peoples (deterministic for the project's seed)."""
+    if count < 0:
+        msg = "count must not be negative"
+        raise ProjectError(msg)
+    rng = random.Random(f"{project.config.seed}:fill:{len(project.peoples)}")
+    extra = generate_peoples(count, project.peoples, rng)
+    return replace(project, peoples=(*project.peoples, *extra))
+
+
+def simulate_project(project: Project) -> Project:
+    """Simulate history from ``start_year`` to ``end_year`` and return the project with it.
+
+    Peoples without a chosen homeland get one for this run only: generated homelands are
+    *not* written back to ``People.home_region`` (which means "the DM chose this"), so
+    clearing the events and changing the seed re-rolls them. A people's homeland is the
+    region of its founding event (see ``history.homelands``). The project must have no
+    history yet; editing and re-running existing history is a separate operation.
+    """
+    if project.events:
+        msg = "project already has history"
+        raise ProjectError(msg)
+    if not project.peoples:
+        msg = "add at least one people before simulating"
+        raise ProjectError(msg)
+    config = project.config
+    if config.end_year - config.start_year > MAX_SPAN_YEARS:
+        msg = f"simulated span is limited to {MAX_SPAN_YEARS:,} years"
+        raise ProjectError(msg)
+    regions = project.region_map()
+    ctx = SimContext(regions, {p.id: p for p in project.peoples}, config.sim)
+    seed = config.seed
+    homes = assign_homes(project.peoples, ctx, random.Random(f"{seed}:homes"))
+    result = simulate(
+        ctx,
+        homes,
+        rng=random.Random(f"{seed}:sim"),
+        start=config.start_year,
+        end=config.end_year,
+    )
+    return replace(project, events=result.events)
