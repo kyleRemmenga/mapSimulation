@@ -4,9 +4,12 @@ version = "0.1.0"
 description = "Map simulation"
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.143.0",
     "numpy>=2.5.4",
     "pillow>=12.3.0",
     "pydantic>=2.14.1",
+    "python-multipart>=0.0.32",
+    "uvicorn>=0.54.0",
 ]
 
 [dependency-groups]
@@ -16,6 +19,8 @@ dev = [
     "hypothesis>=6",
     "ruff>=0.8",
     "pyright>=1.1.390",
+    "httpx>=0.28.1",
+    "httpx2>=2.13.1",
 ]
 
 [build-system]

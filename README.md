@@ -1,0 +1,31 @@
+# mapSimulation
+
+Upload a map, add peoples, and simulate history on it: expansion, wars, alliances, trade,
+disasters and cataclysms, all logged per people. Every part of the history is editable.
+
+## Run
+
+```
+uv sync
+uv run python -m mapsimulation.api --root worlds      # API at http://127.0.0.1:8000/api (docs at /api/docs)
+```
+
+Projects are stored as plain folders under `worlds/` (`project.json` plus the map image).
+
+## Typical flow (HTTP)
+
+1. `POST /api/projects` (multipart: `slug`, `name`, `map` image, optional `seed`)
+2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
+3. `POST /api/projects/{slug}/simulate`
+4. `GET /api/projects/{slug}/events`, `GET .../peoples/{id}/log`
+5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
+   Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
+   kept, and any that can no longer happen come back as visible warnings).
+
+## Develop
+
+```
+./scripts/check.sh      # format, lint, strict types, tests (also runs before every commit)
+```
+
+See `CLAUDE.md` for the architecture and conventions.
