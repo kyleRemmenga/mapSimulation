@@ -10,6 +10,7 @@ copy behind.
 new ``Event`` (``dataclasses.replace``) to change one.
 """
 
+import json
 import math
 import unicodedata
 from enum import StrEnum
@@ -31,6 +32,7 @@ from mapsimulation.mapgrid import DEFAULT_MAX_DIMENSION, MAX_DIMENSION_LIMIT, Te
 from mapsimulation.regions import DEFAULT_TARGET_CELLS
 
 MAX_ACTORS = 64
+MAX_PAYLOAD_CHARS = 200_000  # an event payload; real ones (a conquest's regions) are far smaller
 MAX_TERRAIN_OVERRIDES = 200_000
 MAX_REGION_NAMES = 20_000
 _STRICT_SHAPE = ConfigDict(extra="forbid", strict=True)
@@ -49,7 +51,7 @@ def _no_control_except_whitespace(value: str) -> str:
 
 
 def _finite_payload(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
-    """Reject NaN/inf anywhere in a payload: JSON cannot represent them faithfully."""
+    """Reject NaN/inf anywhere in a payload (JSON cannot represent them) and absurd sizes."""
     stack: list[JsonValue] = list(payload.values())
     while stack:
         value = stack.pop()
@@ -60,6 +62,9 @@ def _finite_payload(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
             stack.extend(value)
         elif isinstance(value, dict):
             stack.extend(value.values())
+    if len(json.dumps(payload, separators=(",", ":"))) > MAX_PAYLOAD_CHARS:
+        msg = f"payload is larger than {MAX_PAYLOAD_CHARS:,} characters"
+        raise ValueError(msg)
     return payload
 
 
@@ -175,7 +180,8 @@ class SimParams:
 
     people_per_cell: _Positive = 25.0  # carrying capacity per map cell of plains
     growth_rate: _Fraction = 0.03  # logistic growth per year
-    action_interval: _Positive = 8.0  # mean years between a people's decisions
+    action_interval: Annotated[float, Field(ge=0.25, le=1e6, allow_inf_nan=False)] = 8.0
+    """Mean years between a people's decisions (not below 0.25, which bounds the work per run)."""
     founding_fraction: _Fraction = 0.5  # starting population as a share of homeland capacity
     expansion_threshold: _Fraction = 0.7  # population/capacity needed before expanding or warring
     war_chance: _Fraction = (

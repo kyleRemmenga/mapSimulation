@@ -7,9 +7,10 @@ event), 409 (conflicts with the current state: name taken, edit contradicts hist
 changed) and 413 (too large).
 """
 
+import hmac
 import json
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
@@ -18,15 +19,20 @@ from typing import Annotated, Any, Literal
 import numpy as np
 from fastapi import APIRouter, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi import Path as PathParam
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mapsimulation.api.store import (
     SLUG_PATTERN,
+    BusyError,
     ExistsError,
     NotFoundError,
+    OverloadedError,
     ProjectStore,
 )
 from mapsimulation.edit import (
@@ -49,8 +55,8 @@ from mapsimulation.model import (
     RegionName,
     TerrainOverride,
 )
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.sim.run import fill_peoples, simulate_project
+from mapsimulation.project import EventNotFoundError, Project, ProjectError
+from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
 from mapsimulation.sim.state import InvalidEventError, SimContext, replay
 from mapsimulation.storage import MAX_MAP_BYTES
 
@@ -91,7 +97,7 @@ class ConfigBody(BaseModel):
 
 
 class FillBody(BaseModel):
-    count: int
+    count: Annotated[int, Field(ge=0, le=MAX_PEOPLES)]
 
 
 class NameBody(BaseModel):
@@ -114,8 +120,8 @@ class EditBody(BaseModel):
 
 
 class RerollBody(BaseModel):
-    from_time: float
-    variant: int = 0
+    from_time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
+    variant: Annotated[int, Field(ge=-(10**9), le=10**9)] = 0
 
 
 # ---- helpers --------------------
@@ -191,55 +197,206 @@ def rle(labels: np.ndarray) -> list[list[int]]:
 # ---- the app --------------------
 
 
-def create_app(root: Path) -> FastAPI:
-    """Build the API with its projects stored under ``root``."""
+DEFAULT_HOSTS = ["localhost", "127.0.0.1", "testserver"]
+_UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+class _TooLarge(BaseException):
+    """Raised from the body reader. A BaseException on purpose: FastAPI turns any ordinary
+    exception raised while reading a body into a generic 400, which would hide the 413."""
+
+
+class SafetyMiddleware:
+    """Pure-ASGI guard in front of every request.
+
+    * Bodies are limited while they stream in, not just by the declared Content-Length, so a
+      chunked upload cannot overshoot; a request declaring both framings is refused.
+    * State-changing requests from another origin (a web page elsewhere) are refused.
+    * With a token configured, API calls (but not the UI files or /api/health) need it.
+    * Every response carries ``X-Content-Type-Options: nosniff``.
+    """
+
+    def __init__(self, app: ASGIApp, *, token: str | None = None) -> None:
+        self.app = app
+        self.token = token
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                headers = [*message.get("headers", []), (b"x-content-type-options", b"nosniff")]
+                message = {**message, "headers": headers}
+            await send(message)
+
+        async def refuse(
+            status: int, detail: str, extra: list[tuple[bytes, bytes]] | None = None
+        ) -> None:
+            body = json.dumps({"detail": detail}).encode()
+            await guarded_send(
+                {
+                    "type": "http.response.start",
+                    "status": status,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                        *(extra or []),
+                    ],
+                }
+            )
+            await guarded_send({"type": "http.response.body", "body": body})
+
+        headers = {k.lower(): v for k, v in scope["headers"]}
+        path: str = scope["path"]
+        if self.token and path.startswith("/api/") and path != "/api/health":
+            offered = headers.get(b"authorization", b"").decode("latin-1")
+            expected = f"Bearer {self.token}"
+            if not hmac.compare_digest(offered.encode(), expected.encode()):
+                await refuse(401, "an access token is required", [(b"www-authenticate", b"Bearer")])
+                return
+
+        if scope["method"] in _UNSAFE:
+            origin = headers.get(b"origin")
+            if origin is not None and not _same_origin(origin, headers.get(b"host")):
+                await refuse(403, "cross-origin requests are not allowed")
+                return
+            length, chunked = headers.get(b"content-length"), b"transfer-encoding" in headers
+            if length is not None and chunked:
+                await refuse(400, "ambiguous request framing")
+                return
+            upload = scope["method"] == "POST" and path == "/api/projects"
+            limit = MAX_UPLOAD_BODY if upload else MAX_JSON_BODY
+            if length is not None and (not length.isdigit() or int(length) > limit):
+                await refuse(413, "request body too large")
+                return
+            received = 0
+
+            async def limited_receive() -> Message:
+                nonlocal received
+                message = await receive()
+                if message["type"] == "http.request":
+                    received += len(message.get("body", b""))
+                    if received > limit:
+                        raise _TooLarge
+                return message
+
+            try:
+                await self.app(scope, limited_receive, guarded_send)
+            except _TooLarge:
+                if not started:
+                    await refuse(413, "request body too large")
+            return
+
+        await self.app(scope, receive, guarded_send)
+
+
+def _same_origin(origin: bytes, host: bytes | None) -> bool:
+    if host is None:
+        return False
+    declared = origin.decode("latin-1").lower()
+    return declared.split("://", 1)[-1] == host.decode("latin-1").lower()
+
+
+class _nothing:  # noqa: N801  (a do-nothing context manager)
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def create_app(
+    root: Path, *, token: str | None = None, allowed_hosts: tuple[str, ...] | None = None
+) -> FastAPI:
+    """Build the API with its projects stored under ``root``.
+
+    There is no user system. By default only requests addressed to localhost are accepted (which
+    also blocks DNS-rebinding), and browsers' cross-site requests are refused. ``token`` adds a
+    shared secret that API calls must present as ``Authorization: Bearer <token>``;
+    ``allowed_hosts`` widens the host check when serving beyond this machine.
+    """
     store = ProjectStore(root)
     app = FastAPI(title="mapSimulation", docs_url="/api/docs", openapi_url="/api/openapi.json")
     router = APIRouter(prefix="/api")
 
-    @app.middleware("http")
-    async def limit_body(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        if request.method in {"POST", "PUT", "PATCH"}:
-            length = request.headers.get("content-length")
-            if length is None:
-                return JSONResponse({"detail": "Content-Length is required"}, status_code=411)
-            is_upload = request.method == "POST" and request.url.path == "/api/projects"
-            limit = MAX_UPLOAD_BODY if is_upload else MAX_JSON_BODY
-            if not length.isdigit() or int(length) > limit:
-                return JSONResponse({"detail": "request body too large"}, status_code=413)
-        response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        return response
+    app.add_middleware(SafetyMiddleware, token=token)
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=list(allowed_hosts) if allowed_hosts is not None else DEFAULT_HOSTS,
+    )
+
+    def reply(status: int, detail: str) -> JSONResponse:
+        return JSONResponse({"detail": detail[:500]}, status_code=status)
+
+    @app.exception_handler(RequestValidationError)
+    def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # (the default handler echoes the offending input back, which can be huge or non-finite)
+        parts = [f"{'.'.join(str(p) for p in e['loc'][1:])}: {e['msg']}" for e in exc.errors()[:5]]
+        return reply(422, "; ".join(parts))
 
     @app.exception_handler(NotFoundError)
     def not_found(request: Request, exc: NotFoundError) -> JSONResponse:
-        return JSONResponse({"detail": f"no such project: {exc}"}, status_code=404)
+        return reply(404, f"not found: {exc}")
+
+    @app.exception_handler(EventNotFoundError)
+    def event_not_found(request: Request, exc: EventNotFoundError) -> JSONResponse:
+        return reply(404, str(exc))
 
     @app.exception_handler(ExistsError)
     def exists(request: Request, exc: ExistsError) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, status_code=409)
+        return reply(409, str(exc))
+
+    @app.exception_handler(BusyError)
+    def busy(request: Request, exc: BusyError) -> JSONResponse:
+        return reply(409, str(exc))
+
+    @app.exception_handler(OverloadedError)
+    def overloaded(request: Request, exc: OverloadedError) -> JSONResponse:
+        return reply(503, str(exc))
 
     @app.exception_handler(EditConflictError)
     def conflict(request: Request, exc: EditConflictError) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, status_code=409)
+        return reply(409, str(exc))
 
     @app.exception_handler(ProjectError)
     def bad_request(request: Request, exc: ProjectError) -> JSONResponse:
-        status = 404 if str(exc).startswith("no event with id") else 400
-        return JSONResponse({"detail": str(exc)}, status_code=status)
+        return reply(400, str(exc))
 
-    def mutate(slug: str, change: Callable[[Project], Project | EditResult]) -> dict[str, Any]:
-        """Load, change and save one project under its lock; return the new summary."""
+    @app.exception_handler(ValueError)
+    def bad_value(request: Request, exc: ValueError) -> JSONResponse:
+        # Anything the domain layer rejects that was not already a ProjectError. Our own event
+        # errors explain themselves; a validation error is summarised without its input; any
+        # other ValueError might contain anything, so it gets a generic message.
+        if isinstance(exc, ValidationError):
+            return reply(400, _short(exc))
+        if isinstance(exc, InvalidEventError):
+            return reply(400, str(exc))
+        return reply(400, "the request could not be processed")
+
+    def mutate(
+        slug: str, change: Callable[[Project], Project | EditResult], *, heavy: bool = False
+    ) -> dict[str, Any]:
+        """Load, change and save one project under its lock; return the new summary.
+
+        Returns at once with 409 if another request holds the project, and (``heavy``) with 503
+        if the server is already doing as much simulation as it will take on.
+        """
+        if not store.exists(slug):  # (before taking a lock, so unknown names allocate nothing)
+            raise NotFoundError(f"project {slug!r}")
         with store.lock(slug):
-            result = change(store.load(slug))
-            project, warnings = (
-                (result.project, result.warnings)
-                if isinstance(result, EditResult)
-                else (result, ())
-            )
-            store.save(slug, project)
+            with store.heavy() if heavy else _nothing():
+                result = change(store.load(slug))
+                project, warnings = (
+                    (result.project, result.warnings)
+                    if isinstance(result, EditResult)
+                    else (result, ())
+                )
+                store.save(slug, project)
             body = summary(slug, project)
             body["edit_warnings"] = [_warning(w) for w in warnings]
             return body
@@ -262,15 +419,20 @@ def create_app(root: Path) -> FastAPI:
         seed: Annotated[int, Form()] = 0,
         target_cells_per_region: Annotated[int, Form()] = 64,
     ) -> dict[str, Any]:
+        if store.exists(slug):  # cheap check first: a duplicate must not cost an image decode
+            msg = f"a project named {slug!r} already exists"
+            raise ExistsError(msg)
         data = map.file.read(MAX_MAP_BYTES + 1)
         if len(data) > MAX_MAP_BYTES:
-            return JSONResponse({"detail": "map image is too large"}, status_code=413)  # type: ignore[return-value]
+            return reply(413, "map image is too large")  # type: ignore[return-value]
         config = parse(
             ProjectConfig,
             {"name": name, "seed": seed, "target_cells_per_region": target_cells_per_region},
         )
         project = Project(config=config, map_bytes=data)
-        project.terrain_grid()  # decodes and validates the image (ProjectError -> 400)
+        with store.heavy():
+            project.terrain_grid()  # decodes and validates the image (ProjectError -> 400)
+            project.region_map()
         with store.lock(slug):
             store.create(slug, project)
         return summary(slug, project)
@@ -282,11 +444,11 @@ def create_app(root: Path) -> FastAPI:
     @router.delete("/projects/{slug}", status_code=204)
     def delete_project(slug: Slug, confirm: Annotated[str, Query()] = "") -> Response:
         if confirm != slug:
-            msg = "pass confirm=<project name> to delete a project"
+            msg = "pass confirm=<project name (its slug)> to delete a project"
             raise ProjectError(msg)
         with store.lock(slug):
             store.delete(slug)
-        return Response(status_code=204)
+        return Response(status_code=204, headers={"X-Content-Type-Options": "nosniff"})
 
     @router.get("/projects/{slug}/map")
     def get_map(slug: Slug) -> Response:
@@ -361,12 +523,12 @@ def create_app(root: Path) -> FastAPI:
 
     @router.post("/projects/{slug}/peoples", status_code=201)
     def add_people(slug: Slug, body: dict[str, Any]) -> dict[str, Any]:
-        people = parse(People, {k: v for k, v in body.items() if k != "home_region"})
-        home = body.get("home_region")
+        people = parse(People, body)  # strict: a non-integer home_region is rejected, not coerced
+        home = people.home_region
 
         def change(p: Project) -> Project:
-            added = replace(p, peoples=(*p.peoples, people))
-            return added if home is None else added.choose_homeland(people.id, int(home))
+            added = replace(p, peoples=(*p.peoples, replace(people, home_region=None)))
+            return added if home is None else added.choose_homeland(people.id, home)
 
         return mutate(slug, change)
 
@@ -396,9 +558,13 @@ def create_app(root: Path) -> FastAPI:
 
     @router.delete("/projects/{slug}/peoples/{people_id}")
     def remove_people(slug: Slug, people_id: str) -> dict[str, Any]:
-        return mutate(
-            slug, lambda p: replace(p, peoples=tuple(x for x in p.peoples if x.id != people_id))
-        )
+        def change(p: Project) -> Project:
+            if people_id not in {x.id for x in p.peoples}:
+                msg = f"unknown people {people_id!r}"
+                raise ProjectError(msg)
+            return replace(p, peoples=tuple(x for x in p.peoples if x.id != people_id))
+
+        return mutate(slug, change)
 
     @router.put("/projects/{slug}/peoples/{people_id}/homeland")
     def set_homeland(slug: Slug, people_id: str, body: HomelandBody) -> dict[str, Any]:
@@ -408,14 +574,16 @@ def create_app(root: Path) -> FastAPI:
 
     @router.post("/projects/{slug}/simulate")
     def simulate(slug: Slug) -> dict[str, Any]:
-        return mutate(slug, simulate_project)
+        return mutate(slug, simulate_project, heavy=True)
 
     @router.delete("/projects/{slug}/history")
     def clear_history(slug: Slug) -> dict[str, Any]:
         return mutate(slug, lambda p: p.clear_history())
 
     @router.get("/projects/{slug}/state")
-    def world_state(slug: Slug, time: float | None = None) -> dict[str, Any]:
+    def world_state(
+        slug: Slug, time: Annotated[float | None, Query(allow_inf_nan=False)] = None
+    ) -> dict[str, Any]:
         """The world as it stood at ``time`` (default: the end): owners, populations, relations."""
         project = store.load(slug)
         at = project.config.end_year if time is None else time
@@ -463,9 +631,9 @@ def create_app(root: Path) -> FastAPI:
         slug: Slug,
         people: str | None = None,
         kind: EventKind | None = None,
-        start: float | None = None,
-        end: float | None = None,
-        offset: Annotated[int, Query(ge=0)] = 0,
+        start: Annotated[float | None, Query(allow_inf_nan=False)] = None,
+        end: Annotated[float | None, Query(allow_inf_nan=False)] = None,
+        offset: Annotated[int, Query(ge=0, le=10**9)] = 0,
         limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     ) -> dict[str, Any]:
         project = store.load(slug)
@@ -489,7 +657,7 @@ def create_app(root: Path) -> FastAPI:
     def people_history(slug: Slug, people_id: str) -> dict[str, Any]:
         project = store.load(slug)
         if people_id not in {p.id for p in project.peoples}:
-            raise NotFoundError(people_id)
+            raise NotFoundError(f"people {people_id!r}")
         log = people_log(project.events, people_id)
         texts = render_events(project, log)
         return {
@@ -501,11 +669,13 @@ def create_app(root: Path) -> FastAPI:
 
     @router.patch("/projects/{slug}/events/{event_id}")
     def patch_event(slug: Slug, event_id: str, body: EditBody) -> dict[str, Any]:
-        return mutate(slug, lambda p: edit_event(p, event_id, body.patch, mode=body.mode))
+        return mutate(
+            slug, lambda p: edit_event(p, event_id, body.patch, mode=body.mode), heavy=True
+        )
 
     @router.delete("/projects/{slug}/events/{event_id}")
     def remove_event(slug: Slug, event_id: str, mode: Mode = "resimulate") -> dict[str, Any]:
-        return mutate(slug, lambda p: delete_event(p, event_id, mode=mode))
+        return mutate(slug, lambda p: delete_event(p, event_id, mode=mode), heavy=True)
 
     @router.post("/projects/{slug}/events", status_code=201)
     def add_event(slug: Slug, body: dict[str, Any], mode: Mode = "resimulate") -> dict[str, Any]:
@@ -522,13 +692,14 @@ def create_app(root: Path) -> FastAPI:
             event = parse(Event, data)
             return insert_event(p, event, mode=mode)
 
-        return mutate(slug, change)
+        return mutate(slug, change, heavy=True)
 
     @router.post("/projects/{slug}/reroll")
     def reroll_future(slug: Slug, body: RerollBody) -> dict[str, Any]:
-        return mutate(slug, lambda p: reroll(p, body.from_time, variant=body.variant))
+        return mutate(slug, lambda p: reroll(p, body.from_time, variant=body.variant), heavy=True)
 
     app.include_router(router)
+    app.state.store = store  # (exposed so tests can reach the store)
     # The browser UI (plain files, no build step) is served from the same origin as the API.
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
     return app

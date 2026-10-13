@@ -9,12 +9,16 @@ from mapsimulation.sim.setup import assign_homes, generate_peoples
 from mapsimulation.sim.state import SimContext
 
 MAX_SPAN_YEARS = 100_000
+MAX_PEOPLES = 1_000
 
 
 def fill_peoples(project: Project, count: int) -> Project:
     """Add ``count`` randomly generated peoples (deterministic for the project's seed)."""
     if count < 0:
         msg = "count must not be negative"
+        raise ProjectError(msg)
+    if len(project.peoples) + count > MAX_PEOPLES:
+        msg = f"a world holds at most {MAX_PEOPLES} peoples"
         raise ProjectError(msg)
     rng = random.Random(f"{project.config.seed}:fill:{len(project.peoples)}")
     extra = generate_peoples(count, project.peoples, rng)

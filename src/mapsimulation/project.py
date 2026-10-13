@@ -28,6 +28,14 @@ class ProjectError(ValueError):
     """A project is malformed, inconsistent, or cannot be loaded/saved."""
 
 
+class SimulationTooLargeError(ProjectError):
+    """The requested simulation would take more work than a single run is allowed."""
+
+
+class EventNotFoundError(ProjectError):
+    """No event has the given id."""
+
+
 @dataclass(frozen=True)
 class Project:
     config: ProjectConfig

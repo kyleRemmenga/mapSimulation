@@ -33,6 +33,8 @@ Python 3.12 map simulation. Managed with `uv`.
 - Prefer small pure functions and immutable data (frozen dataclasses) for state; keep I/O at the edges.
 - Every behavior change gets a test; use hypothesis for invariants.
 
+- **API safety rules:** never let an exception become a 500 or echo user input in an error; bodies are limited while streaming (`SafetyMiddleware`); simulations are bounded by `MAX_STEPS` and a wall-clock budget (`SimulationTooLargeError`); mutations take a fail-fast per-project lock and heavy work a global slot; refuse to save anything larger than `MAX_JSON_BYTES`.
+
 ## Agentic workflow
 1. Plan non-trivial work first (plan mode), then implement in small steps.
 2. Hooks auto-format/lint edited files and block finishing while `scripts/check.sh` fails.

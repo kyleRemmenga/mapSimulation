@@ -26,6 +26,14 @@ from the **History** tab. The UI is plain HTML/JS served by the same server (no 
    Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
    kept, and any that can no longer happen come back as visible warnings).
 
+## Security
+
+There are no accounts. The server binds to loopback by default and only answers the hosts `localhost`
+and `127.0.0.1` (add more with `--allow-host`). Unsafe requests must be same-origin. To expose it
+beyond your machine, set `MAPSIM_TOKEN` (or `--token`); every `/api/*` call except `/api/health` then
+needs `Authorization: Bearer <token>`. Request bodies, simulation steps and run time are bounded.
+`PUT .../config` replaces the whole config rather than merging.
+
 ## Develop
 
 - `./scripts/check.sh`: format, lint, strict types, tests (also runs before every commit).

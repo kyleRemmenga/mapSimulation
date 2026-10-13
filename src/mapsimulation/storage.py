@@ -21,6 +21,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import stat
 import tempfile
 from collections.abc import Callable
@@ -46,6 +47,8 @@ MAX_EVENTS = 200_000
 
 _EXTENSIONS = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp", "GIF": "gif", "BMP": "bmp"}
 _MAP_PATTERN = r"^map-[0-9a-f]{12}\.(png|jpg|webp|gif|bmp)$"
+_OUR_MAP = re.compile(_MAP_PATTERN)
+_OUR_TEMP = re.compile(r"^\.tmp-[A-Za-z0-9_]+$")
 MapFile = Annotated[str, StringConstraints(pattern=_MAP_PATTERN)]
 LayoutFingerprint = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
 
@@ -85,15 +88,19 @@ def save_project(project: Project, directory: Path) -> None:
     document = _ProjectFile(
         SCHEMA_VERSION, map_file, project.config, project.peoples, project.events, project.layout
     )
+    encoded = _ADAPTER.dump_json(document, indent=2)
+    if len(encoded) > MAX_JSON_BYTES:  # a file we could not load again would brick the project
+        msg = f"the project is too large to save ({len(encoded):,} bytes; limit {MAX_JSON_BYTES:,})"
+        raise ProjectError(msg)
     try:
         directory.mkdir(parents=True, exist_ok=True)
         _atomic_write(directory / map_file, project.map_bytes)
-        _atomic_write(directory / PROJECT_FILE, _ADAPTER.dump_json(document, indent=2))
+        _atomic_write(directory / PROJECT_FILE, encoded)
         _fsync_directory(directory)
         # Committed. Best-effort cleanup of superseded maps and leftover temp files.
         for entry in directory.iterdir():
-            stale_map = entry.name.startswith("map-") and entry.name != map_file
-            if (stale_map or entry.name.startswith(".tmp-")) and not entry.is_dir():
+            stale_map = bool(_OUR_MAP.fullmatch(entry.name)) and entry.name != map_file
+            if (stale_map or _OUR_TEMP.fullmatch(entry.name)) and not entry.is_dir():
                 with contextlib.suppress(OSError):
                     entry.unlink()
     except OSError as exc:
@@ -220,3 +227,23 @@ def _fsync_directory(directory: Path) -> None:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def peek_name(directory: Path) -> str:
+    """The project's display name, read without loading its map or history."""
+    raw = _read_bounded(directory / PROJECT_FILE, MAX_JSON_BYTES)
+    try:
+        data = from_json(raw, allow_inf_nan=False)
+        name = data["config"]["name"]
+    except (ValueError, KeyError, TypeError) as exc:
+        msg = f"{PROJECT_FILE} is not a project file"
+        raise ProjectError(msg) from exc
+    if not isinstance(name, str):
+        msg = f"{PROJECT_FILE} is not a project file"
+        raise ProjectError(msg)
+    return name[:100]
+
+
+def is_ours(name: str) -> bool:
+    """Is this file name one the tool itself creates inside a project folder?"""
+    return name == PROJECT_FILE or bool(_OUR_MAP.fullmatch(name)) or bool(_OUR_TEMP.fullmatch(name))

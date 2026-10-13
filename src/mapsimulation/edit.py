@@ -41,13 +41,14 @@ from typing import Literal
 from pydantic import TypeAdapter, ValidationError
 
 from mapsimulation.model import Event, EventKind
-from mapsimulation.project import Project, ProjectError
+from mapsimulation.project import EventNotFoundError, Project, ProjectError
 from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, replay
 
 Mode = Literal["record", "resimulate"]
 
 EDITABLE_FIELDS = frozenset({"text", "time", "kind", "actors", "region", "payload", "pinned"})
+MAX_YEAR = 1e12
 _WARNING_KEY = "skipped_pinned_event"
 _EVENT = TypeAdapter(Event)
 
@@ -168,7 +169,7 @@ def _find(project: Project, event_id: str) -> Event:
         if event.id == event_id:
             return event
     msg = f"no event with id {event_id!r}"
-    raise ProjectError(msg)
+    raise EventNotFoundError(msg)
 
 
 def _short(exc: ValidationError) -> str:
@@ -225,9 +226,15 @@ def _change(
     variant: int = 0,
 ) -> EditResult:
     ctx = _context(project)
-    if cut is not None and not math.isfinite(cut):
-        msg = "the time to re-roll from must be a finite number"
+    if cut is not None and not (math.isfinite(cut) and abs(cut) <= MAX_YEAR):
+        msg = "the time to re-roll from must be a finite year"
         raise ProjectError(msg)
+    if add is not None and not project.config.start_year <= add.time <= project.config.end_year:
+        msg = (
+            f"an event at {add.time:g} falls outside the simulated period "
+            f"({project.config.start_year:g} to {project.config.end_year:g})"
+        )
+        raise EditConflictError(msg)
     if add is not None:
         unknown = [a for a in add.actors if a not in ctx.peoples]
         if unknown:
@@ -251,8 +258,10 @@ def _change(
     # Where the history is cut: everything before this position is kept exactly, including events
     # at the same instant that precede the edited one (a war's end just before an extinction).
     if cut is not None:
-        from_time = cut
-        cut_index = next((i for i, e in enumerate(rest) if e.time >= cut), len(rest))
+        from_time = max(
+            cut, project.config.start_year
+        )  # "before the world began" means "from the start"
+        cut_index = next((i for i, e in enumerate(rest) if e.time >= from_time), len(rest))
     else:
         positions: list[int] = []
         times: list[float] = []

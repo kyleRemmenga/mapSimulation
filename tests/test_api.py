@@ -330,7 +330,7 @@ def test_peoples_lifecycle(client: TestClient) -> None:
 
     filled = client.post("/api/projects/aldoria/peoples/fill", json={"count": 3})
     assert len(filled.json()["peoples"]) == 4
-    assert client.post("/api/projects/aldoria/peoples/fill", json={"count": -1}).status_code == 400
+    assert client.post("/api/projects/aldoria/peoples/fill", json={"count": -1}).status_code == 422
 
     removed = client.delete("/api/projects/aldoria/peoples/ash")
     assert [p["id"] for p in removed.json()["peoples"]] == [
@@ -574,8 +574,8 @@ def test_world_state_agrees_with_the_event_log(client: TestClient) -> None:
 
 def test_world_state_rejects_non_finite_times_and_unknown_projects(client: TestClient) -> None:
     make(client)
-    assert client.get("/api/projects/aldoria/state?time=nan").status_code == 400
-    assert client.get("/api/projects/aldoria/state?time=inf").status_code == 400
+    assert client.get("/api/projects/aldoria/state?time=nan").status_code == 422
+    assert client.get("/api/projects/aldoria/state?time=inf").status_code == 422
     assert client.get("/api/projects/aldoria/state?time=abc").status_code == 422
     assert client.get("/api/projects/nope/state").status_code == 404
     empty = client.get("/api/projects/aldoria/state").json()  # no peoples, no history: all unowned

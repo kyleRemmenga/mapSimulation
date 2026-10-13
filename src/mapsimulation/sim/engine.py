@@ -22,6 +22,7 @@ import heapq
 import math
 import random
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -30,6 +31,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_ACTORS, Event, EventKind, People
+from mapsimulation.project import SimulationTooLargeError
 from mapsimulation.sim.state import (
     MAX_POPULATION,
     TRADE_ROUTE_CAP,
@@ -98,6 +100,8 @@ _DISASTER_PHRASES = {
     "blizzard": "blizzard buries",
     "plague": "plague breaks out in",
 }
+MAX_STEPS = 500_000  # scheduled occurrences one run may process (a typical 1,000-year world: ~3k)
+DEFAULT_TIME_BUDGET = 30.0  # seconds one run may take before it is refused
 _MAX_ALLIES = 3  # no people holds more alliances than this, which keeps blocs from swallowing all
 _SEA_SETTLER_BASE = 0.3  # even a non-expansionist people sails at this share of the chance
 _DIPLOMACY_DAMPING = 0.8  # max share of war chance a perfectly diplomatic people forgoes
@@ -134,6 +138,7 @@ def simulate(
     start: float,
     end: float,
     disaster_rng: random.Random | None = None,
+    time_budget: float | None = DEFAULT_TIME_BUDGET,
 ) -> SimResult:
     """Found every people in ``homes`` at ``start`` and run history until ``end``.
 
@@ -155,7 +160,7 @@ def simulate(
     if len(set(homes.values())) != len(homes):
         msg = "two peoples share a homeland region"
         raise ValueError(msg)
-    return _Engine(ctx, rng, start, end, disaster_rng).run(homes)
+    return _Engine(ctx, rng, start, end, disaster_rng, time_budget).run(homes)
 
 
 class _Engine:
@@ -166,7 +171,9 @@ class _Engine:
         start: float,
         end: float,
         disaster_rng: random.Random | None = None,
+        time_budget: float | None = DEFAULT_TIME_BUDGET,
     ) -> None:
+        self.time_budget = time_budget
         self.ctx = ctx
         self.rng = rng
         self.drng = disaster_rng or random.Random(rng.getrandbits(64))
@@ -175,6 +182,7 @@ class _Engine:
         self.events: list[Event] = []
         self.queue: list[_Scheduled] = []
         self.seq = 0
+        self.steps = 0  # scheduled occurrences processed so far (bounded by MAX_STEPS)
         self.used_ids: set[str] = set()  # ids that must not be reused (when resuming a history)
         self.id_counter = 0
         # Pinned (forced) events still waiting to happen. The engine steers around them so it does
@@ -254,7 +262,21 @@ class _Engine:
         return SimResult(tuple(self.events), self.state)
 
     def _loop(self) -> None:
+        deadline = None if self.time_budget is None else time.monotonic() + self.time_budget
         while self.queue:
+            self.steps += 1
+            if deadline is not None and self.steps % 256 == 0 and time.monotonic() > deadline:
+                msg = (
+                    f"this simulation took longer than {self.time_budget:g} seconds; shorten the "
+                    "period or use fewer peoples"
+                )
+                raise SimulationTooLargeError(msg)
+            if self.steps > MAX_STEPS:
+                msg = (
+                    f"this simulation needs more than {MAX_STEPS:,} steps; shorten the period, "
+                    "use fewer peoples, or raise the interval between decisions"
+                )
+                raise SimulationTooLargeError(msg)
             item = heapq.heappop(self.queue)
             if item.time > self.end:
                 heapq.heappush(self.queue, item)  # keep it: a pinned event out here gets a warning
@@ -316,6 +338,8 @@ class _Engine:
         The engine does this itself before any war it declares; the companion events it generated
         were unpinned and so were regenerated away, and the pinned war should not suffer for that.
         """
+        if len(event.actors) != 2:
+            return
         a, b = event.actors
         if not (self.state.is_alive(a) and self.state.is_alive(b)):
             return
@@ -389,7 +413,7 @@ class _Engine:
         shown = event.text[:400]
         self._end_anyway(event)
         self._emit(
-            event.time,
+            max(event.time, self.state.now),
             EventKind.NOTE,
             event.actors,
             f"WARNING: pinned {event.kind.value} {event.id} could not happen ({reason[:200]}). "

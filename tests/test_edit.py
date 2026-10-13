@@ -303,8 +303,12 @@ def test_an_edit_that_contradicts_the_past_is_an_error_not_a_warning() -> None:
 
 def test_inserting_an_event_beyond_the_end_of_the_simulation_is_refused() -> None:
     p = quiet()
-    with pytest.raises(EditConflictError, match="after the end of the simulated period"):
+    with pytest.raises(EditConflictError, match="outside the simulated period"):
         insert_event(p, dm_event(p, K.NOTE, (), p.config.end_year + 100.0))
+    with pytest.raises(EditConflictError, match="outside the simulated period"):
+        insert_event(p, dm_event(p, K.NOTE, (), p.config.start_year - 5.0))
+    with pytest.raises(EditConflictError, match="outside the simulated period"):
+        insert_event(p, dm_event(p, K.NOTE, (), p.config.end_year + 1.0), mode="record")
 
 
 def test_a_pinned_event_beyond_a_shortened_simulation_is_warned_about_not_dropped() -> None:
@@ -942,3 +946,25 @@ def test_a_landless_people_awaiting_a_pinned_extinction_does_not_crash_the_engin
     engine.pending["extinct"].add(frozenset((victim,)))
     engine._act(victim, 2.0)  # pyright: ignore[reportPrivateUsage]
     assert engine.events == []  # nothing to decide; the pinned extinction will end it
+
+
+def test_malformed_pinned_events_are_refused_not_crashed_on() -> None:
+    p = quiet()
+    a = pids(p)[0]
+    for actors in ((), (a,), (a, a)):
+        with pytest.raises((EditConflictError, ProjectError, ValueError)):
+            insert_event(
+                p, replace(dm_event(p, K.NOTE, (), 100.0), kind=K.WAR_DECLARED, actors=actors)
+            )
+
+
+def test_reroll_times_are_bounded_and_an_unknown_id_is_a_typed_error() -> None:
+    from mapsimulation.project import EventNotFoundError
+
+    p = quiet()
+    for bad in (-1e300, 1e300):
+        with pytest.raises(ProjectError, match="finite year"):
+            reroll(p, bad)
+    with pytest.raises(EventNotFoundError):
+        delete_event(p, "nope")
+    assert reroll(p, -50.0).project  # before the first year simply means "from the start"

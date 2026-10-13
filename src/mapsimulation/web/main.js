@@ -37,8 +37,14 @@ function messageFrom(body, fallback) {
   return fallback;
 }
 
-async function api(path, { method = "GET", json, form } = {}) {
+function savedToken() {
+  try { return sessionStorage.getItem("token"); } catch { return null; }
+}
+
+async function api(path, { method = "GET", json, form } = {}, retried = false) {
   const init = { method, headers: {} };
+  const token = savedToken();
+  if (token) init.headers.authorization = `Bearer ${token}`;
   if (json !== undefined) {
     init.headers["content-type"] = "application/json";
     init.body = JSON.stringify(json);
@@ -49,6 +55,14 @@ async function api(path, { method = "GET", json, form } = {}) {
   if (response.status === 204) return null;
   let body = null;
   try { body = await response.json(); } catch { /* not JSON */ }
+  if (response.status === 401 && !retried) {
+    // the server wants an access token: ask once, remember it for this browser session only
+    const entered = window.prompt("This server needs an access token:");
+    if (entered) {
+      try { sessionStorage.setItem("token", entered); } catch { /* storage unavailable */ }
+      return api(path, { method, json, form }, true);
+    }
+  }
   if (!response.ok) throw new ApiError(response.status, messageFrom(body, response.statusText));
   return body;
 }
