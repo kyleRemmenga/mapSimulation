@@ -3,7 +3,10 @@ name = "mapsimulation"
 version = "0.1.0"
 description = "Map simulation"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "numpy>=2.5.4",
+    "pillow>=12.3.0",
+]
 
 [dependency-groups]
 dev = [
