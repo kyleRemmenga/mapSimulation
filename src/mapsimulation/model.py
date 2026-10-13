@@ -168,9 +168,9 @@ class SimParams:
     """DM-tunable simulation knobs.
 
     Defaults were calibrated on generated peoples over 1,000 years on maps of ~160 regions:
-    4 peoples start about 0.4 wars per century (allies joining add ~0.15 more), 8 peoples about
-    1.3 (+0.8), and 2-22% of peoples die out, more when the map is crowded. Crowding is the
-    main driver: more peoples per region means more war.
+    4 peoples start about 0.3 wars per century (allies joining add ~0.15 more), 8 peoples about 1
+    (+0.9), about 4 disasters are recorded per century, and 1-18% of peoples die out, more when
+    the map is crowded. Crowding is the main driver: more peoples per region means more war.
     """
 
     people_per_cell: _Positive = 25.0  # carrying capacity per map cell of plains
@@ -199,8 +199,8 @@ class SimParams:
     )
     trade_duration: _Positive = 100.0  # mean years before a trade route lapses
     trade_bonus: _Fraction = 0.08  # capacity gained per open route (at most 3 routes count)
-    # Natural disasters per century across the whole map (0 turns them off); most strike
-    # empty land and go unrecorded, so the history shows fewer.
+    # Natural disasters per century across the whole map (0 turns them off). Ones that touch
+    # nobody, or cost next to nothing, go unrecorded, so the history shows somewhat fewer.
     disaster_rate: Annotated[float, Field(ge=0.0, le=100.0, allow_inf_nan=False)] = 6.0
     cataclysm_chance: _Fraction = 0.01  # share of all disasters that are world-shaking meteors
 

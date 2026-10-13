@@ -142,9 +142,10 @@ class Project:
                 msg = f"people {people.id} has home_region {people.home_region} (map has {count})"
                 raise ProjectError(msg)
         for event in self.events:
-            if event.region is not None and event.region >= count:
-                msg = f"event {event.id} has region {event.region} (map has {count})"
-                raise ProjectError(msg)
+            for region in _region_ids(event):
+                if region >= count:
+                    msg = f"event {event.id} has region {region} (map has {count})"
+                    raise ProjectError(msg)
 
     def modified(
         self,
@@ -336,3 +337,19 @@ def _layout_inputs_differ(a: Project, b: Project) -> bool:
         )
 
     return inputs(a) != inputs(b)
+
+
+_PAYLOAD_REGION_KEYS = ("regions", "lost_regions", "regions_taken")
+
+
+def _region_ids(event: Event) -> list[int]:
+    """Every region id an event refers to: its epicentre/location and the ids in its payload."""
+    found = [event.region] if event.region is not None else []
+    for key in _PAYLOAD_REGION_KEYS:
+        value = event.payload.get(key)
+        if isinstance(value, list):
+            found.extend(v for v in value if isinstance(v, int) and not isinstance(v, bool))
+    origin = event.payload.get("from_region")
+    if isinstance(origin, int) and not isinstance(origin, bool):
+        found.append(origin)
+    return found

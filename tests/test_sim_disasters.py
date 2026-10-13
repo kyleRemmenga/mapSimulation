@@ -311,7 +311,7 @@ def test_a_meteor_ruins_about_half_of_what_it_hits() -> None:
 
 
 def test_casualties_are_capped_below_total_annihilation() -> None:
-    for kind, cap in (("flood", 0.9), ("meteor", 0.95)):
+    for kind, cap in (("flood", 0.9), ("meteor", 0.97)):
         engine, start = populated_engine()
         engine.state.apply(make_event(K.FOUNDING, ("a",), region=start, population=500))
         engine.strike(5.0, kind, start, 1.0)
@@ -461,10 +461,136 @@ def test_disasters_arrive_at_the_configured_rate_and_can_be_switched_off() -> No
 def test_switching_disasters_off_draws_no_random_numbers() -> None:
     ctx = ctx_for("a", disaster_rate=0.0)
     engine = engine_for(ctx)
-    before = engine.rng.getstate()
+    before = (engine.rng.getstate(), engine.drng.getstate())
     engine._schedule_disaster(0.0)  # pyright: ignore[reportPrivateUsage]
-    assert engine.rng.getstate() == before
+    assert (engine.rng.getstate(), engine.drng.getstate()) == before
     assert not engine.queue
+
+
+def test_disasters_use_their_own_random_stream() -> None:
+    engine = engine_for(ctx_for("a"))
+    main_before = engine.rng.getstate()
+    engine._schedule_disaster(0.0)  # pyright: ignore[reportPrivateUsage]
+    engine.strike(5.0, "meteor", 0, 0.9)
+    assert engine.rng.getstate() == main_before  # nothing disastrous touched the main stream
+    assert engine.drng.getstate() != random.Random(0).getstate()
+
+
+def test_a_rate_too_low_to_fire_does_not_change_the_rest_of_the_history() -> None:
+    peoples = tuple(make_people(f"p{i}", diplomacy=0.6, aggression=0.6) for i in range(6))
+
+    def events(rate: float) -> tuple[Event, ...]:
+        ctx = make_ctx(
+            width=60,
+            height=40,
+            target=60,
+            peoples=peoples,
+            params=SimParams(disaster_rate=rate),
+            disasters=True,
+        )
+        homes = assign_homes(peoples, ctx, random.Random(3))
+        return simulate(ctx, homes, rng=random.Random(3), start=0.0, end=500.0).events
+
+    off, almost_off = events(0.0), events(1e-9)
+    assert len(off) > 50
+    assert off == almost_off  # turning disasters "on" alone reshuffles nothing
+    assert events(6.0) != off  # but real disasters do change the world
+
+
+def test_meteors_are_deadlier_than_the_worst_ordinary_disaster() -> None:
+    def mean_loss(kind: str) -> float:
+        total = 0.0
+        for seed in range(100):
+            ctx = ctx_for("a", width=100, height=30, target=30)
+            engine = engine_for(ctx, seed)
+            start = len(ctx.regions.regions) // 2
+            engine.state.apply(make_event(K.FOUNDING, ("a",), region=start, population=500))
+            engine.strike(5.0, kind, start, 0.95)
+            casualties = last_disaster(engine).payload["casualties"]
+            assert isinstance(casualties, dict)
+            loss = casualties["a"]
+            assert isinstance(loss, float)
+            total += loss
+        return total / 100
+
+    assert mean_loss("meteor") > 0.6
+    assert mean_loss("meteor") > 1.35 * mean_loss("flood")
+
+
+def test_a_disaster_that_reaches_more_than_64_peoples_is_recorded_in_chunks() -> None:
+    peoples = tuple(make_people(f"p{i:03d}") for i in range(300))
+    cells = np.full((70, 120), int(Terrain.PLAINS), dtype=np.uint8)
+    ctx = make_ctx(cells, target=20, peoples=peoples, params=SimParams(), disasters=True)
+    n = len(ctx.regions.regions)
+    assert n > 350
+    engine = engine_for(ctx)
+    foundings = [
+        make_event(K.FOUNDING, (p.id,), region=region, population=500)
+        for p, region in zip(peoples, range(n), strict=False)
+    ]
+    for founding in foundings:
+        engine.state.apply(founding)
+    centre = n // 2
+    engine.strike(5.0, "meteor", centre, 1.0)
+    disasters = [e for e in engine.events if e.kind == K.DISASTER]
+    assert len(disasters) >= 2
+    assert all(len(e.actors) <= 64 for e in disasters)
+    assert all(e.time == 5.0 and e.region == centre for e in disasters)
+    actors = [pid for e in disasters for pid in e.actors]
+    assert len(actors) == len(set(actors)) > 64  # every sufferer exactly once
+    zone = set(engine._blast_zone(centre, 1 + int(1.0 * 0.30 * n)))  # pyright: ignore[reportPrivateUsage]
+    owned_in_zone = {r for r in zone if r < len(peoples)}  # peoples p000.. own regions 0..299
+    assert {int(pid[1:]) for pid in actors} == owned_in_zone
+    for e in disasters:  # each chunk's casualties and ruined land concern only its own peoples
+        assert set(e.payload["casualties"]) <= set(e.actors)  # type: ignore[arg-type]
+        for region in e.payload["lost_regions"]:  # type: ignore[union-attr]
+            assert f"p{region:03d}" in e.actors
+    # and the whole thing replays cleanly
+    from sim_helpers import replay
+
+    assert replay(ctx, (*foundings, *engine.events), 0.0).snapshot() == engine.state.snapshot()
+
+
+def test_a_plague_can_extinguish_a_small_people() -> None:
+    ctx = ctx_for("a", min_viable_population=20.0)
+    extinct = 0
+    for seed in range(120):
+        engine = engine_for(ctx, seed)
+        engine.state.apply(make_event(K.FOUNDING, ("a",), region=0, population=21))
+        engine._plague(1.0)  # pyright: ignore[reportPrivateUsage]
+        if [e.kind for e in engine.events] == [K.DISASTER, K.EXTINCTION]:
+            extinct += 1
+            assert engine.events[1].time == engine.events[0].time
+            assert not engine.state.is_alive("a")
+    assert extinct > 20
+
+
+def test_plagues_travel_along_alliances() -> None:
+    ctx = ctx_for("ab", width=120, height=3, target=36)
+    ends = sorted(ctx.regions.regions, key=lambda r: r.centroid[0])
+    far_apart = (ends[0].id, ends[-1].id)  # no contact at all: only the alliance joins them
+    infected = 0
+    for seed in range(300):
+        engine = engine_for(ctx, seed)
+        for pid, region in zip("ab", far_apart, strict=True):
+            engine.state.apply(make_event(K.FOUNDING, (pid,), region=region, population=500))
+        engine.state.apply(make_event(K.ALLIANCE, ("a", "b"), time=0.5))
+        engine._plague(1.0)  # pyright: ignore[reportPrivateUsage]
+        infected += len(engine.events[0].actors) == 2
+    assert 70 < infected < 170  # each plague starts in either; spreads across the alliance 40%
+
+
+def test_the_sufferers_are_listed_by_name_up_to_three_then_counted() -> None:
+    from mapsimulation.sim.engine import _disaster_text  # pyright: ignore[reportPrivateUsage]
+
+    assert _disaster_text("flood", 7, 0.1, []).endswith("{region:7}.")
+    assert _disaster_text("flood", 7, 0.1, ["a"]).endswith("; the {people:a} suffer.")
+    assert _disaster_text("flood", 7, 0.1, ["a", "b"]).endswith(
+        "; the {people:a} and the {people:b} suffer."
+    )
+    three = _disaster_text("flood", 7, 0.1, ["a", "b", "c"])
+    assert three.endswith("the {people:a}, the {people:b} and the {people:c} suffer.")
+    assert _disaster_text("flood", 7, 0.1, list("abcd")).endswith("; 4 peoples suffer.")
 
 
 def test_plagues_favour_big_peoples_spread_to_contacts_and_never_ruin_land() -> None:

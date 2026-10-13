@@ -21,8 +21,8 @@ trade      actors=(a, b), payload.action "open" (both alive, not at war, not alr
 disaster   actors=(affected peoples, all alive; may be empty), region=epicentre, payload:
            type (one of DISASTER_TYPES), severity [0, 1], regions [region ids hit; may be empty
            for a plague], casualties {people: fraction in [0, 1)} (keys must be actors),
-           lost_regions [regions made uninhabitable: released by their owner, who must be an
-           actor, and free for anyone to settle again]. Peoples left too small die out via a
+           lost_regions [regions ruined: released by their owner, who must be an actor, and
+           immediately free for anyone to settle again]. Peoples left too small die out via a
            separate extinction event.
 war_declared (also) rejected between trading peoples: close the route first;
            rejected between allies: the treaty must be broken first;

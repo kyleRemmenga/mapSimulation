@@ -27,7 +27,7 @@ from typing import Literal
 from pydantic import JsonValue
 
 from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import Event, EventKind, People
+from mapsimulation.model import MAX_ACTORS, Event, EventKind, People
 from mapsimulation.sim.state import (
     MAX_POPULATION,
     TRADE_ROUTE_CAP,
@@ -79,6 +79,7 @@ _COASTAL_FLOOD_BOOST = 2.0
 # Share of all regions a worst-case (severity 1) disaster can reach, so a blast scales with the map.
 _REACH_SHARE = 0.12
 _METEOR_REACH_SHARE = 0.30
+_METEOR_RUIN_SHARE = 0.6  # of the regions a meteor hits
 _PLAGUE_SHARE = 0.15  # of ordinary (non-cataclysm) disasters
 _PLAGUE_SPREAD = 0.4  # chance a plague crosses to each neighbour, ally or trade partner
 _NOTABLE_LOSS = (
@@ -126,10 +127,13 @@ def simulate(
     rng: random.Random,
     start: float,
     end: float,
+    disaster_rng: random.Random | None = None,
 ) -> SimResult:
     """Found every people in ``homes`` at ``start`` and run history until ``end``.
 
-    ``homes`` maps each people id to its (distinct, in-range) homeland region id.
+    ``homes`` maps each people id to its (distinct, in-range) homeland region id. Disasters draw
+    from their own stream (``disaster_rng``, by default seeded from ``rng``), so changing the
+    disaster rate does not reshuffle wars, alliances and trade until a disaster changes the world.
     """
     if end < start:
         msg = "end must not be before start"
@@ -145,13 +149,21 @@ def simulate(
     if len(set(homes.values())) != len(homes):
         msg = "two peoples share a homeland region"
         raise ValueError(msg)
-    return _Engine(ctx, rng, start, end).run(homes)
+    return _Engine(ctx, rng, start, end, disaster_rng).run(homes)
 
 
 class _Engine:
-    def __init__(self, ctx: SimContext, rng: random.Random, start: float, end: float) -> None:
+    def __init__(
+        self,
+        ctx: SimContext,
+        rng: random.Random,
+        start: float,
+        end: float,
+        disaster_rng: random.Random | None = None,
+    ) -> None:
         self.ctx = ctx
         self.rng = rng
+        self.drng = disaster_rng or random.Random(rng.getrandbits(64))
         self.end = end
         self.state = WorldState(ctx, start)
         self.events: list[Event] = []
@@ -645,34 +657,34 @@ class _Engine:
     def _schedule_disaster(self, now: float) -> None:
         rate = self.ctx.params.disaster_rate / 100.0  # per year
         if rate > 0.0:
-            self._push(now + self.rng.expovariate(rate), "disaster")
+            self._push(now + self.drng.expovariate(rate), "disaster")
 
     def _natural_disaster(self, time: float) -> None:
         """A disaster somewhere on the map; most strike empty land and are not recorded."""
         self._schedule_disaster(time)
         regions = self.ctx.regions.regions
-        if self.rng.random() < self.ctx.params.cataclysm_chance:
+        if self.drng.random() < self.ctx.params.cataclysm_chance:
             self.strike(
-                time, "meteor", self.rng.randrange(len(regions)), self.rng.uniform(0.8, 1.0)
+                time, "meteor", self.drng.randrange(len(regions)), self.drng.uniform(0.8, 1.0)
             )
             return
-        if self.rng.random() < _PLAGUE_SHARE:
+        if self.drng.random() < _PLAGUE_SHARE:
             self._plague(time)
             return
-        epicentre = self.rng.randrange(len(regions))
+        epicentre = self.drng.randrange(len(regions))
         region = regions[epicentre]
         weights = dict(_DISASTER_WEIGHTS[region.dominant_terrain])
         if region.coastal and "flood" in weights:
             weights["flood"] *= _COASTAL_FLOOD_BOOST
         kinds = sorted(weights)
-        kind = self.rng.choices(kinds, weights=[weights[k] for k in kinds])[0]
-        self.strike(time, kind, epicentre, self.rng.betavariate(1.5, 4.0))
+        kind = self.drng.choices(kinds, weights=[weights[k] for k in kinds])[0]
+        self.strike(time, kind, epicentre, self.drng.betavariate(1.5, 4.0))
 
     def strike(self, time: float, kind: str, epicentre: int, severity: float) -> None:
         """Hit ``epicentre`` and the land around it (further out for worse disasters).
 
         Peoples lose population in proportion to how much of their land is hit; a bad enough
-        disaster ruins the epicentre (and a meteor ruins half of everything it hits), leaving
+        disaster ruins the epicentre (and a meteor most of everything it hits), leaving
         the region unowned. Disasters that touch no people, or cost them next to nothing, are
         not recorded; meteors always are.
         """
@@ -684,34 +696,56 @@ class _Engine:
         for pid in owners:
             owned = self.state.regions_of[pid]
             share = len(owned & set(hit)) / len(owned)
-            fraction = severity * (0.15 + 0.55 * share) * self.rng.uniform(0.6, 1.0)
-            casualties[pid] = min(0.95 if meteor else 0.9, fraction * (1.5 if meteor else 1.0))
+            fraction = severity * (0.15 + 0.55 * share) * self.drng.uniform(0.6, 1.0)
+            casualties[pid] = min(0.97 if meteor else 0.9, fraction * (2.0 if meteor else 1.0))
         ruined: list[int] = []
         if meteor:
-            ruined = [r for r in hit if self.rng.random() < 0.5]
+            ruined = [r for r in hit if self.drng.random() < _METEOR_RUIN_SHARE]
         if severity >= _RUIN_SEVERITY and epicentre not in ruined:
             ruined.append(epicentre)
         lost = sorted(r for r in ruined if self.state.owner[r] is not None)
         if not meteor and not lost and max(casualties.values(), default=0.0) < _NOTABLE_LOSS:
             return
-        payload: dict[str, JsonValue] = {
-            "type": kind,
-            "severity": severity,
-            "regions": list(hit),
-            "casualties": dict(casualties),
-            "lost_regions": list(lost),
-        }
-        self._emit(
-            time,
-            EventKind.DISASTER,
-            tuple(owners),
-            _disaster_text(kind, epicentre, severity, owners),
-            region=epicentre,
-            payload=payload,
-        )
+        self._emit_disaster(time, kind, epicentre, severity, owners, hit, casualties, lost)
         for pid in owners:
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
+
+    def _emit_disaster(
+        self,
+        time: float,
+        kind: str,
+        epicentre: int,
+        severity: float,
+        owners: list[str],
+        hit: list[int],
+        casualties: dict[str, float],
+        lost: list[int],
+    ) -> None:
+        """Record a disaster, split into several same-time events if it touches many peoples.
+
+        An event names at most MAX_ACTORS peoples, and the reducer needs every casualty entry's
+        people among them, so a disaster that reaches more peoples is recorded in chunks, each
+        with its own casualties and the ruined regions of its own peoples.
+        """
+        chunks = [owners[i : i + MAX_ACTORS] for i in range(0, len(owners), MAX_ACTORS)] or [[]]
+        for chunk in chunks:
+            members = set(chunk)
+            payload: dict[str, JsonValue] = {
+                "type": kind,
+                "severity": severity,
+                "regions": list(hit),
+                "casualties": {p: casualties[p] for p in chunk if p in casualties},
+                "lost_regions": [r for r in lost if self.state.owner[r] in members],
+            }
+            self._emit(
+                time,
+                EventKind.DISASTER,
+                tuple(chunk),
+                _disaster_text(kind, epicentre, severity, chunk),
+                region=epicentre,
+                payload=payload,
+            )
 
     def _blast_zone(self, epicentre: int, size: int) -> list[int]:
         """The ``size`` land regions nearest ``epicentre`` (spreading across shared borders)."""
@@ -739,8 +773,8 @@ class _Engine:
         if not living:
             return
         weights = [self.state.population_at(pid, time) for pid in living]
-        victim = self.rng.choices(living, weights=weights)[0]
-        epicentre = self.rng.choice(sorted(self.state.regions_of[victim]))
+        victim = self.drng.choices(living, weights=weights)[0]
+        epicentre = self.drng.choice(sorted(self.state.regions_of[victim]))
         by_land, by_sea = self._contacts(victim)
         reachable = sorted(
             (
@@ -751,25 +785,11 @@ class _Engine:
             )
             - {victim}
         )
-        sick = [victim] + [o for o in reachable if self.rng.random() < _PLAGUE_SPREAD]
-        severity = min(1.0, 0.8 * self.rng.betavariate(2.0, 4.0))
-        casualties = {pid: min(0.6, severity * self.rng.uniform(0.3, 0.8)) for pid in sick}
-        owners = tuple(sorted(sick))
-        payload: dict[str, JsonValue] = {
-            "type": "plague",
-            "severity": severity,
-            "regions": [],
-            "casualties": dict(casualties),
-            "lost_regions": [],
-        }
-        self._emit(
-            time,
-            EventKind.DISASTER,
-            owners,
-            _disaster_text("plague", epicentre, severity, list(owners)),
-            region=epicentre,
-            payload=payload,
-        )
+        sick = [victim] + [o for o in reachable if self.drng.random() < _PLAGUE_SPREAD]
+        severity = min(1.0, 0.8 * self.drng.betavariate(2.0, 4.0))
+        casualties = {pid: min(0.6, severity * self.drng.uniform(0.3, 0.8)) for pid in sick}
+        owners = tuple(sorted(sick))  # (chunked into events of at most MAX_ACTORS peoples)
+        self._emit_disaster(time, "plague", epicentre, severity, list(owners), [], casualties, [])
         for pid in owners:
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)

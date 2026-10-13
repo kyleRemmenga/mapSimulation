@@ -271,6 +271,17 @@ def test_a_route_lapses_once_and_a_stale_lapse_is_ignored() -> None:
     assert engine.state.trade
 
 
+def test_a_route_lasts_at_least_a_year_even_on_a_tiny_draw(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, _ = engine_with_chain("ab", trade_chance=1.0)
+
+    def no_wait(rate: float) -> float:
+        return 0.0
+
+    monkeypatch.setattr(engine.rng, "expovariate", no_wait)
+    assert engine._try_trade("a", 5.0)  # pyright: ignore[reportPrivateUsage]
+    assert engine.queue[0].time == 6.0
+
+
 def test_war_closes_the_route_first_with_its_own_event() -> None:
     engine, _ = engine_with_chain("ab", trade_chance=1.0)
     engine.state.apply(make_event(K.TRADE, ("a", "b"), time=0.5, action="open"))

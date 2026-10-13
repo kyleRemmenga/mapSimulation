@@ -49,6 +49,7 @@ def simulate_project(project: Project) -> Project:
         ctx,
         homes,
         rng=random.Random(f"{seed}:sim"),
+        disaster_rng=random.Random(f"{seed}:disasters"),
         start=config.start_year,
         end=config.end_year,
     )

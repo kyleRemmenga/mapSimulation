@@ -399,3 +399,23 @@ def test_a_terrain_tweak_that_moves_no_border_keeps_history_replayable() -> None
     state = replay(ctx, kept.ordered_events(), kept.config.start_year)  # must not raise
     original = SimContext(done.region_map(), {p.id: p for p in done.peoples}, done.config.sim)
     assert replay(original, done.ordered_events(), done.config.start_year).owner == state.owner
+
+
+@pytest.mark.parametrize(
+    ("payload", "label"),
+    [
+        ({"regions": [0, 99999]}, "regions"),
+        ({"lost_regions": [99999]}, "lost_regions"),
+        ({"regions_taken": [99999]}, "regions_taken"),
+        ({"from_region": 99999}, "from_region"),
+    ],
+)
+def test_region_ids_inside_event_payloads_are_range_checked(
+    payload: dict[str, object], label: str
+) -> None:
+    base = fill_peoples(project(), 2)
+    event = replace(make_event(K.NOTE), text="x", payload=payload)  # type: ignore[arg-type]
+    broken = replace(base, events=(event,))
+    with pytest.raises(ProjectError, match="has region 99999"):
+        broken.validate_references()
+    assert label
