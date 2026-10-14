@@ -18,7 +18,7 @@ usage is in `README.md`.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, ~636 tests; runs in the pre-commit hook, ~90 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, ~642 tests; runs in the pre-commit hook, ~90 s).
 - `PLAYWRIGHT_FROM=<dir containing node_modules/playwright> ./scripts/e2e.sh` drives the real UI
   (not part of `check.sh`; needs Playwright installed outside the repo).
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
@@ -26,9 +26,6 @@ usage is in `README.md`.
 ## Open items (none block merging)
 1. **Ruined regions** leave no lasting scar in the history.
 2. **Warning payloads** (skipped pinned events) are larger than needed.
-3. The last mutation-testing run stalled after the first nine mutants (a lock mutant that hangs);
-   the remaining mutants (`project_cap_removed`, `save_size_unchecked`, `step_budget_off`,
-   `time_budget_off`, `payload_size_unchecked`, `reroll_not_clamped`, ...) were never scored.
 
 ## Ideas for later
 - Relationship view between peoples; compare two seeds; clearer pinned-vs-simulated display.

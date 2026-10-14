@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -786,3 +787,27 @@ def test_a_rename_keeps_the_decoded_map_and_needs_no_rebuild(client: TestClient)
     renamed = project.modified(config=replace(project.config, name="Elsewhere"))
     assert renamed.is_built()
     assert made["config"]["name"] == "Aldoria"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"from_time": 1e13},
+        {"from_time": -1e13},
+        {"from_time": 300, "variant": 10**9 + 1},
+        {"from_time": 300, "variant": -(10**9) - 1},
+    ],
+)
+def test_reroll_refuses_out_of_range_numbers(client: TestClient, body: dict[str, Any]) -> None:
+    make(client)
+    assert client.post("/api/projects/aldoria/reroll", json=body).status_code == 422
+
+
+def test_a_busy_project_is_refused_at_once_not_after_waiting(client: TestClient) -> None:
+    make(client)
+    with store_of(client).lock("aldoria"):
+        started = time.monotonic()
+        busy = client.post("/api/projects/aldoria/peoples/fill", json={"count": 1})
+        elapsed = time.monotonic() - started
+    assert busy.status_code == 409
+    assert elapsed < 1.0
