@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 
 from mapsimulation.edit import (
     EditConflictError,
+    all_ids,
     delete_event,
     edit_event,
     insert_event,
@@ -980,3 +981,45 @@ def test_new_event_ids_are_not_reused_after_a_delete() -> None:
     p3 = delete_event(p2, first.id, mode="record").project
     assert new_event_id(p3) not in {first.id, second.id}
     assert new_event_id(p3) > second.id
+
+
+def test_an_impossible_pinned_war_does_not_break_the_treaty_it_would_have_ended() -> None:
+    import random
+
+    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+
+    p = quiet()
+    a, b, _ = pids(p)
+    ctx = SimContext(p.region_map(), {x.id: x for x in p.peoples}, p.config.sim)
+    foundings = [e for e in p.events if e.kind == K.FOUNDING]
+    state = replay(ctx, foundings, p.config.start_year)
+    alliance = dm_event(p, K.ALLIANCE, (a, b), 100.0)
+    bad_war = replace(dm_event(p, K.WAR_DECLARED, (a, b), 200.0, intervention="yes"), id="dm000009")
+    engine = _Engine(ctx, random.Random(1), 0.0, 600.0)
+    result = engine.resume(
+        state,
+        from_time=0.0,
+        reserved_ids=all_ids(p) | {alliance.id, bad_war.id},
+        forced=[alliance, bad_war],
+    )
+    assert any(e.payload.get("warning") == "skipped_pinned_event" for e in result.events)
+    ended_by_war = [
+        e for e in result.events if e.kind == K.TREATY_BROKEN and e.payload.get("reason") == "war"
+    ]
+    assert ended_by_war == []
+    assert any(e.id == alliance.id for e in result.events)
+
+
+def test_a_plague_with_only_landless_survivors_does_nothing_instead_of_crashing() -> None:
+    import random
+
+    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+
+    p = quiet()
+    ctx = SimContext(p.region_map(), {x.id: x for x in p.peoples}, p.config.sim)
+    engine = _Engine(ctx, random.Random(1), p.config.start_year, p.config.end_year)
+    founding = next(e for e in p.events if e.kind == K.FOUNDING)
+    engine.state.apply(founding)
+    engine.state.regions_of[founding.actors[0]].clear()  # alive, but without any land
+    engine._plague(10.0)  # pyright: ignore[reportPrivateUsage]
+    assert engine.events == []

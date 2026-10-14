@@ -55,7 +55,7 @@ from mapsimulation.model import (
     RegionName,
     TerrainOverride,
 )
-from mapsimulation.project import EventNotFoundError, Project, ProjectError
+from mapsimulation.project import EventNotFoundError, Project, ProjectError, short_error
 from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
 from mapsimulation.sim.state import InvalidEventError, SimContext, replay
 from mapsimulation.storage import MAX_MAP_BYTES
@@ -132,8 +132,7 @@ def parse[T](kind: type[T], data: object) -> T:
     try:
         return TypeAdapter(kind).validate_json(json.dumps(data))
     except (ValidationError, ValueError, TypeError) as exc:
-        detail = _short(exc) if isinstance(exc, ValidationError) else str(exc)
-        raise ProjectError(detail) from exc
+        raise ProjectError(short_error(exc)) from exc
 
 
 def dump(value: object, kind: type[Any]) -> Any:
@@ -397,8 +396,9 @@ def create_app(
         if not store.exists(slug):  # (before taking a lock, so unknown names allocate nothing)
             raise NotFoundError(f"project {slug!r}")
         with store.lock(slug):
+            current = store.load(slug)  # (takes its own slot on a cache miss: never nest them)
             with store.heavy() if heavy else _nothing():
-                result = change(store.load(slug))
+                result = change(current)
                 project, warnings = (
                     (result.project, result.warnings)
                     if isinstance(result, EditResult)
@@ -432,6 +432,7 @@ def create_app(
             raise ExistsError(msg)
         data = map.file.read(MAX_MAP_BYTES + 1)
         if len(data) > MAX_MAP_BYTES:
+            # a JSONResponse is a valid reply; the annotation only describes the success body
             return reply(413, "map image is too large")  # type: ignore[return-value]
         config = parse(
             ProjectConfig,
@@ -560,7 +561,7 @@ def create_app(
             try:
                 updated = replace(current, **body)
             except (ValidationError, ValueError, TypeError) as exc:
-                raise ProjectError(str(exc)[:300]) from exc
+                raise ProjectError(short_error(exc)) from exc
             _require_unused_name(p, updated.name, people_id)
             return replace(p, peoples=tuple(updated if x.id == people_id else x for x in p.peoples))
 
@@ -600,15 +601,16 @@ def create_app(
         if not math.isfinite(at):
             msg = "time must be a finite number"
             raise ProjectError(msg)
-        ctx = SimContext(
-            project.region_map(), {p.id: p for p in project.peoples}, project.config.sim
-        )
         try:
-            state = replay(
-                ctx,
-                [e for e in project.ordered_events() if e.time <= at],
-                project.config.start_year,
-            )
+            with store.heavy():  # building the context and replaying costs real CPU
+                ctx = SimContext(
+                    project.region_map(), {p.id: p for p in project.peoples}, project.config.sim
+                )
+                state = replay(
+                    ctx,
+                    [e for e in project.ordered_events() if e.time <= at],
+                    project.config.start_year,
+                )
         except InvalidEventError as exc:
             msg = f"the history does not replay cleanly: {exc}"
             raise ProjectError(msg) from exc

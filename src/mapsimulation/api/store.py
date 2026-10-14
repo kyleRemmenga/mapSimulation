@@ -20,6 +20,7 @@ from collections import OrderedDict
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from mapsimulation.project import Project, ProjectError
 from mapsimulation.storage import PROJECT_FILE, is_ours, load_project, peek_name, save_project
@@ -51,7 +52,7 @@ class ProjectStore:
     def __init__(self, root: Path) -> None:
         root.mkdir(parents=True, exist_ok=True)
         self.root = root.resolve()
-        self._locks: dict[str, threading.Lock] = {}
+        self._locks: dict[str, list[Any]] = {}  # slug -> [lock, number of users]
         self._guard = threading.Lock()
         self._cache: OrderedDict[str, tuple[tuple[int, int], Project]] = OrderedDict()
         self._names: dict[str, tuple[tuple[int, int], str]] = {}
@@ -176,14 +177,21 @@ class ProjectStore:
     def lock(self, slug: str) -> Generator[None]:
         """Exclusive access to one project; raises ``BusyError`` at once if someone else has it."""
         with self._guard:
-            lock = self._locks.setdefault(slug, threading.Lock())
-        if not lock.acquire(blocking=False):
-            msg = "this project is being changed by another request; try again in a moment"
-            raise BusyError(msg)
+            entry = self._locks.setdefault(slug, [threading.Lock(), 0])
+            entry[1] += 1  # users of this entry; it is dropped with the last one
         try:
-            yield
+            if not entry[0].acquire(blocking=False):
+                msg = "this project is being changed by another request; try again in a moment"
+                raise BusyError(msg)
+            try:
+                yield
+            finally:
+                entry[0].release()
         finally:
-            lock.release()
+            with self._guard:
+                entry[1] -= 1
+                if entry[1] == 0:
+                    del self._locks[slug]
 
     @contextmanager
     def heavy(self) -> Generator[None]:

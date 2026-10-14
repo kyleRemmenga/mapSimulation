@@ -145,9 +145,22 @@ async function loadProject(slug) {
   await loadRegions();
   configureTimeline();
   await loadWorld();
-  $("#backdrop").src = `/api/projects/${slug}/map`;
+  await loadBackdrop(slug);
   renderAll();
   await loadLog(true);
+}
+
+async function loadBackdrop(slug) {
+  // fetched (not <img src=...>) so the access token header is sent when the server needs one
+  const headers = {};
+  const token = savedToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  const response = await fetch(`/api/projects/${encodeURIComponent(slug)}/map`, { headers });
+  if (!response.ok) return;
+  const image = $("#backdrop");
+  const old = image.src;
+  image.src = URL.createObjectURL(await response.blob());
+  if (old.startsWith("blob:")) URL.revokeObjectURL(old);
 }
 
 async function loadRegions() {

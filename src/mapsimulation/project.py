@@ -308,7 +308,7 @@ class Project:
         try:
             peoples = tuple(replace(p, name=name) if p.id == people_id else p for p in self.peoples)
         except ValueError as exc:
-            raise ProjectError(str(exc)[:300]) from exc
+            raise ProjectError(short_error(exc)) from exc
         return self._evolve(peoples=peoples)
 
     def _with_name(self, regions: RegionMap, region: int, entry: RegionName) -> "Project":
@@ -324,11 +324,19 @@ class Project:
         return tuple(o for o in self.config.region_names if resolve_region(regions, o) != region)
 
 
+def short_error(exc: Exception) -> str:
+    """A validation message without the offending input (which could be echoed back to a client)."""
+    if isinstance(exc, ValidationError):
+        errors = exc.errors(include_input=False, include_url=False, include_context=False)
+        return "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in errors[:4])
+    return "invalid value"
+
+
 def _entry(x: int, y: int, name: str) -> RegionName:
     try:
         return RegionName(x=x, y=y, name=name)
     except ValueError as exc:  # pydantic's ValidationError: empty name, control characters, ...
-        raise ProjectError(str(exc)[:300]) from exc
+        raise ProjectError(short_error(exc)) from exc
 
 
 def _layout_inputs_differ(a: Project, b: Project) -> bool:

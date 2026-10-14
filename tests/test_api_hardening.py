@@ -692,3 +692,50 @@ def test_people_names_must_be_unique_on_add_and_patch(client: TestClient) -> Non
     assert client.post(base, json={**body, "id": "b", "name": "Birch Folk"}).status_code == 201
     assert client.patch(f"{base}/b", json={"name": "ASH CLANS"}).status_code == 400
     assert client.patch(f"{base}/a", json={"name": "Ash Clans"}).status_code == 200
+
+
+def test_a_heavy_request_on_a_cache_miss_needs_only_one_slot(client: TestClient) -> None:
+    make(client)
+    store = store_of(client)
+    store.heavy_timeout = 0.05
+    store._cache.clear()  # pyright: ignore[reportPrivateUsage]
+    # leave exactly one slot free: a request that nested two would be refused with a 503
+    with store.heavy(), store.heavy():
+        response = client.post("/api/projects/aldoria/peoples/fill", json={"count": 2})
+    assert response.status_code == 200
+
+
+def test_the_lock_table_does_not_grow_with_unknown_or_finished_work(client: TestClient) -> None:
+    store = store_of(client)
+    for n in range(20):
+        client.delete(f"/api/projects/ghost{n}?confirm=ghost{n}")
+    make(client)
+    client.post("/api/projects/aldoria/peoples/fill", json={"count": 2})
+    assert store._locks == {}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_people_patch_error_does_not_echo_the_input(client: TestClient) -> None:
+    make(client)
+    client.post(
+        "/api/projects/aldoria/peoples", json={"id": "a", "name": "Ash", "color": "#aa0000"}
+    )
+    response = client.patch("/api/projects/aldoria/peoples/a", json={"color": "ZZZ-SECRET-ZZZ"})
+    assert response.status_code == 400
+    assert "ZZZ-SECRET-ZZZ" not in response.text
+
+
+def test_a_deeply_nested_body_is_a_client_error_not_a_500(client: TestClient) -> None:
+    make(client)
+    deep = "[" * 200_000 + "]" * 200_000
+    response = client.post(
+        "/api/projects/aldoria/peoples",
+        content=deep,
+        headers={"content-type": "application/json"},
+    )
+    assert 400 <= response.status_code < 500
+    nested = client.post(
+        "/api/projects/aldoria/events",
+        content='{"time": 1, "kind": "note", "payload": {"x": ' + deep + "}}",
+        headers={"content-type": "application/json"},
+    )
+    assert 400 <= nested.status_code < 500

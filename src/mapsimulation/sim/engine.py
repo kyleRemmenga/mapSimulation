@@ -323,6 +323,8 @@ class _Engine:
     def _apply_forced(self, event: Event) -> None:
         self._reserve(event, add=False)
         if event.kind == EventKind.WAR_DECLARED:
+            if not self._war_is_possible(event):
+                return  # skipped into a warning, and nothing else was changed for its sake
             self._clear_the_way_for_war(event)
         try:
             self.state.apply(event)
@@ -331,6 +333,24 @@ class _Engine:
             return
         self.events.append(event)
         self._after_forced(event)
+
+    def _war_is_possible(self, event: Event) -> bool:
+        """Dry-run a pinned war (as if any treaty or route between the pair were already gone).
+
+        Without this, a war that turns out to be impossible would still have cost the pair
+        their alliance or trade route.
+        """
+        probe = self.state.copy()
+        if len(event.actors) == 2:
+            key = pair_key(*event.actors)
+            probe.alliances.pop(key, None)
+            probe.trade.pop(key, None)
+        try:
+            probe.apply(event)
+        except InvalidEventError as exc:
+            self._skip_forced(event, str(exc))
+            return False
+        return True
 
     def _clear_the_way_for_war(self, event: Event) -> None:
         """A pinned war between trading peoples or allies: close the route / break the treaty first.
@@ -1003,10 +1023,12 @@ class _Engine:
 
     def _plague(self, time: float) -> None:
         """A sickness in one people (bigger peoples catch it more often) that may spread."""
-        living = self.state.living()
-        if not living:
+        living = [pid for pid in self.state.living() if self.state.regions_of[pid]]
+        if not living:  # (a landless people kept alive by a pinned extinction has nobody to infect)
             return
         weights = [self.state.population_at(pid, time) for pid in living]
+        if not any(weights):
+            weights = [1.0] * len(living)
         victim = self.drng.choices(living, weights=weights)[0]
         epicentre = self.drng.choice(sorted(self.state.regions_of[victim]))
         by_land, by_sea = self._contacts(victim)
