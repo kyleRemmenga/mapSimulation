@@ -359,9 +359,9 @@ def _warnings(events: tuple[Event, ...] | list[Event]) -> tuple[EditWarning, ...
 
 
 def _rebuilt(project: Project, events: list[Event]) -> Project:
-    rebuilt = replace(project, events=tuple(events))
+    rebuilt = project.evolve(events=tuple(events))
     if project.layout_status() == "not-applicable" and rebuilt.has_region_references():
         # the first region ids to enter this project: record the layout they refer to
-        rebuilt = replace(rebuilt, layout=project.region_map().fingerprint())
+        rebuilt = rebuilt.evolve(layout=project.region_map().fingerprint())
     rebuilt.validate_references()
     return rebuilt

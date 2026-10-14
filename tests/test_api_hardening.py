@@ -739,3 +739,50 @@ def test_a_deeply_nested_body_is_a_client_error_not_a_500(client: TestClient) ->
         headers={"content-type": "application/json"},
     )
     assert 400 <= nested.status_code < 500
+
+
+def test_a_config_change_that_rebuilds_the_regions_needs_a_heavy_slot(client: TestClient) -> None:
+    made = make(client)
+    store = store_of(client)
+    store.heavy_timeout = 0.05
+    config = {**made["config"], "seed": made["config"]["seed"] + 1}
+    url = "/api/projects/aldoria/config"
+    with store.heavy(), store.heavy(), store.heavy():  # every slot taken
+        assert client.put(url, json={"config": config}).status_code == 503
+    # exactly one free slot is enough: the rebuild for save + summary takes just that one
+    config = {**config, "seed": config["seed"] + 1}
+    with store.heavy(), store.heavy():
+        assert client.put(url, json={"config": config}).status_code == 200
+
+
+def test_a_cheap_mutation_needs_no_heavy_slot(client: TestClient) -> None:
+    make(client)
+    store = store_of(client)
+    store.heavy_timeout = 0.05
+    with store.heavy(), store.heavy(), store.heavy():
+        response = client.post(
+            "/api/projects/aldoria/peoples", json={"id": "a", "name": "Ash", "color": "#aa0000"}
+        )
+    assert response.status_code == 201
+
+
+def test_a_layout_check_against_existing_homelands_needs_a_heavy_slot(client: TestClient) -> None:
+    made = make(client)
+    store = store_of(client)
+    store.heavy_timeout = 0.05
+    people = {"id": "a", "name": "Ash", "color": "#aa0000", "home_region": 0}
+    assert client.post("/api/projects/aldoria/peoples", json=people).status_code == 201
+    config = {**made["config"], "seed": made["config"]["seed"] + 1}
+    url = "/api/projects/aldoria/config"
+    with store.heavy(), store.heavy(), store.heavy():
+        assert client.put(url, json={"config": config, "discard_history": True}).status_code == 503
+    assert client.get("/api/projects/aldoria").json()["config"]["seed"] == made["config"]["seed"]
+
+
+def test_a_rename_keeps_the_decoded_map_and_needs_no_rebuild(client: TestClient) -> None:
+    made = make(client)
+    project = store_of(client).load("aldoria")
+    assert project.is_built()
+    renamed = project.modified(config=replace(project.config, name="Elsewhere"))
+    assert renamed.is_built()
+    assert made["config"]["name"] == "Aldoria"

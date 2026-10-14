@@ -11,6 +11,7 @@ import hmac
 import json
 import math
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
@@ -301,14 +302,6 @@ def _same_origin(origin: bytes, host: bytes | None) -> bool:
     return declared.split("://", 1)[-1] == host.decode("latin-1").lower()
 
 
-class _nothing:  # noqa: N801  (a do-nothing context manager)
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(self, *exc: object) -> None:
-        return None
-
-
 def _require_unused_name(project: Project, name: str, own_id: str | None) -> None:
     """Refuse a name another people already has (case-insensitive); logs would be ambiguous."""
     wanted = name.strip().casefold()
@@ -397,15 +390,20 @@ def create_app(
             raise NotFoundError(f"project {slug!r}")
         with store.lock(slug):
             current = store.load(slug)  # (takes its own slot on a cache miss: never nest them)
-            with store.heavy() if heavy else _nothing():
+            with ExitStack() as slots:
+                if heavy:
+                    slots.enter_context(store.heavy())
                 result = change(current)
                 project, warnings = (
                     (result.project, result.warnings)
                     if isinstance(result, EditResult)
                     else (result, ())
                 )
+                if not heavy and not project.is_built():
+                    # a changed map/seed/terrain must be decoded again to save and summarise it
+                    slots.enter_context(store.heavy())
                 store.save(slug, project)
-            body = summary(slug, project)
+                body = summary(slug, project)
             body["edit_warnings"] = [_warning(w) for w in warnings]
             return body
 
@@ -486,6 +484,7 @@ def create_app(
                 config=replace(p.config, terrain_overrides=overrides),
                 discard_history=body.discard_history,
             ),
+            heavy=True,  # modified() may build the new region layout to check the history
         )
 
     @router.get("/projects/{slug}/regions")
@@ -525,7 +524,9 @@ def create_app(
     def put_config(slug: Slug, body: ConfigBody) -> dict[str, Any]:
         config = parse(ProjectConfig, body.config)
         return mutate(
-            slug, lambda p: p.modified(config=config, discard_history=body.discard_history)
+            slug,
+            lambda p: p.modified(config=config, discard_history=body.discard_history),
+            heavy=True,  # modified() may build the new region layout to check the history
         )
 
     # ---- peoples --------------------
@@ -537,7 +538,7 @@ def create_app(
 
         def change(p: Project) -> Project:
             _require_unused_name(p, people.name, None)
-            added = replace(p, peoples=(*p.peoples, replace(people, home_region=None)))
+            added = p.evolve(peoples=(*p.peoples, replace(people, home_region=None)))
             return added if home is None else added.choose_homeland(people.id, home)
 
         return mutate(slug, change)
@@ -563,7 +564,7 @@ def create_app(
             except (ValidationError, ValueError, TypeError) as exc:
                 raise ProjectError(short_error(exc)) from exc
             _require_unused_name(p, updated.name, people_id)
-            return replace(p, peoples=tuple(updated if x.id == people_id else x for x in p.peoples))
+            return p.evolve(peoples=tuple(updated if x.id == people_id else x for x in p.peoples))
 
         return mutate(slug, change)
 
@@ -573,7 +574,7 @@ def create_app(
             if people_id not in {x.id for x in p.peoples}:
                 msg = f"unknown people {people_id!r}"
                 raise ProjectError(msg)
-            return replace(p, peoples=tuple(x for x in p.peoples if x.id != people_id))
+            return p.evolve(peoples=tuple(x for x in p.peoples if x.id != people_id))
 
         return mutate(slug, change)
 

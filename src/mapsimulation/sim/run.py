@@ -1,7 +1,6 @@
 """Run a whole simulation for a ``Project``."""
 
 import random
-from dataclasses import replace
 
 from mapsimulation.project import Project, ProjectError
 from mapsimulation.sim.engine import simulate
@@ -22,7 +21,7 @@ def fill_peoples(project: Project, count: int) -> Project:
         raise ProjectError(msg)
     rng = random.Random(f"{project.config.seed}:fill:{len(project.peoples)}")
     extra = generate_peoples(count, project.peoples, rng)
-    return replace(project, peoples=(*project.peoples, *extra))
+    return project.evolve(peoples=(*project.peoples, *extra))
 
 
 def simulate_project(project: Project) -> Project:
@@ -57,4 +56,4 @@ def simulate_project(project: Project) -> Project:
         start=config.start_year,
         end=config.end_year,
     )
-    return replace(project, events=result.events, layout=regions.fingerprint())
+    return project.evolve(events=result.events, layout=regions.fingerprint())
