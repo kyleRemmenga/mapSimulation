@@ -1,0 +1,1084 @@
+"""Seeded, event-driven history engine.
+
+Time advances from one scheduled occurrence to the next (not in fixed ticks). Two kinds
+of occurrences are scheduled in a priority queue:
+
+- ``act``: a living people makes a decision (expand into free land, or go to war). Each
+  people's decisions arrive as a Poisson process whose rate depends on its traits.
+- ``resolve``: an ongoing war ends, with an outcome weighted by the combatants' strength.
+
+Every decision becomes an ``Event`` that is applied through ``WorldState.apply`` (the same
+reducer used to replay saved history), so the engine can never produce an event the reducer
+would reject, and the live state always equals the fold of the emitted events.
+
+All randomness comes from the ``random.Random`` passed in; the same context, seed and
+time span always yield the identical event list.
+
+A war still open at ``end`` leaves a ``war_declared`` event with no matching ``war_ended``.
+Engine event ids are ``e000001``, ``e000002``, ... in emission order.
+"""
+
+import heapq
+import math
+import random
+import re
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Literal
+
+from pydantic import JsonValue, TypeAdapter
+
+from mapsimulation.mapgrid import Terrain
+from mapsimulation.model import MAX_ACTORS, Event, EventKind, People
+from mapsimulation.project import SimulationTooLargeError
+from mapsimulation.sim.state import (
+    MAX_POPULATION,
+    TRADE_ROUTE_CAP,
+    InvalidEventError,
+    SimContext,
+    WorldState,
+    pair_key,
+)
+
+
+def _p(pid: str) -> str:
+    return "{people:" + pid + "}"
+
+
+def _r(region: int) -> str:
+    return "{region:" + str(region) + "}"
+
+
+_LISTED_REGIONS = 4  # keeps log lines far below the 2,000-character limit on huge conquests
+
+
+def _taking(taken: list[int]) -> str:
+    """ ", taking A, B and 12 other regions" - the full list is in the event payload."""
+    if not taken:
+        return ""
+    shown = [_r(r) for r in sorted(taken)[:_LISTED_REGIONS]]
+    rest = len(taken) - len(shown)
+    if rest > 0:
+        return f", taking {', '.join(shown)} and {rest} other region{'s' if rest > 1 else ''}"
+    if len(shown) > 1:
+        return f", taking {', '.join(shown[:-1])} and {shown[-1]}"
+    return f", taking {shown[0]}"
+
+
+# Decisions come _MIN_ACTION_RATE..(_MIN_ACTION_RATE + 1) times as often as the mean
+# interval, depending on how aggressive/expansionist a people is (0.5x..1.5x).
+_MIN_ACTION_RATE = 0.5
+_MAX_STRENGTH_ODDS = 10.0
+_SEA_WAR_WEIGHT = 0.35  # a rival reachable only by boat is this much less likely a target
+# Relative likelihood of each kind of disaster by the terrain at its epicentre.
+_DISASTER_WEIGHTS: dict[Terrain, dict[str, float]] = {
+    Terrain.PLAINS: {"flood": 3.0, "drought": 3.0, "wildfire": 1.0, "earthquake": 0.5},
+    Terrain.FOREST: {"wildfire": 4.0, "flood": 1.0, "drought": 0.5, "earthquake": 0.5},
+    Terrain.MOUNTAIN: {"earthquake": 3.0, "volcano": 2.0, "blizzard": 3.0},
+    Terrain.DESERT: {"drought": 4.0, "earthquake": 0.5, "wildfire": 0.5},
+    Terrain.SNOW: {"blizzard": 4.0, "earthquake": 0.5},
+    Terrain.WATER: {"flood": 1.0},  # regions are land-only; keeps the table total
+}
+_COASTAL_FLOOD_BOOST = 2.0
+# Share of all regions a worst-case (severity 1) disaster can reach, so a blast scales with the map.
+_REACH_SHARE = 0.12
+_METEOR_REACH_SHARE = 0.30
+_METEOR_RUIN_SHARE = 0.6  # of the regions a meteor hits
+_PLAGUE_SHARE = 0.15  # of ordinary (non-cataclysm) disasters
+_PLAGUE_SPREAD = 0.4  # chance a plague crosses to each neighbour, ally or trade partner
+_NOTABLE_LOSS = (
+    0.02  # disasters that cost every people less than this and ruin nothing go unrecorded
+)
+_RUIN_SEVERITY = 0.45  # at or above this the epicentre is made uninhabitable
+_DISASTER_PHRASES = {
+    "flood": "flood ravages",
+    "earthquake": "earthquake shakes",
+    "volcano": "volcanic eruption devastates",
+    "wildfire": "wildfire sweeps",
+    "drought": "drought grips",
+    "blizzard": "blizzard buries",
+    "plague": "plague breaks out in",
+}
+MAX_STEPS = 500_000  # scheduled occurrences one run may process (a typical 1,000-year world: ~3k)
+DEFAULT_TIME_BUDGET = 30.0  # seconds one run may take before it is refused
+_MAX_ALLIES = 3  # no people holds more alliances than this, which keeps blocs from swallowing all
+_SEA_SETTLER_BASE = 0.3  # even a non-expansionist people sails at this share of the chance
+_DIPLOMACY_DAMPING = 0.8  # max share of war chance a perfectly diplomatic people forgoes
+_OVERWHELMING = 0.99  # win probability above which a victor may annihilate a people's last land
+_WAR_LOSER_CASUALTIES = (0.2, 0.5)
+_WAR_WINNER_CASUALTIES = (0.05, 0.25)
+_STALEMATE_CASUALTIES = (0.05, 0.2)
+
+
+@dataclass(order=True)
+class _Scheduled:
+    time: float
+    seq: int
+    kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced"] = field(
+        compare=False
+    )
+    people: str = field(compare=False, default="")
+    war: frozenset[str] = field(compare=False, default=frozenset())
+    war_started: float = field(compare=False, default=0.0)
+    event: Event | None = field(compare=False, default=None)
+
+
+@dataclass(frozen=True)
+class SimResult:
+    events: tuple[Event, ...]
+    state: WorldState
+
+
+def simulate(
+    ctx: SimContext,
+    homes: dict[str, int],
+    *,
+    rng: random.Random,
+    start: float,
+    end: float,
+    disaster_rng: random.Random | None = None,
+    time_budget: float | None = DEFAULT_TIME_BUDGET,
+) -> SimResult:
+    """Found every people in ``homes`` at ``start`` and run history until ``end``.
+
+    ``homes`` maps each people id to its (distinct, in-range) homeland region id. Disasters draw
+    from their own stream (``disaster_rng``, by default seeded from ``rng``), so changing the
+    disaster rate does not reshuffle wars, alliances and trade until a disaster changes the world.
+    """
+    if end < start:
+        msg = "end must not be before start"
+        raise ValueError(msg)
+    n_regions = len(ctx.regions.regions)
+    for pid, region in homes.items():
+        if pid not in ctx.peoples:
+            msg = f"unknown people {pid!r}"
+            raise ValueError(msg)
+        if not 0 <= region < n_regions:
+            msg = f"{pid}: homeland region {region} does not exist (map has {n_regions})"
+            raise ValueError(msg)
+    if len(set(homes.values())) != len(homes):
+        msg = "two peoples share a homeland region"
+        raise ValueError(msg)
+    return _Engine(ctx, rng, start, end, disaster_rng, time_budget).run(homes)
+
+
+class _Engine:
+    def __init__(
+        self,
+        ctx: SimContext,
+        rng: random.Random,
+        start: float,
+        end: float,
+        disaster_rng: random.Random | None = None,
+        time_budget: float | None = DEFAULT_TIME_BUDGET,
+    ) -> None:
+        self.time_budget = time_budget
+        self.ctx = ctx
+        self.rng = rng
+        self.drng = disaster_rng or random.Random(rng.getrandbits(64))
+        self.end = end
+        self.state = WorldState(ctx, start)
+        self.events: list[Event] = []
+        self.queue: list[_Scheduled] = []
+        self.seq = 0
+        self.steps = 0  # scheduled occurrences processed so far (bounded by MAX_STEPS)
+        self.used_ids: set[str] = set()  # ids that must not be reused (when resuming a history)
+        self.id_counter = 0
+        # Pinned (forced) events still waiting to happen. The engine steers around them so it does
+        # not pre-empt a fact the DM has fixed: it forms no rival alliance/route/war for a pair
+        # with one pending, and does not extinguish a people whose extinction is pending.
+        self.pending: dict[str, set[frozenset[str]]] = {
+            "alliance": set(),
+            "trade": set(),
+            "war": set(),
+            "extinct": set(),
+            "war_end": set(),
+            "alliance_end": set(),
+            "trade_end": set(),
+        }
+
+    def _next_id(self) -> str:
+        while True:
+            self.id_counter += 1
+            candidate = f"e{self.id_counter:06d}"
+            if candidate not in self.used_ids:
+                return candidate
+
+    # ---- driver ------------------------------------------------------------------------
+
+    def run(self, homes: dict[str, int]) -> SimResult:
+        start = self.state.now
+        for pid in sorted(homes):
+            self._found(pid, homes[pid], start)
+        for pid in self.state.living():
+            self._schedule_action(pid, start)
+        self._schedule_disaster(start)
+        self._loop()
+        return SimResult(tuple(self.events), self.state)
+
+    def resume(
+        self,
+        state: WorldState,
+        *,
+        from_time: float,
+        reserved_ids: set[str],
+        forced: Sequence[Event],
+    ) -> SimResult:
+        """Continue a history from ``state`` at ``from_time`` (new events only are returned).
+
+        ``forced`` events are DM-pinned facts: each is applied at its own time, ahead of anything
+        the engine generates then. One that can no longer happen is not applied; a warning note
+        carrying the original event takes its place. Everything else is generated afresh from
+        ``state``: peoples' decisions, ongoing wars' endings, treaty and route lapses, disasters.
+        """
+        self.state = state
+        self.used_ids = set(reserved_ids)
+        self.id_counter = max(
+            (int(i[1:]) for i in reserved_ids if re.fullmatch(r"e\d+", i)), default=0
+        )
+        for event in forced:  # first, so they win ties on time
+            self._push(event.time, "forced", event=event)
+            self._reserve(event, add=True)
+        for pid in state.living():
+            self._schedule_action(pid, from_time)
+        # (a regenerated ending is not scheduled where a pinned one is waiting: it could fire first)
+        for key in sorted(state.wars, key=sorted):
+            if key not in self.pending["war_end"]:
+                duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
+                self._push(
+                    from_time + duration, "resolve", war=key, war_started=state.wars[key].started
+                )
+        for key in sorted(state.alliances, key=sorted):
+            if key not in self.pending["alliance_end"]:
+                span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
+                self._push(from_time + span, "lapse", war=key, war_started=state.alliances[key])
+        for key in sorted(state.trade, key=sorted):
+            if key not in self.pending["trade_end"]:
+                span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
+                self._push(from_time + span, "trade_lapse", war=key, war_started=state.trade[key])
+        self._schedule_disaster(from_time)
+        self._loop()
+        return SimResult(tuple(self.events), self.state)
+
+    def _loop(self) -> None:
+        deadline = None if self.time_budget is None else time.monotonic() + self.time_budget
+        while self.queue:
+            self.steps += 1
+            if deadline is not None and self.steps % 256 == 0 and time.monotonic() > deadline:
+                msg = (
+                    f"this simulation took longer than {self.time_budget:g} seconds; shorten the "
+                    "period or use fewer peoples"
+                )
+                raise SimulationTooLargeError(msg)
+            if self.steps > MAX_STEPS:
+                msg = (
+                    f"this simulation needs more than {MAX_STEPS:,} steps; shorten the period, "
+                    "use fewer peoples, or raise the interval between decisions"
+                )
+                raise SimulationTooLargeError(msg)
+            item = heapq.heappop(self.queue)
+            if item.time > self.end:
+                heapq.heappush(self.queue, item)  # keep it: a pinned event out here gets a warning
+                break
+            if item.kind == "act":
+                self._act(item.people, item.time)
+            elif item.kind == "lapse":
+                self._lapse(item)
+            elif item.kind == "trade_lapse":
+                self._trade_lapse(item)
+            elif item.kind == "disaster":
+                self._natural_disaster(item.time)
+            elif item.kind == "forced":
+                assert item.event is not None  # noqa: S101
+                self._apply_forced(item.event)
+            else:
+                self._resolve(item)
+        for item in sorted(self.queue):  # pinned events beyond the end of the simulated span
+            if item.kind == "forced" and item.event is not None:
+                self._skip_forced(item.event, "it falls after the end of the simulated period")
+
+    # ---- pinned (forced) events ---------------------------------------------------------
+
+    def _reserve(self, event: Event, *, add: bool) -> None:
+        key = frozenset(event.actors)
+        bucket: set[frozenset[str]] | None = None
+        if event.kind == EventKind.ALLIANCE:
+            bucket = self.pending["alliance"]
+        elif event.kind == EventKind.TRADE and event.payload.get("action") == "open":
+            bucket = self.pending["trade"]
+        elif event.kind == EventKind.WAR_DECLARED:
+            bucket = self.pending["war"]
+        elif event.kind == EventKind.EXTINCTION:
+            bucket = self.pending["extinct"]
+        elif event.kind == EventKind.WAR_ENDED:
+            bucket = self.pending["war_end"]
+        elif event.kind == EventKind.TREATY_BROKEN:
+            bucket = self.pending["alliance_end"]
+        elif event.kind == EventKind.TRADE and event.payload.get("action") == "close":
+            bucket = self.pending["trade_end"]
+        if bucket is not None:
+            (bucket.add if add else bucket.discard)(key)
+
+    def _apply_forced(self, event: Event) -> None:
+        self._reserve(event, add=False)
+        if event.kind == EventKind.WAR_DECLARED:
+            if not self._war_is_possible(event):
+                return  # skipped into a warning, and nothing else was changed for its sake
+            self._clear_the_way_for_war(event)
+        try:
+            self.state.apply(event)
+        except InvalidEventError as exc:
+            self._skip_forced(event, str(exc))
+            return
+        self.events.append(event)
+        self._after_forced(event)
+
+    def _war_is_possible(self, event: Event) -> bool:
+        """Dry-run a pinned war (as if any treaty or route between the pair were already gone).
+
+        Without this, a war that turns out to be impossible would still have cost the pair
+        their alliance or trade route.
+        """
+        probe = self.state.copy()
+        if len(event.actors) == 2:
+            key = pair_key(*event.actors)
+            probe.alliances.pop(key, None)
+            probe.trade.pop(key, None)
+        try:
+            probe.apply(event)
+        except InvalidEventError as exc:
+            self._skip_forced(event, str(exc))
+            return False
+        return True
+
+    def _clear_the_way_for_war(self, event: Event) -> None:
+        """A pinned war between trading peoples or allies: close the route / break the treaty first.
+
+        The engine does this itself before any war it declares; the companion events it generated
+        were unpinned and so were regenerated away, and the pinned war should not suffer for that.
+        """
+        if len(event.actors) != 2:
+            return
+        a, b = event.actors
+        if not (self.state.is_alive(a) and self.state.is_alive(b)):
+            return
+        key = pair_key(a, b)
+        if key in self.state.trade:
+            self._close_route(key, event.time, "war")
+        if key in self.state.alliances:
+            self._emit(
+                event.time,
+                EventKind.TREATY_BROKEN,
+                (a, b),
+                f"The alliance between the {_p(a)} and the {_p(b)} ends as war breaks out.",
+                payload={"reason": "war"},
+            )
+
+    def _after_forced(self, event: Event) -> None:
+        """Do what the engine would have done right after generating this kind of event."""
+        time = event.time
+        if event.kind == EventKind.FOUNDING:
+            self._schedule_action(event.actors[0], time)
+        elif event.kind == EventKind.WAR_DECLARED:
+            duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
+            key = pair_key(*event.actors)
+            if key not in self.pending["war_end"]:
+                self._push(time + duration, "resolve", war=key, war_started=time)
+            if not event.payload.get("intervention"):
+                self._call_allies(event.actors[0], event.actors[1], time)
+        elif event.kind == EventKind.ALLIANCE:
+            span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
+            if pair_key(*event.actors) not in self.pending["alliance_end"]:
+                self._push(time + span, "lapse", war=pair_key(*event.actors), war_started=time)
+        elif event.kind == EventKind.TRADE and event.payload.get("action") == "open":
+            span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
+            if pair_key(*event.actors) not in self.pending["trade_end"]:
+                self._push(
+                    time + span, "trade_lapse", war=pair_key(*event.actors), war_started=time
+                )
+        elif event.kind in (EventKind.DISASTER, EventKind.WAR_ENDED):
+            for pid in event.actors:
+                if self.state.is_alive(pid):
+                    self._dies_out(pid, time)
+
+    def _end_anyway(self, event: Event) -> None:
+        """A pinned ending that cannot happen must not leave its war/treaty/route open forever."""
+        key = pair_key(*event.actors) if len(event.actors) == 2 else None
+        if key is None:
+            return
+        time = event.time
+        if event.kind == EventKind.WAR_ENDED and key in self.state.wars:
+            wait = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
+            self._push(time + wait, "resolve", war=key, war_started=self.state.wars[key].started)
+        elif event.kind == EventKind.TREATY_BROKEN and key in self.state.alliances:
+            wait = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
+            self._push(time + wait, "lapse", war=key, war_started=self.state.alliances[key])
+        elif (
+            event.kind == EventKind.TRADE
+            and event.payload.get("action") == "close"
+            and key in self.state.trade
+        ):
+            wait = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
+            self._push(time + wait, "trade_lapse", war=key, war_started=self.state.trade[key])
+
+    def _skip_forced(self, event: Event, reason: str) -> None:
+        """Replace an impossible pinned event with a visible warning that carries the original."""
+        original = TypeAdapter(Event).dump_python(event, mode="json")
+        payload: dict[str, JsonValue] = {
+            "warning": "skipped_pinned_event",
+            "reason": reason[:300],
+            "skipped_event": original,
+        }
+        shown = event.text[:400]
+        self._end_anyway(event)
+        self._emit(
+            max(event.time, self.state.now),
+            EventKind.NOTE,
+            event.actors,
+            f"WARNING: pinned {event.kind.value} {event.id} could not happen ({reason[:200]}). "
+            f"It said: {shown}",
+            region=event.region,
+            payload=payload,
+        )
+
+    def _push(
+        self,
+        time: float,
+        kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced"],
+        *,
+        people: str = "",
+        war: frozenset[str] = frozenset(),
+        war_started: float = 0.0,
+        event: Event | None = None,
+    ) -> None:
+        self.seq += 1
+        item = _Scheduled(time, self.seq, kind, people, war, war_started, event)
+        heapq.heappush(self.queue, item)
+
+    def _emit(
+        self,
+        time: float,
+        kind: EventKind,
+        actors: tuple[str, ...],
+        text: str,
+        *,
+        region: int | None = None,
+        payload: dict[str, JsonValue] | None = None,
+    ) -> None:
+        event = Event(
+            id=self._next_id(),
+            time=time,
+            kind=kind,
+            actors=actors,
+            region=region,
+            text=text,
+            payload=payload or {},
+        )
+        self.state.apply(event)
+        self.events.append(event)
+
+    # ---- founding and scheduling -------------------------------------------------------
+
+    def _found(self, pid: str, region: int, time: float) -> None:
+        params = self.ctx.params
+        population = min(
+            MAX_POPULATION,
+            max(
+                params.founding_fraction * self.ctx.capacity[region],
+                2.0 * params.min_viable_population,
+            ),
+        )
+        self._emit(
+            time,
+            EventKind.FOUNDING,
+            (pid,),
+            f"The {_p(pid)} are established in {_r(region)}.",
+            region=region,
+            payload={"population": population},
+        )
+
+    def _schedule_action(self, pid: str, now: float) -> None:
+        people = self.ctx.peoples[pid]
+        pace = _MIN_ACTION_RATE + 0.5 * (people.expansionism + people.aggression)
+        wait = self.rng.expovariate(pace / self.ctx.params.action_interval)
+        self._push(now + wait, "act", people=pid)
+
+    # ---- decisions ---------------------------------------------------------------------
+
+    def _act(self, pid: str, time: float) -> None:
+        if not self.state.is_alive(pid) or self._dies_out(pid, time):
+            return
+        self._schedule_action(pid, time)
+        if self.state.at_war(pid):
+            return
+        params = self.ctx.params
+        people = self.ctx.peoples[pid]
+        capacity = self.state.capacity_of(pid)
+        if capacity <= 0.0:
+            return  # landless but alive: only a pinned extinction is pending, so nothing to decide
+        pressure = self.state.population_at(pid, time) / capacity
+        crowded = pressure >= params.expansion_threshold
+        free = self._free_neighbors(pid)
+
+        if free and crowded and self.rng.random() < 0.2 + 0.7 * people.expansionism:
+            region = self.rng.choices(free, weights=[self.ctx.capacity[r] for r in free])[0]
+            self._emit(
+                time,
+                EventKind.EXPANSION,
+                (pid,),
+                f"The {_p(pid)} settle {_r(region)}.",
+                region=region,
+            )
+            return
+
+        if crowded and not free and self._try_sea_settlement(pid, time):
+            return
+
+        if (
+            self._try_alliance(pid, time)
+            or self._try_trade(pid, time)
+            or self._try_betrayal(pid, time, crowded, bool(free))
+        ):
+            return
+
+        war_odds = (
+            params.war_chance * people.aggression * (1.0 - _DIPLOMACY_DAMPING * people.diplomacy)
+        )
+        if (crowded or not free) and self.rng.random() < war_odds:
+            self._maybe_declare_war(pid, time)
+
+    def _try_sea_settlement(self, pid: str, time: float) -> bool:
+        """A crowded people with no free land may sail to an unclaimed coast across the water."""
+        targets: dict[int, int] = {}  # target region -> owned region the boats leave from
+        for origin in sorted(self.state.regions_of.get(pid, ())):
+            for target in sorted(self.ctx.sea[origin]):
+                if self.state.owner[target] is None:
+                    targets.setdefault(target, origin)
+        if not targets:
+            return False
+        people = self.ctx.peoples[pid]
+        chance = self.ctx.params.sea_settlement_chance * (
+            _SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.expansionism
+        )
+        if self.rng.random() >= chance:
+            return False
+        options = sorted(targets)
+        target = self.rng.choices(options, weights=[self.ctx.capacity[r] for r in options])[0]
+        origin = targets[target]
+        self._emit(
+            time,
+            EventKind.EXPANSION,
+            (pid,),
+            f"The {_p(pid)} sail from {_r(origin)} and settle {_r(target)}.",
+            region=target,
+            payload={"by_sea": True, "from_region": origin},
+        )
+        return True
+
+    def _free_neighbors(self, pid: str) -> list[int]:
+        neighbors = self.ctx.regions.neighbors
+        found = {
+            n
+            for r in self.state.regions_of.get(pid, ())
+            for n in neighbors[r]
+            if self.state.owner[n] is None
+        }
+        return sorted(found)
+
+    def _contacts(self, pid: str) -> tuple[set[str], set[str]]:
+        """Living peoples whose land touches ``pid``'s, by land and by a sea link."""
+        by_land: set[str] = set()
+        by_sea: set[str] = set()
+        for r in self.state.regions_of.get(pid, ()):
+            for contacts, found in (
+                (self.ctx.regions.neighbors[r], by_land),
+                (self.ctx.sea[r], by_sea),
+            ):
+                for n in contacts:
+                    other = self.state.owner[n]
+                    if other is not None and other != pid:
+                        found.add(other)
+        return by_land, by_sea
+
+    def _rival_peoples(self, pid: str, time: float) -> dict[str, bool]:
+        """Peoples ``pid`` could attack now, mapped to whether contact is by sea only."""
+        truce = self.ctx.params.truce_years
+        by_land, by_sea = self._contacts(pid)
+        rivals: dict[str, bool] = {}
+        for other in sorted(by_land | by_sea):
+            key = pair_key(pid, other)
+            if self.state.at_war(other) or key in self.state.alliances:
+                continue
+            if key in self.pending["war"]:
+                continue  # a pinned war for this pair is waiting to happen
+            last = self.state.last_war_end.get(key)
+            if last is None or time - last >= truce:
+                rivals[other] = other not in by_land
+        return rivals
+
+    # ---- diplomacy ---------------------------------------------------------------------
+
+    def _try_alliance(self, pid: str, time: float) -> bool:
+        """A diplomatic people may swear an alliance with a neighbour it is not fighting.
+
+        Neighbours that are at war with one of ``pid``'s other neighbours are favoured: the
+        enemy of my neighbour is my friend.
+        """
+        params = self.ctx.params
+        if params.alliance_chance <= 0.0 or len(self.state.allies_of(pid)) >= _MAX_ALLIES:
+            return False
+        by_land, by_sea = self._contacts(pid)
+        neighbours = by_land | by_sea
+        options: list[str] = []
+        weights: list[float] = []
+        for other in sorted(neighbours):
+            key = pair_key(pid, other)
+            last_break = self.state.last_treaty_end.get(key)
+            recent = last_break is not None and time - last_break < params.truce_years
+            if key in self.state.alliances or key in self.state.wars or recent:
+                continue
+            if key in self.pending["alliance"]:
+                continue  # a pinned alliance for this pair is waiting to happen
+            if len(self.state.allies_of(other)) >= _MAX_ALLIES:
+                continue
+            options.append(other)
+            fights_a_neighbour = any(
+                pair_key(other, n) in self.state.wars
+                for n in neighbours
+                if n != other and pair_key(pid, n) not in self.state.alliances
+            )
+            weights.append(3.0 if fights_a_neighbour else 1.0)
+        if not options:
+            return False
+        mine = self.ctx.peoples[pid].diplomacy
+        target = self.rng.choices(options, weights=weights)[0]
+        theirs = self.ctx.peoples[target].diplomacy
+        if self.rng.random() >= params.alliance_chance * (mine + theirs) / 2.0:
+            return False
+        self._emit(
+            time,
+            EventKind.ALLIANCE,
+            (pid, target),
+            f"The {_p(pid)} and the {_p(target)} swear an alliance.",
+        )
+        span = self.rng.expovariate(1.0 / params.alliance_duration)
+        self._push(time + max(1.0, span), "lapse", war=pair_key(pid, target), war_started=time)
+        return True
+
+    def _lapse(self, item: _Scheduled) -> None:
+        since = self.state.alliances.get(item.war)
+        if since is None or since != item.war_started:
+            return  # already ended (betrayal, or a partner died out), or re-sworn since
+        a, b = sorted(item.war)
+        self._emit(
+            item.time,
+            EventKind.TREATY_BROKEN,
+            (a, b),
+            f"The alliance between the {_p(a)} and the {_p(b)} lapses.",
+            payload={"reason": "lapsed"},
+        )
+
+    def _try_trade(self, pid: str, time: float) -> bool:
+        """A diplomatic people may open a trade route with a neighbour (allies preferred)."""
+        params = self.ctx.params
+        if params.trade_chance <= 0.0 or len(self.state.trade_partners(pid)) >= TRADE_ROUTE_CAP:
+            return False
+        by_land, by_sea = self._contacts(pid)
+        options: list[str] = []
+        weights: list[float] = []
+        for other in sorted(by_land | by_sea):
+            key = pair_key(pid, other)
+            if key in self.state.trade or key in self.state.wars or key in self.pending["trade"]:
+                continue
+            if len(self.state.trade_partners(other)) >= TRADE_ROUTE_CAP:
+                continue
+            options.append(other)
+            weights.append(2.0 if key in self.state.alliances else 1.0)
+        if not options:
+            return False
+        target = self.rng.choices(options, weights=weights)[0]
+        mine = self.ctx.peoples[pid].diplomacy
+        theirs = self.ctx.peoples[target].diplomacy
+        if self.rng.random() >= params.trade_chance * (mine + theirs) / 2.0:
+            return False
+        self._emit(
+            time,
+            EventKind.TRADE,
+            (pid, target),
+            f"The {_p(pid)} and the {_p(target)} open a trade route.",
+            payload={"action": "open"},
+        )
+        span = max(1.0, self.rng.expovariate(1.0 / params.trade_duration))
+        self._push(time + span, "trade_lapse", war=pair_key(pid, target), war_started=time)
+        return True
+
+    def _trade_lapse(self, item: _Scheduled) -> None:
+        since = self.state.trade.get(item.war)
+        if since is None or since != item.war_started:
+            return  # already closed (war, or a partner died out), or reopened since
+        self._close_route(item.war, item.time, "lapsed")
+
+    def _close_route(self, pair: frozenset[str], time: float, reason: str) -> None:
+        a, b = sorted(pair)
+        text = f"The trade route between the {_p(a)} and the {_p(b)} closes" + (
+            " as war breaks out." if reason == "war" else "."
+        )
+        self._emit(
+            time, EventKind.TRADE, (a, b), text, payload={"action": "close", "reason": reason}
+        )
+
+    def _try_betrayal(self, pid: str, time: float, crowded: bool, has_free_land: bool) -> bool:
+        """A land-hungry, undiplomatic people may break faith with a neighbouring ally.
+
+        Only the treaty is broken; whether war follows is up to the usual war decision.
+        """
+        if not crowded or has_free_land:
+            return False
+        people = self.ctx.peoples[pid]
+        odds = self.ctx.params.betrayal_chance * people.aggression * (1.0 - people.diplomacy)
+        by_land, by_sea = self._contacts(pid)
+        victims = [a for a in self.state.allies_of(pid) if a in by_land | by_sea]
+        if not victims or self.rng.random() >= odds:
+            return False
+        victim = self.rng.choice(victims)
+        self._emit(
+            time,
+            EventKind.TREATY_BROKEN,
+            (pid, victim),
+            f"The {_p(pid)} betray their alliance with the {_p(victim)}.",
+            payload={"reason": "betrayal"},
+        )
+        return True  # any war that follows goes through the normal war rules and settings
+
+    def _call_allies(self, aggressor: str, defender: str, time: float) -> None:
+        """Allies of either side may join the war against the other principal."""
+        chance = self.ctx.params.intervention_chance
+        for principal, enemy in ((defender, aggressor), (aggressor, defender)):
+            for ally in self.state.allies_of(principal):
+                key = pair_key(ally, enemy)
+                if (
+                    key in self.state.wars
+                    or key in self.state.alliances  # allied to both sides: stays neutral
+                ):
+                    continue
+                if self.rng.random() < chance:
+                    self._declare(
+                        ally,
+                        enemy,
+                        time,
+                        {"intervention": True, "on_behalf_of": principal},
+                        text=f"The {_p(ally)} join the war against the {_p(enemy)}.",
+                        call_allies=False,
+                    )
+
+    def _maybe_declare_war(self, pid: str, time: float) -> None:
+        rivals = self._rival_peoples(pid, time)
+        if not rivals:
+            return
+        mine = self._strength(pid, time, defending=False)
+        candidates = list(rivals)
+        weights: list[float] = []
+        for rival in candidates:
+            odds = mine / self._strength(rival, time, defending=True)
+            weight = min(_MAX_STRENGTH_ODDS, max(1.0 / _MAX_STRENGTH_ODDS, odds))
+            weights.append(weight * (_SEA_WAR_WEIGHT if rivals[rival] else 1.0))
+        target = self.rng.choices(candidates, weights=weights)[0]
+        naval = rivals[target]
+        how = " across the sea" if naval else ""
+        self._declare(
+            pid,
+            target,
+            time,
+            {"by_sea": True} if naval else None,
+            text=f"The {_p(pid)} declare war on the {_p(target)}{how}.",
+        )
+
+    def _declare(
+        self,
+        aggressor: str,
+        defender: str,
+        time: float,
+        payload: dict[str, JsonValue] | None,
+        *,
+        text: str | None = None,
+        call_allies: bool = True,
+    ) -> None:
+        if pair_key(aggressor, defender) in self.state.trade:
+            self._close_route(pair_key(aggressor, defender), time, "war")
+        self._emit(
+            time,
+            EventKind.WAR_DECLARED,
+            (aggressor, defender),
+            text or f"The {_p(aggressor)} declare war on the {_p(defender)}.",
+            payload=payload,
+        )
+        duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
+        self._push(time + duration, "resolve", war=pair_key(aggressor, defender), war_started=time)
+        if call_allies:
+            self._call_allies(aggressor, defender, time)
+
+    def _strength(self, pid: str, time: float, *, defending: bool) -> float:
+        people: People = self.ctx.peoples[pid]
+        base = self.state.population_at(pid, time) * (0.6 + 0.8 * people.aggression)
+        bonus = self.ctx.params.defender_bonus if defending else 1.0
+        return max(base * bonus, 1e-9)
+
+    # ---- war resolution ----------------------------------------------------------------
+
+    def _resolve(self, item: _Scheduled) -> None:
+        war = self.state.wars.get(item.war)
+        if war is None or war.started != item.war_started:
+            return  # a combatant died out mid-war, so the war already ended with it
+        time = item.time
+        a, d = war.aggressor, war.defender
+        strength_a = self._strength(a, time, defending=False)
+        strength_d = self._strength(d, time, defending=True)
+        p_attacker = strength_a**2 / (strength_a**2 + strength_d**2)
+
+        winner: str | None = None
+        loser: str | None = None
+        taken: list[int] = []
+        if self.rng.random() < self.ctx.params.stalemate_chance:
+            outcome = "stalemate"
+            casualties = {
+                a: self.rng.uniform(*_STALEMATE_CASUALTIES),
+                d: self.rng.uniform(*_STALEMATE_CASUALTIES),
+            }
+            text = f"The war between the {_p(a)} and the {_p(d)} ends in a stalemate."
+        else:
+            attacker_wins = self.rng.random() < p_attacker
+            outcome = "attacker_victory" if attacker_wins else "defender_victory"
+            winner, loser = (a, d) if attacker_wins else (d, a)
+            p_win = p_attacker if attacker_wins else 1.0 - p_attacker
+            taken = self._take_regions(winner, loser, p_win)
+            casualties = {
+                loser: self.rng.uniform(*_WAR_LOSER_CASUALTIES),
+                winner: self.rng.uniform(*_WAR_WINNER_CASUALTIES),
+            }
+            land = _taking(taken) or " but take no land"
+            text = f"The {_p(winner)} defeat the {_p(loser)}{land}."
+        self._emit(
+            time,
+            EventKind.WAR_ENDED,
+            (a, d),
+            text,
+            payload={
+                "outcome": outcome,
+                "winner": winner,
+                "loser": loser,
+                "regions_taken": list(taken),
+                "casualties": dict(casualties),
+            },
+        )
+        for pid in (a, d):
+            if self.state.is_alive(pid):
+                self._dies_out(pid, time)
+
+    def _take_regions(self, winner: str, loser: str, p_win: float) -> list[int]:
+        """Regions the victor seizes, preferring those bordering its own land.
+
+        The share grows with how decisive the win was (``p_win``, the same odds that decided
+        it): an upset win takes little, a rout takes more. The loser keeps at least one
+        region unless the rout was overwhelming.
+        """
+        owned = sorted(self.state.regions_of.get(loser, ()))
+        fraction = min(0.7, max(0.1, 0.8 * p_win - 0.2))
+        count = max(1, math.ceil(fraction * len(owned)))
+        if p_win < _OVERWHELMING:
+            count = min(count, len(owned) - 1)
+        neighbors = self.ctx.reach  # land borders and sea links both count as 'bordering'
+        held = set(self.state.regions_of.get(winner, ()))
+        remaining = set(owned)
+        border = [r for r in owned if neighbors[r] & held]
+        queued = set(border)
+        taken: list[int] = []
+        while len(taken) < count and border:
+            i = self.rng.randrange(len(border))
+            border[i], border[-1] = border[-1], border[i]
+            pick = border.pop()
+            queued.discard(pick)
+            remaining.discard(pick)
+            taken.append(pick)
+            for n in sorted(neighbors[pick]):
+                if n in remaining and n not in queued:
+                    queued.add(n)
+                    border.append(n)
+        return taken
+
+    # ---- natural disasters --------------------------------------------------------------
+
+    def _schedule_disaster(self, now: float) -> None:
+        rate = self.ctx.params.disaster_rate / 100.0  # per year
+        if rate > 0.0:
+            self._push(now + self.drng.expovariate(rate), "disaster")
+
+    def _natural_disaster(self, time: float) -> None:
+        """A disaster somewhere on the map; most strike empty land and are not recorded."""
+        self._schedule_disaster(time)
+        regions = self.ctx.regions.regions
+        if self.drng.random() < self.ctx.params.cataclysm_chance:
+            self.strike(
+                time, "meteor", self.drng.randrange(len(regions)), self.drng.uniform(0.8, 1.0)
+            )
+            return
+        if self.drng.random() < _PLAGUE_SHARE:
+            self._plague(time)
+            return
+        epicentre = self.drng.randrange(len(regions))
+        region = regions[epicentre]
+        weights = dict(_DISASTER_WEIGHTS[region.dominant_terrain])
+        if region.coastal and "flood" in weights:
+            weights["flood"] *= _COASTAL_FLOOD_BOOST
+        kinds = sorted(weights)
+        kind = self.drng.choices(kinds, weights=[weights[k] for k in kinds])[0]
+        self.strike(time, kind, epicentre, self.drng.betavariate(1.5, 4.0))
+
+    def strike(self, time: float, kind: str, epicentre: int, severity: float) -> None:
+        """Hit ``epicentre`` and the land around it (further out for worse disasters).
+
+        Peoples lose population in proportion to how much of their land is hit; a bad enough
+        disaster ruins the epicentre (and a meteor most of everything it hits), leaving
+        the region unowned. Disasters that touch no people, or cost them next to nothing, are
+        not recorded; meteors always are.
+        """
+        meteor = kind == "meteor"
+        share = _METEOR_REACH_SHARE if meteor else _REACH_SHARE
+        hit = self._blast_zone(epicentre, 1 + int(severity * share * len(self.ctx.regions.regions)))
+        owners = sorted({o for r in hit if (o := self.state.owner[r]) is not None})
+        casualties: dict[str, float] = {}
+        for pid in owners:
+            owned = self.state.regions_of[pid]
+            share = len(owned & set(hit)) / len(owned)
+            fraction = severity * (0.15 + 0.55 * share) * self.drng.uniform(0.6, 1.0)
+            casualties[pid] = min(0.97 if meteor else 0.9, fraction * (2.0 if meteor else 1.0))
+        ruined: list[int] = []
+        if meteor:
+            ruined = [r for r in hit if self.drng.random() < _METEOR_RUIN_SHARE]
+        if severity >= _RUIN_SEVERITY and epicentre not in ruined:
+            ruined.append(epicentre)
+        lost = sorted(r for r in ruined if self.state.owner[r] is not None)
+        if not meteor and not lost and max(casualties.values(), default=0.0) < _NOTABLE_LOSS:
+            return
+        self._emit_disaster(time, kind, epicentre, severity, owners, hit, casualties, lost)
+        for pid in owners:
+            if self.state.is_alive(pid):
+                self._dies_out(pid, time)
+
+    def _emit_disaster(
+        self,
+        time: float,
+        kind: str,
+        epicentre: int,
+        severity: float,
+        owners: list[str],
+        hit: list[int],
+        casualties: dict[str, float],
+        lost: list[int],
+    ) -> None:
+        """Record a disaster, split into several same-time events if it touches many peoples.
+
+        An event names at most MAX_ACTORS peoples, and the reducer needs every casualty entry's
+        people among them, so a disaster that reaches more peoples is recorded in chunks, each
+        with its own casualties and the ruined regions of its own peoples.
+        """
+        chunks = [owners[i : i + MAX_ACTORS] for i in range(0, len(owners), MAX_ACTORS)] or [[]]
+        for chunk in chunks:
+            members = set(chunk)
+            payload: dict[str, JsonValue] = {
+                "type": kind,
+                "severity": severity,
+                "regions": list(hit),
+                "casualties": {p: casualties[p] for p in chunk if p in casualties},
+                "lost_regions": [r for r in lost if self.state.owner[r] in members],
+            }
+            self._emit(
+                time,
+                EventKind.DISASTER,
+                tuple(chunk),
+                _disaster_text(kind, epicentre, severity, chunk),
+                region=epicentre,
+                payload=payload,
+            )
+
+    def _blast_zone(self, epicentre: int, size: int) -> list[int]:
+        """The ``size`` land regions nearest ``epicentre`` (spreading across shared borders)."""
+        regions = self.ctx.regions
+        cx, cy = regions.regions[epicentre].centroid
+        seen = {epicentre}
+        frontier = [epicentre]
+        while len(seen) < size and frontier:
+            layer = {n for r in frontier for n in regions.neighbors[r]} - seen
+            ordered = sorted(
+                layer,
+                key=lambda r: (
+                    (regions.regions[r].centroid[0] - cx) ** 2
+                    + (regions.regions[r].centroid[1] - cy) ** 2,
+                    r,
+                ),
+            )
+            frontier = ordered[: size - len(seen)]
+            seen.update(frontier)
+        return sorted(seen)
+
+    def _plague(self, time: float) -> None:
+        """A sickness in one people (bigger peoples catch it more often) that may spread."""
+        living = [pid for pid in self.state.living() if self.state.regions_of[pid]]
+        if not living:  # (a landless people kept alive by a pinned extinction has nobody to infect)
+            return
+        weights = [self.state.population_at(pid, time) for pid in living]
+        if not any(weights):
+            weights = [1.0] * len(living)
+        victim = self.drng.choices(living, weights=weights)[0]
+        epicentre = self.drng.choice(sorted(self.state.regions_of[victim]))
+        by_land, by_sea = self._contacts(victim)
+        reachable = sorted(
+            (
+                by_land
+                | by_sea
+                | set(self.state.allies_of(victim))
+                | set(self.state.trade_partners(victim))
+            )
+            - {victim}
+        )
+        sick = [victim] + [o for o in reachable if self.drng.random() < _PLAGUE_SPREAD]
+        severity = min(1.0, 0.8 * self.drng.betavariate(2.0, 4.0))
+        casualties = {pid: min(0.6, severity * self.drng.uniform(0.3, 0.8)) for pid in sick}
+        owners = tuple(sorted(sick))  # (chunked into events of at most MAX_ACTORS peoples)
+        self._emit_disaster(time, "plague", epicentre, severity, list(owners), [], casualties, [])
+        for pid in owners:
+            if self.state.is_alive(pid):
+                self._dies_out(pid, time)
+
+    def _dies_out(self, pid: str, time: float) -> bool:
+        """Emit an extinction if ``pid`` can no longer sustain a viable population."""
+        if self.state.population_at(pid, time) >= self.ctx.params.min_viable_population:
+            return False
+        if frozenset((pid,)) in self.pending["extinct"]:
+            return False  # a pinned extinction for this people is waiting; let that one happen
+        self._emit(time, EventKind.EXTINCTION, (pid,), f"The {_p(pid)} pass out of history.")
+        return True
+
+
+def _disaster_text(kind: str, epicentre: int, severity: float, owners: list[str]) -> str:
+    where = _r(epicentre)
+    if kind == "meteor":
+        text = f"A meteor falls on {where}: a cataclysm"
+    else:
+        adjective = (
+            "minor"
+            if severity < 0.2
+            else "serious"
+            if severity < 0.5
+            else "terrible"
+            if severity < 0.8
+            else "catastrophic"
+        )
+        text = f"A {adjective} {_DISASTER_PHRASES[kind]} {where}"
+    if not owners:
+        return text + "."
+    names = [f"the {_p(o)}" for o in owners]
+    if len(names) > 3:
+        return f"{text}; {len(names)} peoples suffer."
+    joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"{text}; {joined} suffer."

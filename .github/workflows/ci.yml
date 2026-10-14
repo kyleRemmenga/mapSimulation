@@ -1,0 +1,18 @@
+name: CI
+on:
+  push:        # every push to any branch
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4   # pyright needs node
+        with:
+          node-version: 22
+      - run: uv sync --locked
+      - run: ./scripts/check.sh

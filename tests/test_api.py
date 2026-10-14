@@ -1,0 +1,625 @@
+"""The HTTP API: the whole DM workflow, errors, and the security properties."""
+
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mapsimulation.api import app as app_module
+from mapsimulation.api.app import create_app
+from mapsimulation.storage import load_project
+from test_sim_setup_run import map_png
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with TestClient(create_app(tmp_path / "worlds")) as c:
+        yield c
+
+
+def make(client: TestClient, slug: str = "aldoria", **fields: Any) -> dict[str, Any]:
+    data = {"slug": slug, "name": "Aldoria", "seed": "5", "target_cells_per_region": "60", **fields}
+    response = client.post(
+        "/api/projects", data=data, files={"map": ("m.png", map_png(), "image/png")}
+    )
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def simulated(client: TestClient, slug: str = "aldoria", peoples: int = 8) -> dict[str, Any]:
+    make(client, slug)
+    assert (
+        client.post(f"/api/projects/{slug}/peoples/fill", json={"count": peoples}).status_code
+        == 200
+    )
+    response = client.post(f"/api/projects/{slug}/simulate")
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+# ---- projects --------------------
+
+
+def test_health_and_empty_list(client: TestClient) -> None:
+    assert client.get("/api/health").json() == {"status": "ok"}
+    assert client.get("/api/projects").json() == []
+
+
+def test_create_list_get_and_the_map_round_trip(client: TestClient) -> None:
+    body = make(client)
+    assert body["slug"] == "aldoria"
+    assert body["name"] == "Aldoria"
+    assert body["event_count"] == 0
+    assert body["layout_status"] == "not-applicable"
+    assert body["width"] > 0
+    assert body["region_count"] > 3
+    assert client.get("/api/projects").json() == [{"slug": "aldoria", "name": "Aldoria"}]
+    assert client.get("/api/projects/aldoria").json() == body
+    image = client.get("/api/projects/aldoria/map")
+    assert image.status_code == 200
+    assert image.headers["content-type"] == "image/png"
+    assert image.content == map_png()
+    assert image.headers["x-content-type-options"] == "nosniff"
+
+
+def test_projects_survive_a_server_restart(tmp_path: Path) -> None:
+    root = tmp_path / "worlds"
+    with TestClient(create_app(root)) as first:
+        simulated(first)
+    with TestClient(create_app(root)) as second:
+        assert second.get("/api/projects/aldoria").json()["event_count"] > 50
+    assert load_project(root / "aldoria").config.name == "Aldoria"
+
+
+def test_creating_the_same_project_twice_is_a_conflict(client: TestClient) -> None:
+    make(client)
+    response = client.post(
+        "/api/projects",
+        data={"slug": "aldoria", "name": "Again"},
+        files={"map": ("m.png", map_png(), "image/png")},
+    )
+    assert response.status_code == 409
+    assert client.get("/api/projects/aldoria").json()["name"] == "Aldoria"
+
+
+def test_bad_uploads_are_rejected(client: TestClient) -> None:
+    files = {"map": ("m.png", b"not an image", "image/png")}
+    assert (
+        client.post("/api/projects", data={"slug": "x", "name": "X"}, files=files).status_code
+        == 400
+    )
+    assert client.get("/api/projects").json() == []  # nothing half-created
+    empty_name = client.post(
+        "/api/projects",
+        data={"slug": "x", "name": " "},
+        files={"map": ("m.png", map_png(), "image/png")},
+    )
+    assert empty_name.status_code == 400
+    missing = client.post("/api/projects", data={"slug": "x", "name": "X"})
+    assert missing.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "slug", ["../evil", "A", "has space", "a/b", "-x", "x" * 65, "..", ".hidden", ""]
+)
+def test_only_valid_slugs_are_accepted(client: TestClient, slug: str, tmp_path: Path) -> None:
+    response = client.post(
+        "/api/projects",
+        data={"slug": slug, "name": "X"},
+        files={"map": ("m.png", map_png(), "image/png")},
+    )
+    assert response.status_code == 422
+    assert list((tmp_path / "worlds").iterdir()) == []
+    assert not (tmp_path / "evil").exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/projects/..%2Fetc", "/api/projects/%2e%2e", "/api/projects/a%2Fb", "/api/projects/A"],
+)
+def test_path_traversal_attempts_never_reach_the_filesystem(client: TestClient, path: str) -> None:
+    make(client)
+    assert client.get(path).status_code in {404, 422}
+    assert client.delete(path + "?confirm=x").status_code in {404, 405, 422}
+
+
+def test_unknown_projects_are_404(client: TestClient) -> None:
+    for path in ("", "/map", "/terrain", "/regions", "/events"):
+        assert client.get(f"/api/projects/nope{path}").status_code == 404
+
+
+def test_oversized_requests_are_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app_module, "MAX_JSON_BODY", 50)
+    make(client)
+    big = client.post("/api/projects/aldoria/peoples/fill", json={"count": 1, "padding": "x" * 500})
+    assert big.status_code == 413
+    monkeypatch.setattr(app_module, "MAX_MAP_BYTES", 100)
+    monkeypatch.setattr(app_module, "MAX_UPLOAD_BODY", 2000)
+    huge = client.post(
+        "/api/projects",
+        data={"slug": "other", "name": "O"},
+        files={"map": ("m.png", map_png(), "image/png")},
+    )
+    assert huge.status_code == 413
+    assert client.get("/api/projects/other").status_code == 404
+
+
+def test_concurrent_creation_of_one_name_has_exactly_one_winner(tmp_path: Path) -> None:
+    app = create_app(tmp_path / "worlds")
+    statuses: list[int] = []
+
+    def attempt() -> None:
+        with TestClient(app) as c:
+            r = c.post(
+                "/api/projects",
+                data={"slug": "race", "name": "R"},
+                files={"map": ("m.png", map_png(), "image/png")},
+            )
+            statuses.append(r.status_code)
+
+    threads = [threading.Thread(target=attempt) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(statuses) == [201, 409, 409, 409]
+    load_project(tmp_path / "worlds" / "race")  # and the stored project is intact
+
+
+def test_deleting_a_project_needs_confirmation_and_cleans_up(
+    client: TestClient, tmp_path: Path
+) -> None:
+    make(client)
+    assert client.delete("/api/projects/aldoria").status_code == 400
+    assert client.delete("/api/projects/aldoria?confirm=wrong").status_code == 400
+    assert client.get("/api/projects/aldoria").status_code == 200
+    assert client.delete("/api/projects/aldoria?confirm=aldoria").status_code == 204
+    assert client.get("/api/projects/aldoria").status_code == 404
+    assert not (tmp_path / "worlds" / "aldoria").exists()
+    assert client.delete("/api/projects/aldoria?confirm=aldoria").status_code == 404
+
+
+def test_deleting_refuses_to_remove_files_it_did_not_create(
+    client: TestClient, tmp_path: Path
+) -> None:
+    make(client)
+    stray = tmp_path / "worlds" / "aldoria" / "notes.txt"
+    stray.write_text("mine")
+    assert client.delete("/api/projects/aldoria?confirm=aldoria").status_code == 400
+    assert stray.read_text() == "mine"  # user data is never deleted
+
+
+# ---- terrain, regions, names --------------------
+
+
+def test_terrain_and_region_views(client: TestClient) -> None:
+    make(client)
+    terrain = client.get("/api/projects/aldoria/terrain").json()
+    assert len(terrain["rows"]) == terrain["height"]
+    assert all(len(r) == terrain["width"] for r in terrain["rows"])
+    assert set("".join(terrain["rows"])) <= set(terrain["legend"])
+    assert terrain["rows"][0][0] == "~"  # the test map has a water border
+
+    regions = client.get("/api/projects/aldoria/regions").json()
+    assert sum(count for _, count in regions["labels_rle"]) == regions["width"] * regions["height"]
+    ids = [r["id"] for r in regions["regions"]]
+    assert ids == list(range(len(ids)))
+    assert len({r["name"] for r in regions["regions"]}) == len(ids)
+    first = regions["regions"][0]
+    assert set(first) >= {
+        "name",
+        "landmass",
+        "cells",
+        "centroid",
+        "dominant_terrain",
+        "coastal",
+        "neighbors",
+    }
+
+
+def test_terrain_corrections_and_the_layout_guard(client: TestClient) -> None:
+    simulated(client)
+    terrain = client.get("/api/projects/aldoria/terrain").json()
+    land = next(
+        (x, y) for y, row in enumerate(terrain["rows"]) for x, c in enumerate(row) if c != "~"
+    )
+    fix = {"corrections": [{"x": land[0], "y": land[1], "terrain": "water"}]}
+    refused = client.put("/api/projects/aldoria/terrain-corrections", json=fix)
+    assert refused.status_code == 400  # it would change the layout the history refers to
+    assert "discard_history" in refused.json()["detail"]
+    assert client.get("/api/projects/aldoria").json()["event_count"] > 0  # nothing was lost
+    allowed = client.put(
+        "/api/projects/aldoria/terrain-corrections", json={**fix, "discard_history": True}
+    )
+    assert allowed.status_code == 200
+    assert allowed.json()["event_count"] == 0
+    assert client.get("/api/projects/aldoria/terrain").json()["rows"][land[1]][land[0]] == "~"
+    bad = client.put(
+        "/api/projects/aldoria/terrain-corrections",
+        json={"corrections": [{"x": 0, "y": 0, "terrain": "lava"}]},
+    )
+    assert bad.status_code == 400
+
+
+def test_naming_regions_by_cell_and_resetting(client: TestClient) -> None:
+    make(client)
+    regions = client.get("/api/projects/aldoria/regions").json()
+    target = regions["regions"][2]
+    cx, cy = (round(v) for v in target["centroid"])
+    cell = {"x": cx, "y": cy}
+    owner = next(r for r in regions["regions"] if r["id"] == _region_at(client, cx, cy))
+    renamed = client.put("/api/projects/aldoria/region-names", json={**cell, "name": "Duskmarch"})
+    assert renamed.status_code == 200
+    after = client.get("/api/projects/aldoria/regions").json()
+    assert next(r for r in after["regions"] if r["id"] == owner["id"])["name"] == "Duskmarch"
+    reset = client.delete(f"/api/projects/aldoria/region-names?x={cx}&y={cy}")
+    assert reset.status_code == 200
+    back = client.get("/api/projects/aldoria/regions").json()
+    assert next(r for r in back["regions"] if r["id"] == owner["id"])["name"] == owner["name"]
+    assert (
+        client.put(
+            "/api/projects/aldoria/region-names", json={"x": 0, "y": 0, "name": "Sea"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.put("/api/projects/aldoria/region-names", json={**cell, "name": ""}).status_code
+        == 400
+    )
+
+
+def _region_at(client: TestClient, x: int, y: int) -> int:
+    regions = client.get("/api/projects/aldoria/regions").json()
+    index = y * regions["width"] + x
+    seen = 0
+    for value, count in regions["labels_rle"]:
+        seen += count
+        if index < seen:
+            return int(value)
+    raise AssertionError("cell outside the map")
+
+
+# ---- peoples --------------------
+
+
+def test_peoples_lifecycle(client: TestClient) -> None:
+    make(client)
+    added = client.post(
+        "/api/projects/aldoria/peoples",
+        json={"id": "ash", "name": "Ash Clans", "aggression": 0.9, "color": "#aa3322"},
+    )
+    assert added.status_code == 201
+    assert [p["id"] for p in added.json()["peoples"]] == ["ash"]
+    assert (
+        client.post("/api/projects/aldoria/peoples", json={"id": "ash", "name": "Dup"}).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/projects/aldoria/peoples", json={"id": "x", "name": "X", "aggression": 3}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post("/api/projects/aldoria/peoples", json={"id": "Bad Id", "name": "X"}).status_code
+        == 400
+    )
+
+    patched = client.patch(
+        "/api/projects/aldoria/peoples/ash", json={"diplomacy": 0.2, "name": "Ash Folk"}
+    )
+    assert patched.status_code == 200
+    ash = patched.json()["peoples"][0]
+    assert (ash["diplomacy"], ash["name"], ash["aggression"]) == (0.2, "Ash Folk", 0.9)
+    assert (
+        client.patch("/api/projects/aldoria/peoples/ash", json={"id": "other"}).status_code == 400
+    )
+    assert (
+        client.patch("/api/projects/aldoria/peoples/ash", json={"diplomacy": 7}).status_code == 400
+    )
+    assert (
+        client.patch("/api/projects/aldoria/peoples/ghost", json={"name": "G"}).status_code == 400
+    )
+
+    filled = client.post("/api/projects/aldoria/peoples/fill", json={"count": 3})
+    assert len(filled.json()["peoples"]) == 4
+    assert client.post("/api/projects/aldoria/peoples/fill", json={"count": -1}).status_code == 422
+
+    removed = client.delete("/api/projects/aldoria/peoples/ash")
+    assert [p["id"] for p in removed.json()["peoples"]] == [
+        p["id"] for p in filled.json()["peoples"][1:]
+    ]
+
+
+def test_choosing_a_homeland_records_the_layout_and_is_used(client: TestClient) -> None:
+    make(client)
+    client.post("/api/projects/aldoria/peoples", json={"id": "ash", "name": "Ash"})
+    client.post("/api/projects/aldoria/peoples/fill", json={"count": 2})
+    home = client.put("/api/projects/aldoria/peoples/ash/homeland", json={"region": 4})
+    assert home.status_code == 200
+    assert home.json()["layout_status"] == "ok"
+    assert next(p for p in home.json()["peoples"] if p["id"] == "ash")["home_region"] == 4
+    ran = client.post("/api/projects/aldoria/simulate")
+    founding = client.get("/api/projects/aldoria/peoples/ash/log").json()["events"][0]
+    assert ran.status_code == 200
+    assert founding["kind"] == "founding"
+    assert founding["region"] == 4
+    assert (
+        client.put("/api/projects/aldoria/peoples/ash/homeland", json={"region": 99999}).status_code
+        == 400
+    )
+    assert (
+        client.put("/api/projects/aldoria/peoples/ghost/homeland", json={"region": 1}).status_code
+        == 400
+    )
+
+
+def test_a_people_with_history_cannot_be_deleted(client: TestClient) -> None:
+    body = simulated(client)
+    victim = body["peoples"][0]["id"]
+    assert client.delete(f"/api/projects/aldoria/peoples/{victim}").status_code == 400
+    assert len(client.get("/api/projects/aldoria").json()["peoples"]) == 8
+
+
+# ---- simulating and reading history --------------------
+
+
+def test_simulation_rules(client: TestClient) -> None:
+    make(client)
+    assert client.post("/api/projects/aldoria/simulate").status_code == 400  # no peoples yet
+    client.post("/api/projects/aldoria/peoples/fill", json={"count": 6})
+    body = client.post("/api/projects/aldoria/simulate").json()
+    assert body["event_count"] > 30
+    assert body["layout_status"] == "ok"
+    assert client.post("/api/projects/aldoria/simulate").status_code == 400  # already has history
+    cleared = client.delete("/api/projects/aldoria/history")
+    assert cleared.json()["event_count"] == 0
+    assert client.post("/api/projects/aldoria/simulate").status_code == 200  # and can run again
+
+
+def test_reading_events_with_filters_pages_and_rendered_names(client: TestClient) -> None:
+    body = simulated(client)
+    page = client.get("/api/projects/aldoria/events?limit=50").json()
+    assert page["total"] == body["event_count"]
+    assert len(page["events"]) == 50
+    assert all("{" not in e["rendered"] for e in page["events"])
+    assert [e["time"] for e in page["events"]] == sorted(e["time"] for e in page["events"])
+    second = client.get("/api/projects/aldoria/events?limit=50&offset=50").json()
+    assert second["events"][0]["id"] != page["events"][0]["id"]
+
+    wars = client.get("/api/projects/aldoria/events?kind=war_declared").json()
+    assert wars["total"] > 0
+    assert {e["kind"] for e in wars["events"]} == {"war_declared"}
+    pid = body["peoples"][0]["id"]
+    mine = client.get(f"/api/projects/aldoria/events?people={pid}&limit=1000").json()
+    assert all(pid in e["actors"] for e in mine["events"])
+    window = client.get("/api/projects/aldoria/events?start=100&end=200&limit=1000").json()
+    assert all(100 <= e["time"] <= 200 for e in window["events"])
+    assert client.get("/api/projects/aldoria/events?kind=bogus").status_code == 422
+    assert client.get("/api/projects/aldoria/events?limit=0").status_code == 422
+
+    log = client.get(f"/api/projects/aldoria/peoples/{pid}/log").json()
+    assert log["events"][0]["kind"] == "founding"
+    assert pid in log["events"][0]["actors"]
+    assert client.get("/api/projects/aldoria/peoples/ghost/log").status_code == 404
+
+
+def test_renaming_a_people_changes_every_rendered_line(client: TestClient) -> None:
+    body = simulated(client)
+    pid = body["peoples"][0]["id"]
+    before = client.get(f"/api/projects/aldoria/peoples/{pid}/log").json()["events"][0]["rendered"]
+    client.patch(f"/api/projects/aldoria/peoples/{pid}", json={"name": "The Unbowed"})
+    after = client.get(f"/api/projects/aldoria/peoples/{pid}/log").json()["events"][0]["rendered"]
+    assert "The Unbowed" in after
+    assert "The Unbowed" not in before
+
+
+# ---- editing history --------------------
+
+
+def test_editing_events_through_the_api(client: TestClient) -> None:
+    simulated(client)
+    events = client.get("/api/projects/aldoria/events?limit=1000").json()["events"]
+    target = events[6]
+    text = client.patch(
+        f"/api/projects/aldoria/events/{target['id']}",
+        json={"patch": {"text": "Remembered otherwise."}},
+    )
+    assert text.status_code == 200
+    assert text.json()["edit_warnings"] == []
+    after = client.get("/api/projects/aldoria/events?limit=1000").json()["events"]
+    edited = next(e for e in after if e["id"] == target["id"])
+    assert (edited["text"], edited["pinned"], edited["source"]) == (
+        "Remembered otherwise.",
+        True,
+        "dm",
+    )
+    assert [e["id"] for e in after] == [e["id"] for e in events]  # a text edit regenerates nothing
+
+    war = next(
+        e for e in after if e["kind"] == "war_declared" and not e["payload"].get("intervention")
+    )
+    gone = client.delete(f"/api/projects/aldoria/events/{war['id']}")
+    assert gone.status_code == 200
+    ids = [e["id"] for e in client.get("/api/projects/aldoria/events?limit=1000").json()["events"]]
+    assert war["id"] not in ids
+
+    assert (
+        client.patch("/api/projects/aldoria/events/nope", json={"patch": {"text": "x"}}).status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            f"/api/projects/aldoria/events/{target['id']}", json={"patch": {"id": "z"}}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            f"/api/projects/aldoria/events/{target['id']}", json={"patch": {}, "mode": "bogus"}
+        ).status_code
+        == 422
+    )
+
+
+def test_record_mode_conflicts_are_409(client: TestClient) -> None:
+    simulated(client)
+    events = client.get("/api/projects/aldoria/events?limit=1000").json()["events"]
+    war = next(e for e in events if e["kind"] == "war_declared")
+    response = client.delete(f"/api/projects/aldoria/events/{war['id']}?mode=record")
+    assert response.status_code == 409
+    assert "resimulate" in response.json()["detail"]
+    assert any(
+        e["id"] == war["id"]
+        for e in client.get("/api/projects/aldoria/events?limit=1000").json()["events"]
+    )
+
+
+def test_adding_a_note_and_rerolling_the_future_with_warnings(client: TestClient) -> None:
+    simulated(client)
+    added = client.post(
+        "/api/projects/aldoria/events",
+        json={"time": 300.5, "kind": "note", "text": "A comet was seen."},
+    )
+    assert added.status_code == 201
+    notes = client.get("/api/projects/aldoria/events?kind=note&limit=1000").json()["events"]
+    comet = next(e for e in notes if e["text"] == "A comet was seen.")
+    assert comet["pinned"]
+    assert comet["source"] == "dm"
+    assert comet["id"].startswith("dm")
+
+    rolled = client.post("/api/projects/aldoria/reroll", json={"from_time": 200.0, "variant": 1})
+    assert rolled.status_code == 200
+    assert "edit_warnings" in rolled.json()
+    still = client.get("/api/projects/aldoria/events?kind=note&limit=1000").json()["events"]
+    assert any(e["id"] == comet["id"] for e in still)  # pinned notes survive a re-roll
+    assert (
+        client.post("/api/projects/aldoria/events", json={"time": 1, "kind": "nope"}).status_code
+        == 400
+    )
+    infinite = client.post(
+        "/api/projects/aldoria/reroll",
+        content='{"from_time": Infinity}',
+        headers={"content-type": "application/json"},
+    )
+    assert infinite.status_code in {400, 422}
+
+
+def test_skipped_pinned_events_are_reported_in_the_response_and_the_log(client: TestClient) -> None:
+    body = simulated(client, peoples=4)
+    a = body["peoples"][0]["id"]
+    # pin a late alliance for the first people, then make that people die early
+    others = [p["id"] for p in body["peoples"][1:]]
+    client.post(
+        "/api/projects/aldoria/events", json={"time": 590.0, "kind": "note", "text": "late"}
+    )
+    ally = client.post(
+        "/api/projects/aldoria/events",
+        json={"time": 590.5, "kind": "alliance", "actors": [a, others[0]]},
+    )
+    # whether the alliance applies depends on the world; the response must report any skip
+    assert ally.status_code in {201, 409}
+    ended = client.post(
+        "/api/projects/aldoria/events", json={"time": 120.0, "kind": "extinction", "actors": [a]}
+    )
+    assert ended.status_code in {201, 409}
+    if ended.status_code == 201 and ally.status_code == 201:
+        reported = {w["kind"] for w in ended.json()["edit_warnings"]}
+        notes = client.get("/api/projects/aldoria/events?kind=note&limit=1000").json()["events"]
+        assert ("alliance" in reported) == any("WARNING" in n["rendered"] for n in notes)
+
+
+# ---- the world at a moment ---------------------------------------------------------------------
+
+
+def test_world_state_at_any_time(client: TestClient) -> None:
+    body = simulated(client)
+    ids = [p["id"] for p in body["peoples"]]
+    start = client.get("/api/projects/aldoria/state?time=0").json()
+    assert start["time"] == 0
+    assert sorted(start["peoples"]) == sorted(ids)
+    assert all(p["alive"] and p["regions"] == 1 for p in start["peoples"].values())
+    assert sum(o is not None for o in start["owners"]) == len(ids)
+    assert start["wars"] == []
+
+    end = client.get("/api/projects/aldoria/state").json()
+    assert end["time"] == body["config"]["end_year"]
+    assert sum(o is not None for o in end["owners"]) > len(ids)  # peoples have expanded
+    assert all(o is None or o in ids for o in end["owners"])
+    assert len(end["owners"]) == body["region_count"]
+    mid = client.get("/api/projects/aldoria/state?time=300").json()
+    assert _claimed(start) <= _claimed(mid)
+    for pair in end["alliances"] + end["trade"]:
+        assert pair == sorted(pair)
+        assert set(pair) <= set(ids)
+
+
+def test_world_state_agrees_with_the_event_log(client: TestClient) -> None:
+    simulated(client)
+    events = client.get("/api/projects/aldoria/events?limit=1000").json()["events"]
+    first_war = next(e for e in events if e["kind"] == "war_declared")
+    before = client.get(f"/api/projects/aldoria/state?time={first_war['time'] - 0.001}").json()
+    during = client.get(f"/api/projects/aldoria/state?time={first_war['time']}").json()
+    pair = {first_war["actors"][0], first_war["actors"][1]}
+    assert not any({w["aggressor"], w["defender"]} == pair for w in before["wars"])
+    assert any({w["aggressor"], w["defender"]} == pair for w in during["wars"])
+
+
+def test_world_state_rejects_non_finite_times_and_unknown_projects(client: TestClient) -> None:
+    make(client)
+    assert client.get("/api/projects/aldoria/state?time=nan").status_code == 422
+    assert client.get("/api/projects/aldoria/state?time=inf").status_code == 422
+    assert client.get("/api/projects/aldoria/state?time=abc").status_code == 422
+    assert client.get("/api/projects/nope/state").status_code == 404
+    empty = client.get("/api/projects/aldoria/state").json()  # no peoples, no history: all unowned
+    assert empty["peoples"] == {}
+    assert all(o is None for o in empty["owners"])
+
+
+def _claimed(state: dict[str, Any]) -> int:
+    return sum(o is not None for o in state["owners"])
+
+
+# ---- the browser UI is served -------------------------------------------------------------------
+
+
+def test_the_ui_is_served_from_the_same_origin(client: TestClient) -> None:
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "<title>mapSimulation</title>" in page.text
+    for asset, kind in (("main.js", "javascript"), ("lib.js", "javascript"), ("style.css", "css")):
+        response = client.get(f"/{asset}")
+        assert response.status_code == 200
+        assert kind in response.headers["content-type"]
+    assert client.get("/api/health").json() == {"status": "ok"}  # the API still wins its own paths
+    assert client.get("/no-such-file.js").status_code == 404
+    assert client.get("/../pyproject.toml").status_code in {404, 400}
+
+
+def test_export_is_markdown_with_a_chronicle_and_a_section_per_people(client: TestClient) -> None:
+    simulated(client)
+    people = client.get("/api/projects/aldoria").json()["peoples"]
+    response = client.get("/api/projects/aldoria/export.md")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert "aldoria-history.md" in response.headers["content-disposition"]
+    text = response.text
+    assert text.startswith("# ")
+    assert "## Chronicle" in text
+    for p in people:
+        assert f"## {p['name']}" in text
+    assert "{people:" not in text
+    assert "{region:" not in text
+    assert client.get("/api/projects/nope/export.md").status_code == 404
+
+
+def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
+    make(client)
+    assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text

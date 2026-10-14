@@ -1,0 +1,42 @@
+# mapSimulation
+
+Upload a map, add peoples, and simulate history on it: expansion, wars, alliances, trade,
+disasters and cataclysms, all logged per people. Every part of the history is editable.
+
+## Run
+
+```
+uv sync
+uv run python -m mapsimulation.api --root worlds      # API at http://127.0.0.1:8000/api (docs at /api/docs)
+```
+
+Projects are stored as plain folders under `worlds/` (`project.json` plus the map image).
+
+Open http://127.0.0.1:8000/ for the browser UI: upload a map, add peoples (or random ones),
+press **Simulate history**, drag the timeline, click regions to rename them, and edit any event
+from the **History** tab. The UI is plain HTML/JS served by the same server (no build step).
+
+## Typical flow (HTTP)
+
+1. `POST /api/projects` (multipart: `slug`, `name`, `map` image, optional `seed`)
+2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
+3. `POST /api/projects/{slug}/simulate`
+4. `GET /api/projects/{slug}/events`, `GET .../peoples/{id}/log`
+5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
+   Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
+   kept, and any that can no longer happen come back as visible warnings).
+
+## Security
+
+There are no accounts. The server binds to loopback by default and only answers the hosts `localhost`
+and `127.0.0.1` (add more with `--allow-host`). Unsafe requests must be same-origin. To expose it
+beyond your machine, set `MAPSIM_TOKEN` (or `--token`); every `/api/*` call except `/api/health` then
+needs `Authorization: Bearer <token>`. Request bodies, simulation steps and run time are bounded.
+`PUT .../config` replaces the whole config rather than merging.
+
+## Develop
+
+- `./scripts/check.sh`: format, lint, strict types, tests (also runs before every commit).
+- `./scripts/e2e.sh`: drives the whole UI in Chromium (needs Playwright; see the script header).
+
+See `CLAUDE.md` for the architecture and conventions.

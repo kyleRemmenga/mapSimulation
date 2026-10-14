@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mapSimulation</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>mapSimulation</h1>
+    <label class="visually-hidden" for="project-select">Project</label>
+    <select id="project-select"></select>
+    <button id="new-project" type="button">New project…</button>
+    <button id="delete-project" type="button" class="danger" hidden>Delete…</button>
+    <span class="spacer"></span>
+    <button id="simulate" type="button" class="primary" hidden>Simulate history</button>
+    <button id="export-history" type="button" hidden>Export Markdown</button>
+    <button id="clear-history" type="button" hidden>Clear history</button>
+  </header>
+
+  <main id="workspace" hidden>
+    <section class="stage" aria-label="Map">
+      <div class="map-tools">
+        <label><input type="checkbox" id="show-owners" checked> Show peoples</label>
+        <label><input type="checkbox" id="show-borders" checked> Region borders</label>
+        <label><input type="checkbox" id="show-backdrop"> Original map</label>
+        <span class="spacer"></span>
+        <span id="hover-info" class="muted" aria-live="polite"></span>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="map" tabindex="0" aria-label="World map; click a region to select it"></canvas>
+        <img id="backdrop" alt="" hidden>
+      </div>
+      <div class="timeline">
+        <button id="play" type="button" aria-label="Play">▶</button>
+        <label class="visually-hidden" for="time">Year</label>
+        <input id="time" type="range" min="0" max="1000" step="1" value="1000">
+        <output id="time-label" for="time">Year 1000</output>
+      </div>
+      <div id="legend" class="legend" aria-label="Peoples alive at this year"></div>
+      <p id="mode-hint" class="hint" hidden></p>
+    </section>
+
+    <aside class="side">
+      <div id="warnings" class="warnings" role="status" hidden></div>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-peoples" aria-controls="panel-peoples" aria-selected="true">Peoples</button>
+        <button role="tab" id="tab-log" aria-controls="panel-log" aria-selected="false">History</button>
+        <button role="tab" id="tab-region" aria-controls="panel-region" aria-selected="false">Region</button>
+        <button role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false">Settings</button>
+      </div>
+      <section id="panel-peoples" role="tabpanel" aria-labelledby="tab-peoples"></section>
+      <section id="panel-log" role="tabpanel" aria-labelledby="tab-log" hidden></section>
+      <section id="panel-region" role="tabpanel" aria-labelledby="tab-region" hidden></section>
+      <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden></section>
+    </aside>
+  </main>
+
+  <section id="welcome" class="welcome" hidden>
+    <h2>Welcome</h2>
+    <p>Upload a map and the simulation will fill it with history: peoples settling land, wars, alliances,
+       trade, disasters and the occasional cataclysm. You can edit any of it afterwards.</p>
+    <button id="welcome-new" type="button" class="primary">Create your first world…</button>
+  </section>
+
+  <dialog id="new-dialog">
+    <form method="dialog" id="new-form">
+      <h2>New project</h2>
+      <label>Name <input name="name" required maxlength="100" autocomplete="off"></label>
+      <label>Map image <input name="map" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" required></label>
+      <label>Seed <input name="seed" type="number" min="0" value="0"></label>
+      <label>Region size (cells) <input name="target" type="number" min="4" max="1000" value="64"></label>
+      <p class="muted">Land and water are detected from the picture's colours; you can correct the terrain afterwards.</p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="edit-dialog"></dialog>
+  <dialog id="confirm-dialog">
+    <form method="dialog">
+      <p id="confirm-text"></p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" id="confirm-ok" class="primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" aria-live="assertive"></div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
