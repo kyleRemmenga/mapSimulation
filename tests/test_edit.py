@@ -968,3 +968,15 @@ def test_reroll_times_are_bounded_and_an_unknown_id_is_a_typed_error() -> None:
     with pytest.raises(EventNotFoundError):
         delete_event(p, "nope")
     assert reroll(p, -50.0).project  # before the first year simply means "from the start"
+
+
+def test_new_event_ids_are_not_reused_after_a_delete() -> None:
+    p = quiet()
+    a, b, _ = pids(p)
+    first = dm_event(p, K.NOTE, (a, b), 400.0)
+    p1 = insert_event(p, first).project
+    second = dm_event(p1, K.NOTE, (a,), 450.0)
+    p2 = insert_event(p1, second).project
+    p3 = delete_event(p2, first.id, mode="record").project
+    assert new_event_id(p3) not in {first.id, second.id}
+    assert new_event_id(p3) > second.id

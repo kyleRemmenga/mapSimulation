@@ -310,6 +310,14 @@ class _nothing:  # noqa: N801  (a do-nothing context manager)
         return None
 
 
+def _require_unused_name(project: Project, name: str, own_id: str | None) -> None:
+    """Refuse a name another people already has (case-insensitive); logs would be ambiguous."""
+    wanted = name.strip().casefold()
+    if any(x.id != own_id and x.name.strip().casefold() == wanted for x in project.peoples):
+        msg = "another people already has that name"
+        raise ProjectError(msg)
+
+
 def create_app(
     root: Path, *, token: str | None = None, allowed_hosts: tuple[str, ...] | None = None
 ) -> FastAPI:
@@ -527,6 +535,7 @@ def create_app(
         home = people.home_region
 
         def change(p: Project) -> Project:
+            _require_unused_name(p, people.name, None)
             added = replace(p, peoples=(*p.peoples, replace(people, home_region=None)))
             return added if home is None else added.choose_homeland(people.id, home)
 
@@ -552,6 +561,7 @@ def create_app(
                 updated = replace(current, **body)
             except (ValidationError, ValueError, TypeError) as exc:
                 raise ProjectError(str(exc)[:300]) from exc
+            _require_unused_name(p, updated.name, people_id)
             return replace(p, peoples=tuple(updated if x.id == people_id else x for x in p.peoples))
 
         return mutate(slug, change)

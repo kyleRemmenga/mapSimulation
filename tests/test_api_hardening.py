@@ -680,3 +680,15 @@ def test_an_unexpected_value_error_is_a_generic_400_not_a_500_and_not_echoed(
     explained = client.get("/api/projects/aldoria")
     assert explained.status_code == 400
     assert explained.json()["detail"] == "event e1: the world says no"
+
+
+def test_people_names_must_be_unique_on_add_and_patch(client: TestClient) -> None:
+    make(client)
+    base = "/api/projects/aldoria/peoples"
+    body = {"id": "a", "name": "Ash Clans", "color": "#aa0000"}
+    assert client.post(base, json=body).status_code == 201
+    clash = client.post(base, json={**body, "id": "b", "name": " ash clans "})
+    assert clash.status_code == 400
+    assert client.post(base, json={**body, "id": "b", "name": "Birch Folk"}).status_code == 201
+    assert client.patch(f"{base}/b", json={"name": "ASH CLANS"}).status_code == 400
+    assert client.patch(f"{base}/a", json={"name": "Ash Clans"}).status_code == 200

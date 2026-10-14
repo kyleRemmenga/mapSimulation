@@ -34,6 +34,7 @@ Everything is deterministic: the same project and edit always give the same resu
 import json
 import math
 import random
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, replace
 from typing import Literal
@@ -136,9 +137,15 @@ def reroll(project: Project, from_time: float, *, variant: int = 0) -> EditResul
 
 
 def new_event_id(project: Project, prefix: str = "dm") -> str:
-    """An unused event id such as ``dm000001`` for a DM-written event."""
+    """An unused event id such as ``dm000001``; ids are never reused below the highest in use."""
     used = all_ids(project)
-    n = 1
+    pattern = re.compile(re.escape(prefix) + r"(\d{6,})")
+    highest = 0
+    for event_id in used:
+        match = pattern.fullmatch(event_id)
+        if match:
+            highest = max(highest, int(match.group(1)))
+    n = highest + 1
     while f"{prefix}{n:06d}" in used:
         n += 1
     return f"{prefix}{n:06d}"

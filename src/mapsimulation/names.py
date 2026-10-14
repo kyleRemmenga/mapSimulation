@@ -60,7 +60,7 @@ def _candidate(region: Region, rng: random.Random) -> str:
     use_coastal = rng.random() < _COASTAL_SHARE
     nouns = _COASTAL_NOUNS if region.coastal and use_coastal else _NOUNS[region.dominant_terrain]
     noun = rng.choice(nouns)
-    return f"{stem} {noun}" if rng.random() < 0.6 else f"The {noun} of {stem}"
+    return f"{stem} {noun}" if rng.random() < 0.6 else f"{noun} of {stem}"
 
 
 def _roman(n: int) -> str:
