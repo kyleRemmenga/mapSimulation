@@ -601,3 +601,25 @@ def test_the_ui_is_served_from_the_same_origin(client: TestClient) -> None:
     assert client.get("/api/health").json() == {"status": "ok"}  # the API still wins its own paths
     assert client.get("/no-such-file.js").status_code == 404
     assert client.get("/../pyproject.toml").status_code in {404, 400}
+
+
+def test_export_is_markdown_with_a_chronicle_and_a_section_per_people(client: TestClient) -> None:
+    simulated(client)
+    people = client.get("/api/projects/aldoria").json()["peoples"]
+    response = client.get("/api/projects/aldoria/export.md")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert "aldoria-history.md" in response.headers["content-disposition"]
+    text = response.text
+    assert text.startswith("# ")
+    assert "## Chronicle" in text
+    for p in people:
+        assert f"## {p['name']}" in text
+    assert "{people:" not in text
+    assert "{region:" not in text
+    assert client.get("/api/projects/nope/export.md").status_code == 404
+
+
+def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
+    make(client)
+    assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text

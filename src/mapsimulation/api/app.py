@@ -45,7 +45,7 @@ from mapsimulation.edit import (
     reroll,
     warnings_in,
 )
-from mapsimulation.history import people_log, render_events
+from mapsimulation.history import export_markdown, people_log, render_events
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import (
     Event,
@@ -674,6 +674,15 @@ def create_app(
             "people": people_id,
             "events": [event_view(e, t) for e, t in zip(log, texts, strict=True)],
         }
+
+    @router.get("/projects/{slug}/export.md")
+    def export_history(slug: Slug) -> Response:
+        project = store.load(slug)
+        return Response(
+            export_markdown(project),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{slug}-history.md"'},
+        )
 
     # ---- editing history --------------------
 

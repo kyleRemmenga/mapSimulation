@@ -6,6 +6,7 @@ a people or region therefore updates every log line that mentions it, while the 
 stays editable: a DM can write plain prose, or use the placeholders too.
 """
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 
@@ -56,3 +57,34 @@ def render_events(project: Project, events: Sequence[Event] | None = None) -> tu
     names = project.region_names() if trustworthy else ()
     peoples = {p.id: p.name for p in project.peoples}
     return tuple(render_text(e.text, peoples=peoples, regions=names) for e in chosen)
+
+
+def format_year(time: float) -> str:
+    """ "Year 12" or "12 BE" (before the epoch), whole years; matches the browser UI."""
+    year = math.floor(time)
+    return f"{-year} BE" if year < 0 else f"Year {year}"
+
+
+def _line(text: str) -> str:
+    """One display line: DM text may hold newlines, which would break a Markdown list item."""
+    return " ".join(text.split())
+
+
+def export_markdown(project: Project) -> str:
+    """The whole history as Markdown: a chronicle, then one section per people.
+
+    Every line is the current display text (names resolved), so the export matches the UI.
+    """
+    ordered = project.ordered_events()
+    texts = dict(zip((e.id for e in ordered), render_events(project, ordered), strict=True))
+    lines = [f"# {_line(project.config.name)}", "", "## Chronicle", ""]
+    lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in ordered] or [
+        "_No history yet._"
+    ]
+    for people in project.peoples:
+        lines += ["", f"## {_line(people.name)}", ""]
+        log = people_log(ordered, people.id)
+        lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in log] or [
+            "_Nothing recorded._"
+        ]
+    return "\n".join(lines) + "\n"

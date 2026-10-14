@@ -122,6 +122,7 @@ async function loadProjectList(select = null) {
   for (const id of ["delete-project"]) $(`#${id}`).hidden = projects.length === 0;
   $("#simulate").hidden = true;
   $("#clear-history").hidden = true;
+  $("#export-history").hidden = true;
   if (!projects.length) { S.slug = null; return; }
   const wanted = select || remembered();
   const slug = projects.some((p) => p.slug === wanted) ? wanted : projects[0].slug;
@@ -405,6 +406,7 @@ function renderHeader() {
   const hasHistory = S.summary.event_count > 0;
   $("#simulate").hidden = hasHistory;
   $("#clear-history").hidden = !hasHistory;
+  $("#export-history").hidden = !hasHistory;
 }
 
 function renderWarnings() {
@@ -884,6 +886,20 @@ function setupProjectControls() {
     }
     await mutate("/simulate", { method: "POST" }, "History simulated.");
     selectTab("log");
+  });
+  $("#export-history").addEventListener("click", async () => {
+    // fetched (not a plain link) so the access token header is sent when the server needs one
+    const headers = {};
+    const token = savedToken();
+    if (token) headers.authorization = `Bearer ${token}`;
+    const response = await fetch(`/api/projects/${encodeURIComponent(S.slug)}/export.md`, { headers });
+    if (!response.ok) throw new ApiError(response.status, response.statusText);
+    const url = URL.createObjectURL(await response.blob());
+    const link = h("a", { href: url, download: `${S.slug}-history.md` });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   });
   $("#clear-history").addEventListener("click", async () => {
     if (!(await ask("Clear all history? The map, peoples and settings stay.", "Clear history"))) return;

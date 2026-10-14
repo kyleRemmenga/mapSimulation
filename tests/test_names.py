@@ -395,3 +395,11 @@ def test_conquest_text_wording() -> None:
     assert _taking([1, 2, 3, 4]) == ", taking {region:1}, {region:2}, {region:3} and {region:4}"
     assert _taking(list(range(5))).endswith("and 1 other region")
     assert _taking(list(range(10))).endswith("and 6 other regions")
+
+
+def test_format_year_matches_the_ui() -> None:
+    from mapsimulation.history import format_year
+
+    assert format_year(12.9) == "Year 12"
+    assert format_year(-0.5) == "1 BE"
+    assert format_year(0) == "Year 0"
