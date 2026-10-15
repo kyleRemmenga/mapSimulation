@@ -21,9 +21,12 @@ trade      actors=(a, b), payload.action "open" (both alive, not at war, not alr
 disaster   actors=(affected peoples, all alive; may be empty), region=epicentre, payload:
            type (one of DISASTER_TYPES), severity [0, 1], regions [region ids hit; may be empty
            for a plague], casualties {people: fraction in [0, 1)} (keys must be actors),
-           lost_regions [regions ruined: released by their owner, who must be an actor, and
-           immediately free for anyone to settle again]. Peoples left too small die out via a
-           separate extinction event.
+           lost_regions [regions ruined: released by their owner, who must be an actor],
+           optional ruins {region: year} [every region ruined, owned or not, mapped to the year
+           it recovers; until then nobody may found or settle it. Recorded in the event, so
+           changing ``SimParams.ruin_years`` later cannot invalidate history; events without
+           ``ruins`` leave no scar and lost regions are free at once]. Peoples left too small die
+           out via a separate extinction event.
 war_declared (also) rejected between trading peoples: close the route first;
            rejected between allies: the treaty must be broken first;
            optional payload.intervention (bool) / payload.on_behalf_of (people id); these
@@ -40,6 +43,7 @@ Coordinates and regions come from ``mapsimulation.regions``.
 """
 
 import math
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -62,6 +66,7 @@ TERRAIN_DENSITY: dict[Terrain, float] = {
 
 Snapshot = tuple[object, ...]
 
+_REGION_KEY = re.compile(r"0|[1-9][0-9]{0,8}")  # a region number as a JSON object key
 MIN_FOUNDING_POPULATION = 1.0
 TRADE_ROUTE_CAP = 3  # routes beyond this add no further capacity (and the engine opens none)
 MAX_POPULATION = 1e12
@@ -129,6 +134,7 @@ class WorldState:
         self.alliances: dict[frozenset[str], float] = {}  # pair -> when sworn
         self.trade: dict[frozenset[str], float] = {}  # pair -> when the route opened
         self.last_treaty_end: dict[frozenset[str], float] = {}
+        self.ruined_until: dict[int, float] = {}  # region -> year it recovers from a disaster
 
     # ---- queries -----------------------------------------------------------------------
 
@@ -138,6 +144,10 @@ class WorldState:
 
     def living(self) -> list[str]:
         return sorted(pid for pid, s in self.peoples.items() if s.alive)
+
+    def is_ruined(self, region: int, time: float) -> bool:
+        """Is ``region`` still in ruins at ``time`` (so nobody may settle it)?"""
+        return self.ruined_until.get(region, -math.inf) > time
 
     def trade_partners(self, people_id: str) -> list[str]:
         return sorted(next(iter(k - {people_id})) for k in self.trade if people_id in k)
@@ -180,6 +190,7 @@ class WorldState:
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.alliances.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.trade.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_treaty_end.items())),
+            tuple(sorted(self.ruined_until.items())),
         )
 
     def copy(self) -> "WorldState":
@@ -195,6 +206,7 @@ class WorldState:
         clone.alliances = dict(self.alliances)
         clone.trade = dict(self.trade)
         clone.last_treaty_end = dict(self.last_treaty_end)
+        clone.ruined_until = dict(self.ruined_until)
         return clone
 
     # ---- reducer -----------------------------------------------------------------------
@@ -379,6 +391,7 @@ class WorldState:
             if owner is not None and owner not in e.actors:
                 msg = f"event {e.id}: {owner} loses region {region} but is not an actor"
                 raise InvalidEventError(msg)
+        ruins = self._ruins(e, hit, epicentre, lost)
         casualties = self._casualty_fractions(e)
 
         for pid in e.actors:
@@ -388,6 +401,28 @@ class WorldState:
         for region in lost:
             if self.owner[region] is not None:
                 self._release(region, e.time)
+        for region, until in ruins.items():
+            self.ruined_until[region] = max(until, self.ruined_until.get(region, -math.inf))
+
+    def _ruins(self, e: Event, hit: list[int], epicentre: int, lost: list[int]) -> dict[int, float]:
+        raw = e.payload.get("ruins", {})
+        if not isinstance(raw, dict):
+            msg = f"event {e.id}: ruins must be an object"
+            raise InvalidEventError(msg)
+        ruins: dict[int, float] = {}
+        for key, value in raw.items():
+            if not _REGION_KEY.fullmatch(key) or int(key) not in {*hit, epicentre}:
+                msg = f"event {e.id}: ruins must be among the regions hit"
+                raise InvalidEventError(msg)
+            until = _number(value, e, f"ruins[{key}]")
+            if not math.isfinite(until) or until <= e.time:
+                msg = f"event {e.id}: a ruin must recover after the disaster"
+                raise InvalidEventError(msg)
+            ruins[int(key)] = until
+        if ruins and not set(lost) <= ruins.keys():
+            msg = f"event {e.id}: every lost region must be listed in ruins"
+            raise InvalidEventError(msg)
+        return ruins
 
     def _casualty_fractions(self, e: Event) -> dict[str, float]:
         raw = e.payload.get("casualties", {})
@@ -477,6 +512,10 @@ class WorldState:
             raise InvalidEventError(msg)
         if self.owner[region] is not None:
             msg = f"event {e.id}: region {region} is already owned by {self.owner[region]}"
+            raise InvalidEventError(msg)
+        if self.is_ruined(region, e.time):
+            until = self.ruined_until[region]
+            msg = f"event {e.id}: region {region} lies in ruins until year {until:g}"
             raise InvalidEventError(msg)
         return region
 

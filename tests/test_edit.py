@@ -1023,3 +1023,32 @@ def test_a_plague_with_only_landless_survivors_does_nothing_instead_of_crashing(
     engine.state.regions_of[founding.actors[0]].clear()  # alive, but without any land
     engine._plague(10.0)  # pyright: ignore[reportPrivateUsage]
     assert engine.events == []
+
+
+def test_a_pinned_settlement_into_new_ruins_is_skipped_with_a_warning_then_retried() -> None:
+    p = quiet()
+    a = pids(p)[0]
+    early = replay(
+        SimContext(p.region_map(), {x.id: x for x in p.peoples}, p.config.sim),
+        [e for e in p.ordered_events() if e.time <= 20.0],
+        p.config.start_year,
+    )
+    target = next(r for r, owner in enumerate(early.owner) if owner is None)
+    settle = dm_event(p, K.EXPANSION, (a,), 20.0, region=target)
+    settle = replace(settle, region=target)
+    p1 = insert_event(p, settle).project
+    assert settle.id in ids(p1)
+
+    ruin = dm_event(p1, K.DISASTER, (), 10.0, type="flood", severity=0.5, regions=[target])
+    ruin = replace(ruin, region=target, payload={**ruin.payload, "ruins": {str(target): 70.0}})
+    result = insert_event(p1, ruin)
+    (warning,) = result.warnings
+    assert warning.event_id == settle.id
+    assert "ruins" in warning.reason
+    assert settle.id not in [e.id for e in result.project.events if e.kind == K.EXPANSION]
+    assert_consistent(result.project)
+
+    retried = delete_event(result.project, ruin.id)  # the obstacle is gone: it happens again
+    assert retried.warnings == ()
+    assert settle.id in ids(retried.project)
+    assert_consistent(retried.project)

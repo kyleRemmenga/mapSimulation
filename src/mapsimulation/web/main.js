@@ -285,11 +285,17 @@ function regionAtCell(cell) {
   return id >= 0 ? S.regions.regions[id] : null;
 }
 
+// "" unless the region is still in ruins at the time shown
+function ruinNote(regionId) {
+  const until = S.world && S.world.ruined && S.world.ruined[regionId];
+  return until == null ? "" : ` · in ruins until ${formatYear(until)}`;
+}
+
 function describeRegion(region) {
   if (!region) return "Water";
   const owner = S.world.owners[region.id];
   const p = owner ? peopleById().get(owner) : null;
-  return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}`;
+  return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}${ruinNote(region.id)}`;
 }
 
 function setupMapEvents() {
@@ -734,7 +740,7 @@ function renderRegion() {
     choose,
     h("h2", {}, region.name),
     h("p", {}, `${region.dominant_terrain}${region.coastal ? ", coastal" : ""} · ${region.cells} cells · landmass ${region.landmass}`),
-    h("p", {}, owner ? `Held by ${people.get(owner)?.name ?? owner} at ${formatYear(S.time)}.` : `Unclaimed at ${formatYear(S.time)}.`),
+    h("p", {}, owner ? `Held by ${people.get(owner)?.name ?? owner} at ${formatYear(S.time)}.` : `Unclaimed at ${formatYear(S.time)}${ruinNote(region.id)}.`),
     h("p", { className: "muted" }, `Borders: ${region.neighbors.map((n) => S.regions.regions[n].name).join(", ") || "none (an island)"}`),
     h("form", { onsubmit: (event) => { event.preventDefault(); renameRegion(region, nameInput.value.trim()); } },
       h("label", {}, "Name", nameInput),
@@ -769,6 +775,7 @@ const SIM_LABELS = {
   alliance_chance: "Alliance chance", alliance_duration: "Alliance length (years)", betrayal_chance: "Betrayal chance",
   intervention_chance: "Allies joining wars", trade_chance: "Trade chance", trade_duration: "Trade route length (years)",
   trade_bonus: "Trade bonus", disaster_rate: "Disasters per century", cataclysm_chance: "Cataclysm chance",
+  ruin_years: "Ruin recovery (years)",
 };
 
 function renderSettings() {

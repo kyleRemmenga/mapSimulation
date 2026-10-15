@@ -209,6 +209,7 @@ class SimParams:
     # nobody, or cost next to nothing, go unrecorded, so the history shows somewhat fewer.
     disaster_rate: Annotated[float, Field(ge=0.0, le=100.0, allow_inf_nan=False)] = 6.0
     cataclysm_chance: _Fraction = 0.01  # share of all disasters that are world-shaking meteors
+    ruin_years: _Positive = 60.0  # years a ruined region stays unsettleable before it recovers
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

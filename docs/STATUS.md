@@ -24,8 +24,7 @@ usage is in `README.md`.
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
 
 ## Open items (none block merging)
-1. **Ruined regions** leave no lasting scar in the history.
-2. **Warning payloads** (skipped pinned events) are larger than needed.
+1. **Warning payloads** (skipped pinned events) are larger than needed.
 
 ## Ideas for later
 - Relationship view between peoples; compare two seeds; clearer pinned-vs-simulated display.

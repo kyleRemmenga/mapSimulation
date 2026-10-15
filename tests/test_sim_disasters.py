@@ -140,6 +140,16 @@ def test_a_minimal_plague_payload_is_valid() -> None:
         ({"casualties": {"a": -0.5}}, "invalid casualty"),
         ({"casualties": {"c": 0.1}}, "invalid casualty"),
         ({"casualties": {"a": "lots"}}, "must be a number"),
+        ({"ruins": [0]}, "ruins must be an object"),
+        ({"ruins": {"7": 70.0}}, "ruins must be among the regions hit"),
+        ({"ruins": {"zero": 70.0}}, "ruins must be among the regions hit"),
+        ({"ruins": {"9" * 5000: 70.0}}, "ruins must be among the regions hit"),
+        ({"ruins": {"\u0663": 70.0}}, "ruins must be among the regions hit"),
+        ({"ruins": {"00": 70.0}}, "ruins must be among the regions hit"),
+        ({"ruins": {"-1": 70.0}}, "ruins must be among the regions hit"),
+        ({"ruins": {"0": "soon"}}, "must be a number"),
+        ({"ruins": {"0": 10.0}}, "must recover after the disaster"),
+        ({"ruins": {"1": 70.0}, "regions": [0, 1], "lost_regions": [0]}, "every lost region"),
     ],
 )
 def test_disaster_validation(changes: dict[str, object], match: str) -> None:
@@ -545,6 +555,12 @@ def test_a_disaster_that_reaches_more_than_64_peoples_is_recorded_in_chunks() ->
         assert set(e.payload["casualties"]) <= set(e.actors)  # type: ignore[arg-type]
         for region in e.payload["lost_regions"]:  # type: ignore[union-attr]
             assert f"p{region:03d}" in e.actors
+    listed: list[str] = []
+    for e in disasters:
+        ruins = e.payload["ruins"]
+        assert isinstance(ruins, dict)
+        listed.extend(ruins)
+    assert len(listed) == len(set(listed)) > 64  # each ruin is recorded once, not per chunk
     # and the whole thing replays cleanly
     from sim_helpers import replay
 
@@ -682,3 +698,152 @@ def test_disasters_can_be_switched_off_in_a_whole_history() -> None:
 def test_disaster_parameters_are_bounded(bad: dict[str, float]) -> None:
     with pytest.raises(ValueError, match=r"should be|Input"):
         SimParams(**bad)
+
+
+# ---- ruins: a scar that heals ------------------------------------------------------------
+
+
+def ruin(state: WorldState, region: int = 0, until: float = 70.0) -> None:
+    owned = state.owner[region] is not None
+    state.apply(
+        disaster(
+            ("a",) if owned else (),
+            time=10.0,
+            region=region,
+            regions=[region],
+            casualties={"a": 0.1} if owned else {},
+            lost_regions=[region] if owned else [],
+            ruins={str(region): until},
+        )
+    )
+
+
+def test_a_ruined_region_cannot_be_settled_until_it_recovers() -> None:
+    state = fresh()
+    ruin(state, 0, until=70.0)
+    assert state.owner[0] is None
+    assert state.is_ruined(0, 69.9)
+    assert not state.is_ruined(0, 70.0)
+    for time in (11.0, 69.9):
+        before = state.snapshot()
+        with pytest.raises(InvalidEventError, match="lies in ruins until year 70"):
+            state.apply(make_event(K.EXPANSION, ("b",), time=time, region=0))
+        assert state.snapshot() == before
+    state.apply(make_event(K.EXPANSION, ("b",), time=70.0, region=0))
+    assert state.owner[0] == "b"
+
+
+def test_empty_land_can_be_ruined_too() -> None:
+    state = fresh()
+    ruin(state, 9, until=50.0)
+    assert state.is_ruined(9, 20.0)
+    with pytest.raises(InvalidEventError, match="lies in ruins"):
+        state.apply(make_event(K.EXPANSION, ("a",), time=20.0, region=9))
+
+
+def test_a_homeland_cannot_be_founded_in_ruins() -> None:
+    state = WorldState(ctx_for(), 0.0)
+    state.apply(make_event(K.FOUNDING, ("a",), region=0, population=500))
+    ruin(state, 0, until=70.0)
+    with pytest.raises(InvalidEventError, match="lies in ruins"):
+        state.apply(make_event(K.FOUNDING, ("b",), time=20.0, region=0, population=500))
+
+
+def test_later_ruins_never_shorten_an_earlier_one() -> None:
+    state = fresh()
+    ruin(state, 9, until=90.0)
+    state.apply(disaster((), time=20.0, region=9, regions=[9], ruins={"9": 40.0}))
+    assert state.ruined_until[9] == 90.0
+
+
+def test_ruins_are_part_of_the_snapshot_and_survive_a_copy() -> None:
+    state = fresh()
+    plain = state.snapshot()
+    ruin(state, 9, until=50.0)
+    assert state.snapshot() != plain
+    clone = state.copy()
+    assert clone.snapshot() == state.snapshot()
+    clone.ruined_until[9] = 99.0
+    assert state.ruined_until[9] == 50.0  # independent
+
+
+def test_disasters_without_ruins_leave_no_scar_so_old_histories_still_replay() -> None:
+    state = fresh()
+    state.apply(disaster(casualties={"a": 0.4}, lost_regions=[0]))
+    assert state.ruined_until == {}
+    state.apply(make_event(K.EXPANSION, ("b",), time=11.0, region=0))
+
+
+def test_a_strike_records_every_ruin_with_its_recovery_year() -> None:
+    engine, start = populated_engine(ruin_years=40.0)
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=start, population=500))
+    engine.strike(5.0, "earthquake", start, 0.6)
+    ruins = last_disaster(engine).payload["ruins"]
+    assert ruins == {str(start): 45.0}
+    assert engine.state.ruined_until == {start: 45.0}
+
+
+def test_a_meteor_ruins_empty_land_as_well_as_settled_land() -> None:
+    engine, start = populated_engine()
+    engine.strike(5.0, "meteor", start, 0.95)  # nobody lives anywhere
+    (event,) = engine.events
+    assert event.payload["lost_regions"] == []
+    assert event.payload["ruins"]
+    assert set(engine.state.ruined_until) == {int(r) for r in event.payload["ruins"]}  # type: ignore[union-attr]
+
+
+def test_ruined_land_is_not_offered_to_settlers_by_land_or_sea() -> None:
+    engine, start = populated_engine(ruin_years=40.0)
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=start, population=500))
+    neighbours = sorted(engine.ctx.regions.neighbors[start])
+    assert neighbours
+    engine.state.ruined_until.update(dict.fromkeys(neighbours, 45.0))
+    assert engine._free_neighbors("a", 10.0) == []  # pyright: ignore[reportPrivateUsage]
+    assert engine._free_neighbors("a", 45.0) == neighbours  # pyright: ignore[reportPrivateUsage]
+    assert engine._settleable(neighbours[0], 45.0)  # pyright: ignore[reportPrivateUsage]
+    assert not engine._settleable(neighbours[0], 44.9)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_disaster_text_mentions_the_ruins() -> None:
+    engine, start = populated_engine()
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=start, population=500))
+    engine.strike(5.0, "earthquake", start, 0.3)
+    assert "ruins" not in last_disaster(engine).text
+    engine.strike(6.0, "earthquake", start, 0.6)
+    assert "lies in ruins" in last_disaster(engine).text
+
+
+def test_nobody_settles_ruined_land_in_whole_histories() -> None:
+    peoples = tuple(make_people(f"p{i}", expansionism=0.9) for i in range(6))
+    ctx = make_ctx(
+        width=60,
+        height=40,
+        target=60,
+        peoples=peoples,
+        params=SimParams(disaster_rate=30.0, ruin_years=80.0),
+        disasters=True,
+    )
+    ruins_seen = 0
+    for seed in range(4):
+        homes = assign_homes(peoples, ctx, random.Random(seed))
+        result = simulate(ctx, homes, rng=random.Random(seed), start=0.0, end=1000.0)
+        check_history(ctx, result, 0.0, 1000.0)
+        until: dict[int, float] = {}
+        for e in result.events:
+            if e.kind == K.EXPANSION:
+                assert e.region is not None
+                assert until.get(e.region, -1.0) <= e.time
+            if e.kind == K.DISASTER:
+                ruins = e.payload["ruins"]
+                assert isinstance(ruins, dict)
+                for key, year in ruins.items():
+                    until[int(key)] = float(year)  # type: ignore[arg-type]
+                    ruins_seen += 1
+    assert ruins_seen > 10
+
+
+def test_ruin_years_is_a_bounded_positive_number() -> None:
+    assert SimParams().ruin_years > 0
+    for bad in (0.0, -5.0, 1e9):
+        with pytest.raises(ValueError, match=r"should be|Input"):
+            SimParams(ruin_years=bad)
