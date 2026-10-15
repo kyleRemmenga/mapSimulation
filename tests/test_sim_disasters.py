@@ -3,6 +3,7 @@
 import itertools
 import random
 from collections import Counter
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -34,7 +35,7 @@ def ctx_for(
         height=height,
         target=target,
         peoples=peoples,
-        params=SimParams(**params),
+        params=SimParams(**cast("dict[str, Any]", params)),
         disasters=True,
     )
 
@@ -662,7 +663,7 @@ def test_disasters_appear_in_histories_and_in_each_affected_peoples_log() -> Non
     peoples = tuple(
         make_people(f"p{i}", sociability=0.6, mercantilism=0.6, honor=0.6) for i in range(6)
     )
-    ctx = make_ctx(width=60, height=40, target=60, peoples=peoples, disasters=True)
+    ctx = make_ctx(width=60, height=40, target=60, peoples=peoples, disasters=True, splits=True)
     seen: Counter[str] = Counter()
     for seed in range(5):
         homes = assign_homes(peoples, ctx, random.Random(seed))
@@ -704,7 +705,7 @@ def test_disasters_can_be_switched_off_in_a_whole_history() -> None:
 )
 def test_disaster_parameters_are_bounded(bad: dict[str, float]) -> None:
     with pytest.raises(ValueError, match=r"should be|Input"):
-        SimParams(**bad)
+        SimParams(**cast("dict[str, Any]", bad))
 
 
 # ---- ruins: a scar that heals ------------------------------------------------------------
@@ -829,6 +830,7 @@ def test_nobody_settles_ruined_land_in_whole_histories() -> None:
         peoples=peoples,
         params=SimParams(disaster_rate=30.0, ruin_years=80.0),
         disasters=True,
+        splits=True,
     )
     ruins_seen = 0
     for seed in range(4):

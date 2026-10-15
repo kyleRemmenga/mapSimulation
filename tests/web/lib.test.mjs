@@ -132,7 +132,7 @@ test("correctionCount merges saved and pending cells without double counting", (
 test("trait groups cover every axis once and readTraits reads them all", () => {
   assert.deepEqual(
     [...TRAIT_KEYS].sort(),
-    ["ambition", "belligerence", "honor", "martial", "mercantilism", "seafaring", "sociability"],
+    ["ambition", "belligerence", "cohesion", "honor", "martial", "mercantilism", "seafaring", "sociability"],
   );
   assert.equal(new Set(TRAIT_KEYS).size, TRAIT_KEYS.length);
   const data = new Map(TRAIT_KEYS.map((k, i) => [k, String(i / 10)]));

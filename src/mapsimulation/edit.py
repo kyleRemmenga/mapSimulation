@@ -41,7 +41,7 @@ from typing import Literal
 
 from pydantic import TypeAdapter, ValidationError
 
-from mapsimulation.model import Event, EventKind
+from mapsimulation.model import Event, EventKind, children_of
 from mapsimulation.project import EventNotFoundError, Project, ProjectError
 from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, replay
@@ -243,7 +243,9 @@ def _change(
         )
         raise EditConflictError(msg)
     if add is not None:
-        unknown = [a for a in add.actors if a not in ctx.peoples]
+        # (peoples the history gives birth to count, including the ones this very event creates)
+        born = {p.id for p in (*project.all_peoples(), *children_of(add))}
+        unknown = [a for a in add.actors if a not in ctx.peoples and a not in born]
         if unknown:
             msg = f"unknown peoples: {', '.join(unknown)}"
             raise ProjectError(msg)

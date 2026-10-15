@@ -88,7 +88,7 @@ def generate_peoples(
         if attempts > 1000 + 100 * count:
             msg = "could not generate enough unique people names"
             raise ProjectError(msg)
-        name = _make_name(rng)
+        name = make_name(rng)
         slug = name.lower()
         if slug in names or slug in ids:
             continue
@@ -106,6 +106,6 @@ def generate_peoples(
     return tuple(made)
 
 
-def _make_name(rng: random.Random) -> str:
+def make_name(rng: random.Random) -> str:
     middle = rng.choice(_MIDDLE) if rng.random() < 0.5 else ""
     return rng.choice(_ONSET) + middle + rng.choice(_ENDING)

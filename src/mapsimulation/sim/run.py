@@ -16,11 +16,11 @@ def fill_peoples(project: Project, count: int) -> Project:
     if count < 0:
         msg = "count must not be negative"
         raise ProjectError(msg)
-    if len(project.peoples) + count > MAX_PEOPLES:
+    if len(project.all_peoples()) + count > MAX_PEOPLES:
         msg = f"a world holds at most {MAX_PEOPLES} peoples"
         raise ProjectError(msg)
     rng = random.Random(f"{project.config.seed}:fill:{len(project.peoples)}")
-    extra = generate_peoples(count, project.peoples, rng)
+    extra = generate_peoples(count, project.all_peoples(), rng)
     return project.evolve(peoples=(*project.peoples, *extra))
 
 

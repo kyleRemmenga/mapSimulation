@@ -192,6 +192,14 @@ def people_json(people: People) -> dict[str, Any]:
     return data
 
 
+def derived_json(project: Project) -> list[dict[str, Any]]:
+    """Peoples born in the history (splits): their fields, plus who they split from and when."""
+    return [
+        {**people_json(person), "parent": parent, "born": year}
+        for person, parent, year in project.born_peoples().values()
+    ]
+
+
 def summary(slug: str, project: Project) -> dict[str, Any]:
     regions = project.region_map()
     return {
@@ -199,6 +207,7 @@ def summary(slug: str, project: Project) -> dict[str, Any]:
         "name": project.config.name,
         "config": dump(project.config, ProjectConfig),
         "peoples": [people_json(p) for p in project.peoples],
+        "derived_peoples": derived_json(project),
         "event_count": len(project.events),
         "width": regions.width,
         "height": regions.height,
@@ -351,7 +360,7 @@ def _same_origin(origin: bytes, host: bytes | None) -> bool:
 def _require_unused_name(project: Project, name: str, own_id: str | None) -> None:
     """Refuse a name another people already has (case-insensitive); logs would be ambiguous."""
     wanted = name.strip().casefold()
-    if any(x.id != own_id and x.name.strip().casefold() == wanted for x in project.peoples):
+    if any(x.id != own_id and x.name.strip().casefold() == wanted for x in project.all_peoples()):
         msg = "another people already has that name"
         raise ProjectError(msg)
 
@@ -617,7 +626,7 @@ def create_app(
 
         def change(p: Project) -> Project:
             _require_unused_name(p, people.name, None)
-            added = p.evolve(peoples=(*p.peoples, replace(people, home_region=None)))
+            added = p.evolve(peoples=(*p.peoples, replace(people, home_region=None, origin="dm")))
             return added if home is None else added.choose_homeland(people.id, home)
 
         return mutate(slug, change)
@@ -755,8 +764,8 @@ def create_app(
     @router.get("/projects/{slug}/peoples/{people_id}/log")
     def people_history(slug: Slug, people_id: str) -> dict[str, Any]:
         project = store.load(slug)
-        if people_id not in {p.id for p in project.peoples}:
-            raise NotFoundError(f"people {people_id!r}")
+        if people_id not in {p.id for p in project.all_peoples()}:
+            raise NotFoundError("people")
         log = people_log(project.events, people_id)
         texts = render_events(project, log)
         return {

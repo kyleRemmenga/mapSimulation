@@ -90,7 +90,8 @@ export const EVENT_CATEGORIES = [
   { id: "expansion", label: "Expansion", kinds: ["founding", "expansion"] },
   { id: "military", label: "Military", kinds: ["war_declared", "war_ended"] },
   { id: "diplomacy", label: "Diplomacy", kinds: ["alliance", "treaty_broken", "trade"] },
-  { id: "disasters", label: "Disasters", kinds: ["disaster", "collapse", "extinction"] },
+  { id: "politics", label: "Upheaval", kinds: ["split", "collapse"] },
+  { id: "disasters", label: "Disasters", kinds: ["disaster", "extinction"] },
   { id: "notes", label: "Notes", kinds: ["note"] },
 ];
 
@@ -160,6 +161,9 @@ export const TRAIT_GROUPS = [
     { key: "sociability", label: "Sociability", hint: "Forming alliances" },
     { key: "mercantilism", label: "Mercantilism", hint: "Opening trade routes" },
     { key: "honor", label: "Honor", hint: "Keeping treaties and answering allies' calls" },
+  ] },
+  { title: "Society", traits: [
+    { key: "cohesion", label: "Cohesion", hint: "How large a realm it can hold together before provinces break away" },
   ] },
 ];
 export const TRAIT_KEYS = TRAIT_GROUPS.flatMap((g) => g.traits.map((t) => t.key));

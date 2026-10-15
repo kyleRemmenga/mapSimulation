@@ -2,8 +2,8 @@ import math
 
 import pytest
 
+from mapsimulation.model import EventKind, SimParams
 from mapsimulation.model import EventKind as K
-from mapsimulation.model import SimParams
 from mapsimulation.sim.state import InvalidEventError, WorldState, pair_key
 from sim_helpers import make_ctx, make_event, make_event_with, make_people, replay
 
@@ -258,11 +258,16 @@ def test_time_must_not_go_backwards() -> None:
     state.apply(make_event(K.NOTE, time=10.0))  # equal times are fine
 
 
-def test_unsupported_kinds_are_rejected_not_ignored() -> None:
-    state = founded()
-    for kind in (K.COLLAPSE,):
-        with pytest.raises(InvalidEventError, match="not supported yet"):
+def test_every_event_kind_has_a_handler() -> None:
+    """A kind the reducer cannot apply must say so; none may fall through as 'not supported'."""
+    for kind in EventKind:
+        state = founded()
+        message = ""
+        try:
             state.apply(make_event(kind, ("a",), time=1.0))
+        except InvalidEventError as exc:
+            message = str(exc)
+        assert "not supported yet" not in message, kind
 
 
 def test_snapshot_identifies_state_and_replay_is_exact() -> None:

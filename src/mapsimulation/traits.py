@@ -12,16 +12,16 @@ from collections.abc import Mapping
 
 from mapsimulation.model import TRAIT_FIELDS
 
-# belligerence, martial, ambition, seafaring, sociability, mercantilism, honor
-ARCHETYPES: dict[str, tuple[float, float, float, float, float, float, float]] = {
-    "Warrior clans": (0.85, 0.85, 0.60, 0.20, 0.30, 0.20, 0.60),
-    "Merchant republic": (0.20, 0.30, 0.50, 0.50, 0.70, 0.90, 0.50),
-    "Seafaring traders": (0.30, 0.40, 0.70, 0.95, 0.60, 0.80, 0.50),
-    "Isolationist highlanders": (0.30, 0.60, 0.15, 0.10, 0.20, 0.30, 0.80),
-    "Zealous crusaders": (0.75, 0.65, 0.80, 0.30, 0.15, 0.20, 0.60),
-    "Steppe raiders": (0.80, 0.70, 0.80, 0.20, 0.35, 0.40, 0.20),
-    "Diplomatic league": (0.15, 0.30, 0.40, 0.40, 0.95, 0.70, 0.85),
-    "Frontier settlers": (0.40, 0.40, 0.90, 0.50, 0.50, 0.50, 0.50),
+# belligerence, martial, ambition, seafaring, sociability, mercantilism, honor, cohesion
+ARCHETYPES: dict[str, tuple[float, ...]] = {
+    "Warrior clans": (0.85, 0.85, 0.60, 0.20, 0.30, 0.20, 0.60, 0.45),
+    "Merchant republic": (0.20, 0.30, 0.50, 0.50, 0.70, 0.90, 0.50, 0.40),
+    "Seafaring traders": (0.30, 0.40, 0.70, 0.95, 0.60, 0.80, 0.50, 0.50),
+    "Isolationist highlanders": (0.30, 0.60, 0.15, 0.10, 0.20, 0.30, 0.80, 0.85),
+    "Zealous crusaders": (0.75, 0.65, 0.80, 0.30, 0.15, 0.20, 0.60, 0.75),
+    "Steppe raiders": (0.80, 0.70, 0.80, 0.20, 0.35, 0.40, 0.20, 0.30),
+    "Diplomatic league": (0.15, 0.30, 0.40, 0.40, 0.95, 0.70, 0.85, 0.60),
+    "Frontier settlers": (0.40, 0.40, 0.90, 0.50, 0.50, 0.50, 0.50, 0.35),
 }
 TRAIT_JITTER = 0.12  # standard deviation of the random spread around an archetype
 _LOW, _HIGH = 0.05, 0.95

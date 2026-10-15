@@ -23,6 +23,14 @@ usage is in `README.md`.
   and re-roll in the New project dialog; `stamps.py` shaped features (mountains, lake, river, forest,
   desert, island) previewed by `POST .../terrain-stamp` and saved as terrain corrections.
   The e2e script has a new generate+stamp section that has not been run (Playwright not installed).
+- Personality (branch `feature/people-traits`, committed): seven independent trait axes
+  (belligerence, martial, ambition, seafaring, sociability, mercantilism, honor) plus `cohesion`,
+  archetype-seeded generation and a derived temperament label; schema 2 migrates old projects.
+- Splitting (branch `feature/people-splits`): overextended peoples lose provinces to secession,
+  civil war or collapse into successors; born peoples live only in event payloads
+  (`model.derived_peoples`) and appear in the UI under "Born in the history". Balance over 24
+  worlds of 8 peoples: at 3000 years 8.3 living (1.8 with splitting off), top land share 0.32
+  (0.87 off); about 1% of new peoples die within a century.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
@@ -38,6 +46,8 @@ usage is in `README.md`.
 3. `feature/region-history` still needs reviewers, `/code-review`, and a PR.
 
 ## Ideas for later
+- Children's traits are not DM-editable yet (edit the event payload); splits ignore land
+  connectivity (regions are grouped by distance), so a child can hold detached islands.
 - Relationship view between peoples; compare two seeds; clearer pinned-vs-simulated display.
 - Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
 

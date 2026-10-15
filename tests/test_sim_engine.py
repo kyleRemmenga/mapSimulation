@@ -34,7 +34,7 @@ def check_history(ctx: SimContext, result: SimResult, start: float, end: float) 
     assert all(start <= t <= end for t in times)
     dead: set[str] = set()
     for e in events:
-        assert all(a in ctx.peoples for a in e.actors)
+        assert all(a in ctx.peoples or a in result.state.extra_peoples for a in e.actors)
         if e.kind != K.EXTINCTION:
             assert not dead & set(e.actors), f"{e.id}: extinct people acted"
         else:
@@ -60,6 +60,9 @@ def check_history(ctx: SimContext, result: SimResult, start: float, end: float) 
         assert all(state.is_alive(p) for p in key)
         assert key not in state.wars  # trading partners never fight each other
     declared = {pair_key(*e.actors) for e in kinds(events, K.WAR_DECLARED)}
+    declared |= {  # a civil war begins with the split that creates the rebels
+        pair_key(*e.actors) for e in kinds(events, K.SPLIT) if e.payload.get("cause") == "civil_war"
+    }
     assert {pair_key(*e.actors) for e in kinds(events, K.WAR_ENDED)} <= declared
 
 
@@ -253,7 +256,9 @@ def test_invariants_on_random_worlds(
         make_people(f"p{i}", **{f: traits[(7 * i + k) % 21] for k, f in enumerate(TRAIT_FIELDS)})
         for i in range(n_peoples)
     )
-    ctx = make_ctx(cells, target=6, peoples=peoples, map_seed=map_seed % 1000, disasters=True)
+    ctx = make_ctx(
+        cells, target=6, peoples=peoples, map_seed=map_seed % 1000, disasters=True, splits=True
+    )
     if len(ctx.regions.regions) < n_peoples:
         return
     result = run(ctx, seed=seed, end=400.0)

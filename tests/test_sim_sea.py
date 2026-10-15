@@ -1,6 +1,7 @@
 """Sea settlement and naval war: engine behavior and reducer validation."""
 
 import random
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -441,7 +442,7 @@ def test_a_victor_takes_the_region_that_faces_it_across_the_water_first() -> Non
 )
 def test_sea_parameters_are_bounded(bad: dict[str, float]) -> None:
     with pytest.raises(ValidationError):
-        SimParams(**bad)
+        SimParams(**cast("dict[str, Any]", bad))
 
 
 def test_sea_parameters_default_to_a_modest_range() -> None:

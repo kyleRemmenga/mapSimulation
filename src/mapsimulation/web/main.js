@@ -217,7 +217,9 @@ async function mutate(path, options, message) {
 
 // ---- the map -------------------------------------------------------------------------------------------------
 
-const peopleById = () => new Map(S.summary.peoples.map((p) => [p.id, p]));
+// (peoples the history gives birth to, by splits, are listed after the DM's own)
+const allPeoples = () => [...S.summary.peoples, ...(S.summary.derived_peoples ?? [])];
+const peopleById = () => new Map(allPeoples().map((p) => [p.id, p]));
 
 function ownerColor(regionId, people) {
   const owner = S.world && S.world.owners[regionId];
@@ -531,6 +533,20 @@ function renderPeoples() {
     );
     return row;
   });
+  const born = (S.summary.derived_peoples ?? []).filter((p) => {
+    const live = Object.hasOwn(world.peoples, p.id) ? world.peoples[p.id] : null;
+    return live && p.born <= S.time; // (shown from the moment they split away)
+  }).map((p) => {
+    const live = world.peoples[p.id];
+    const parent = peopleById().get(p.parent);
+    const status = live.alive ? `${Math.round(live.population).toLocaleString()} people · ${live.regions} regions` : "gone";
+    return h("div", { className: "people" },
+      h("span", { className: "swatch", style: `background:${p.color}` }),
+      h("strong", { className: live.alive ? "" : "dead" }, p.name),
+      h("span", {}, h("button", { className: "small", type: "button", onclick: () => showPeopleHistory(p.id) }, "History")),
+      h("span", { className: "stats" }, `${p.temperament} · split from ${parent ? parent.name : p.parent} in ${formatYear(p.born)} · ${status}`),
+    );
+  });
   const add = h("form", { id: "add-people", onsubmit: (event) => { event.preventDefault(); addPeople(new FormData(event.target)); } },
     h("h3", {}, "Add a people"),
     h("label", {}, "Name", h("input", { name: "name", required: true, maxlength: 80, autocomplete: "off" })),
@@ -545,6 +561,7 @@ function renderPeoples() {
   panel.replaceChildren(
     h("p", { className: "muted" }, `At ${formatYear(S.time)}.`),
     ...(items.length ? items : [h("p", { className: "muted" }, "No peoples yet. Add some, then simulate.")]),
+    ...(born.length ? [h("h3", {}, "Born in the history"), ...born] : []),
     add,
     fill,
   );
@@ -552,7 +569,7 @@ function renderPeoples() {
 
 async function addPeople(form) {
   const name = String(form.get("name")).trim();
-  const taken = new Set(S.summary.peoples.map((p) => p.id));
+  const taken = new Set(allPeoples().map((p) => p.id));
   const base = slugify(name) || "people";
   let id = base;
   for (let n = 2; taken.has(id); n++) id = `${base.slice(0, 28)}-${n}`;
@@ -674,7 +691,7 @@ function renderLogPanel() {
   if (!S.summary) return;
   const peopleSelect = h("select", { "aria-label": "Filter by people", onchange: (e) => { S.log.people = e.target.value; loadLog(true); } },
     h("option", { value: "" }, "All peoples"),
-    S.summary.peoples.map((p) => h("option", { value: p.id, selected: p.id === S.log.people }, p.name)));
+    allPeoples().map((p) => h("option", { value: p.id, selected: p.id === S.log.people }, p.name)));
   const categoryChips = EVENT_CATEGORIES.map((c) => {
     const on = S.log.categories.has(c.id);
     return h("button", {

@@ -15,8 +15,11 @@ Projects are stored as plain folders under `worlds/` (`project.json` plus the ma
 Open http://127.0.0.1:8000/ for the browser UI: upload a map, add peoples (or random ones),
 press **Simulate history**, drag the timeline, click regions to rename them, and edit any event
 from the **History** tab. Click a region to see everything that happened there, or press
-**History** on a people to see theirs; narrow either by Expansion, Military, Diplomacy, Disasters
-or Notes. No map handy? Choose **Generate one** when creating a project (continent, islands,
+**History** on a people to see theirs; narrow either by Expansion, Military, Diplomacy, Upheaval, Disasters
+or Notes. Overextended peoples fracture: provinces secede, rebels start civil wars and great
+realms shatter into successor peoples (listed under "Born in the history"), so long runs
+keep several peoples instead of one empire. Each people has eight personality sliders, from
+belligerence and martial skill to cohesion (how large a realm it can hold together). No map handy? Choose **Generate one** when creating a project (continent, islands,
 mountainous or river valley; preview and re-roll before you commit), then use **Settings → Add
 features** to stamp mountain ranges, lakes, rivers, forests, deserts or islands wherever you
 want them. Features are previewed, can be undone, and are saved as ordinary terrain corrections.

@@ -19,7 +19,7 @@ from mapsimulation.model import (
 def test_people_defaults_and_validation() -> None:
     p = People(id="ash-clans", name="  Ash Clans ")
     assert p.name == "Ash Clans"
-    assert [getattr(p, f) for f in TRAIT_FIELDS] == [0.5] * 7
+    assert [getattr(p, f) for f in TRAIT_FIELDS] == [0.5] * len(TRAIT_FIELDS)
     assert p.origin == "dm"
     assert p.home_region is None
 
@@ -128,7 +128,7 @@ def test_event_json_round_trip(
 
 @given(
     name=clean_text.filter(lambda s: s.strip() != ""),
-    values=st.lists(traits, min_size=7, max_size=7),
+    values=st.lists(traits, min_size=len(TRAIT_FIELDS), max_size=len(TRAIT_FIELDS)),
     home=st.none() | st.integers(0, 10**6),
 )
 def test_people_json_round_trip(name: str, values: list[float], home: int | None) -> None:

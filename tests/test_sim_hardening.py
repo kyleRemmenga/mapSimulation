@@ -46,14 +46,14 @@ def reference_run() -> SimResult:
     peoples = tuple(
         make_people(f"p{i}", belligerence=0.3 + 0.1 * i, martial=0.3 + 0.1 * i) for i in range(5)
     )
-    ctx = make_ctx(width=40, height=30, target=40, peoples=peoples, disasters=True)
+    ctx = make_ctx(width=40, height=30, target=40, peoples=peoples, disasters=True, splits=True)
     homes = assign_homes(peoples, ctx, random.Random(11))
     return simulate(ctx, homes, rng=random.Random(11), start=0.0, end=1000.0)
 
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "7026b156abf6cf20fd3eb5c3f343d443085a12b316fafd1e1eaece172ec66e54"
+GOLDEN = "97d3a6b2d3c473256428b30884f8ce0b0e000de5aca9e94dc27bde9b309bf9a0"
 
 
 def test_reference_history_is_pinned() -> None:
@@ -378,7 +378,7 @@ def test_invariants_on_worlds_with_water(w: int, h: int, map_seed: int, seed: in
     peoples = tuple(
         make_people(f"p{i}", belligerence=0.5 + 0.1 * i, martial=0.5 + 0.1 * i) for i in range(n)
     )
-    ctx = make_ctx(cells, target=5, peoples=peoples)
+    ctx = make_ctx(cells, target=5, peoples=peoples, splits=True)
     regions: RegionMap = ctx.regions
     assume(len(regions.regions) >= n)
     homes = assign_homes(peoples, ctx, random.Random(seed))

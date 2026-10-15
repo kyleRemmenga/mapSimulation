@@ -39,6 +39,12 @@ def touches_region(event: Event, region: int) -> bool:
             return True
     if payload.get("from_region") == region:
         return True
+    successors = payload.get("children")
+    if isinstance(successors, list):
+        for entry in successors:
+            listed = entry.get("regions") if isinstance(entry, dict) else None
+            if isinstance(listed, list) and region in listed:
+                return True
     ruins = payload.get("ruins")
     if isinstance(ruins, dict) and str(region) in ruins:
         return True
@@ -80,7 +86,7 @@ def render_events(project: Project, events: Sequence[Event] | None = None) -> tu
     needs_regions = any("{region:" in e.text for e in chosen)
     trustworthy = needs_regions and project.layout_status() != "changed"
     names = project.region_names() if trustworthy else ()
-    peoples = {p.id: p.name for p in project.peoples}
+    peoples = {p.id: p.name for p in project.all_peoples()}
     return tuple(render_text(e.text, peoples=peoples, regions=names) for e in chosen)
 
 
@@ -106,7 +112,7 @@ def export_markdown(project: Project) -> str:
     lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in ordered] or [
         "_No history yet._"
     ]
-    for people in project.peoples:
+    for people in project.all_peoples():
         lines += ["", f"## {_line(people.name)}", ""]
         log = people_log(ordered, people.id)
         lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in log] or [

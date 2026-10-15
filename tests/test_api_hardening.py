@@ -651,7 +651,8 @@ def test_removing_an_unknown_people_and_asking_for_an_unknown_log_are_clean(
     assert client.delete("/api/projects/aldoria/peoples/ghost").status_code == 400
     missing = client.get("/api/projects/aldoria/peoples/ghost/log")
     assert missing.status_code == 404
-    assert "people 'ghost'" in missing.json()["detail"]
+    assert missing.json()["detail"].startswith("not found: people")
+    assert "ghost" not in missing.json()["detail"]  # (the id is the client's input: not echoed)
     assert (
         client.patch("/api/projects/aldoria/events/nope", json={"patch": {"text": "x"}}).status_code
         == 404

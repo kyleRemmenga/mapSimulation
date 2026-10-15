@@ -573,13 +573,17 @@ def test_world_state_at_any_time(client: TestClient) -> None:
     end = client.get("/api/projects/aldoria/state").json()
     assert end["time"] == body["config"]["end_year"]
     assert sum(o is not None for o in end["owners"]) > len(ids)  # peoples have expanded
-    assert all(o is None or o in ids for o in end["owners"])
+    everyone = {
+        *ids,
+        *(p["id"] for p in client.get("/api/projects/aldoria").json()["derived_peoples"]),
+    }
+    assert all(o is None or o in everyone for o in end["owners"])
     assert len(end["owners"]) == body["region_count"]
     mid = client.get("/api/projects/aldoria/state?time=300").json()
     assert _claimed(start) <= _claimed(mid)
     for pair in end["alliances"] + end["trade"]:
         assert pair == sorted(pair)
-        assert set(pair) <= set(ids)
+        assert set(pair) <= everyone
 
 
 def test_world_state_agrees_with_the_event_log(client: TestClient) -> None:
