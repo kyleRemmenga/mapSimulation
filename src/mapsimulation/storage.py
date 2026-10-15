@@ -38,7 +38,7 @@ from mapsimulation.mapgrid import ALLOWED_FORMATS
 from mapsimulation.model import Event, People, ProjectConfig
 from mapsimulation.project import Project, ProjectError
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PROJECT_FILE = "project.json"
 MAX_MAP_BYTES = 50 * 1024 * 1024
 MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -52,9 +52,38 @@ _OUR_TEMP = re.compile(r"^\.tmp-[A-Za-z0-9_]+$")
 MapFile = Annotated[str, StringConstraints(pattern=_MAP_PATTERN)]
 LayoutFingerprint = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
 
+
+_TRAIT_MIGRATION = {
+    "aggression": ("belligerence", "martial"),
+    "expansionism": ("ambition", "seafaring"),
+    "diplomacy": ("sociability", "mercantilism", "honor"),
+}
+
+
+# Schema 2 replaced the three traits (aggression, expansionism, diplomacy) with seven axes.
+def _migrate_1_to_2(data: dict[str, Any]) -> dict[str, Any]:
+    """Map each old trait onto the new axes it used to stand for.
+
+    Stored events are untouched, but the engine reads traits live, so re-simulating a migrated
+    project (``resimulate`` edits, ``reroll``) can produce a different future than before.
+    """
+    peoples: Any = data.get("peoples", [])
+    if not isinstance(peoples, list):
+        return data  # malformed: strict validation reports it cleanly
+    for people in peoples:  # pyright: ignore[reportUnknownVariableType]
+        if not isinstance(people, dict):
+            continue
+        person: dict[str, Any] = people  # pyright: ignore[reportUnknownVariableType]
+        for old, new in _TRAIT_MIGRATION.items():
+            if old in person:
+                value = person.pop(old)
+                for axis in new:
+                    person[axis] = value
+    return data
+
+
 # version -> function upgrading a parsed document from that version to the next.
-# Empty while only schema 1 exists; add ``1: _migrate_1_to_2`` etc. when the format changes.
-_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_1_to_2}
 
 
 @dataclass(frozen=True, config=ConfigDict(extra="forbid", strict=True))

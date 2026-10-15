@@ -139,3 +139,9 @@ fieldset.source legend { padding: 0; font-size: .9rem; }
 label.inline { display: inline-flex; align-items: center; gap: .35rem; }
 label.inline input { width: auto; }
 #gen-canvas { display: block; width: 100%; max-height: 16rem; object-fit: contain; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 6px; margin: .4rem 0; }
+
+.trait-group { border: 0; padding: 0; margin: .4rem 0; }
+.trait-group legend { padding: 0; font-size: .8rem; color: var(--muted, inherit); text-transform: uppercase; letter-spacing: .04em; }
+.trait-row { display: grid; grid-template-columns: 7.5rem 1fr 2.2rem; gap: .5rem; align-items: center; }
+.trait-row label { margin: 0; font-size: .9rem; }
+.trait-value { font-variant-numeric: tabular-nums; font-size: .8rem; text-align: right; }

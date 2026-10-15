@@ -119,6 +119,24 @@ class EventKind(StrEnum):
     NOTE = "note"  # free-form DM entry
 
 
+# The personality axes of a People, each 0..1. Each decision is driven by one axis, so traits
+# cannot cancel or contradict each other (ambition covers land expansion and tempo, honor covers
+# keeping treaties and answering allies; martial also decides who looks like a good target):
+#   belligerence  how readily it starts wars          martial      how well it fights them
+#   ambition      land expansion and decision pace    seafaring    settling across the sea
+#   sociability   forming alliances                   mercantilism opening trade routes
+#   honor         keeping treaties and answering allies' calls
+TRAIT_FIELDS: tuple[str, ...] = (
+    "belligerence",
+    "martial",
+    "ambition",
+    "seafaring",
+    "sociability",
+    "mercantilism",
+    "honor",
+)
+
+
 @dataclass(frozen=True, config=_STRICT_SHAPE)
 class People:
     """A faction/people. ``home_region`` is the region id where it starts, if the DM chose one."""
@@ -126,9 +144,13 @@ class People:
     id: PeopleId
     name: Name
     color: Color = "#888888"
-    aggression: Trait = 0.5
-    expansionism: Trait = 0.5
-    diplomacy: Trait = 0.5
+    belligerence: Trait = 0.5
+    martial: Trait = 0.5
+    ambition: Trait = 0.5
+    seafaring: Trait = 0.5
+    sociability: Trait = 0.5
+    mercantilism: Trait = 0.5
+    honor: Trait = 0.5
     home_region: Annotated[int, Field(ge=0)] | None = None
     origin: Literal["dm", "generated"] = "dm"
 
@@ -185,7 +207,7 @@ class SimParams:
     founding_fraction: _Fraction = 0.5  # starting population as a share of homeland capacity
     expansion_threshold: _Fraction = 0.7  # population/capacity needed before expanding or warring
     war_chance: _Fraction = (
-        0.1  # base chance per decision that a maximally aggressive people attacks
+        0.1  # base chance per decision that a maximally belligerent people attacks
     )
     war_duration: _Positive = 6.0  # mean years a war lasts
     truce_years: _Positive = 50.0  # years before the same pair may fight again
@@ -196,12 +218,14 @@ class SimParams:
     # neighbouring coasts are linked, so values above the widest gap you care about change little.
     sea_range: Annotated[float, Field(ge=0.0, le=1024.0, allow_inf_nan=False)] = 25.0
     sea_settlement_chance: _Fraction = 0.3  # chance a crowded people with no free land sails off
-    alliance_chance: _Fraction = 0.2  # base chance per decision that a diplomatic people allies
+    alliance_chance: _Fraction = 0.2  # base chance per decision that a sociable people allies
     alliance_duration: _Positive = 150.0  # mean years before an alliance lapses
-    betrayal_chance: _Fraction = 0.1  # base chance per decision that a hard people breaks faith
+    betrayal_chance: _Fraction = (
+        0.1  # base chance per decision that a dishonourable people breaks faith
+    )
     intervention_chance: _Fraction = 0.5  # chance each ally joins a war on its friend's side
     trade_chance: _Fraction = (
-        0.25  # base chance per decision that a diplomatic people opens a route
+        0.25  # base chance per decision that a mercantile people opens a route
     )
     trade_duration: _Positive = 100.0  # mean years before a trade route lapses
     trade_bonus: _Fraction = 0.08  # capacity gained per open route (at most 3 routes count)

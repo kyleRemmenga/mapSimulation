@@ -21,7 +21,7 @@ K = EventKind
 
 
 def ctx_for(ids: str = "abcde", /, **params: float) -> SimContext:
-    peoples = tuple(make_people(pid, diplomacy=1.0) for pid in ids)
+    peoples = tuple(make_people(pid, sociability=1.0, mercantilism=1.0, honor=1.0) for pid in ids)
     return make_ctx(width=40, height=10, target=40, peoples=peoples, params=SimParams(**params))  # type: ignore[arg-type]
 
 
@@ -232,13 +232,21 @@ def test_allies_are_preferred_trade_partners() -> None:
     assert picks["c"] > 1.5 * picks["b"]  # weight 2 : 1 -> about 2x
 
 
-def test_trade_chance_scales_with_diplomacy() -> None:
+def test_trade_chance_scales_with_mercantilism_alone() -> None:
     def rate(diplomacy: float) -> float:
         ctx = make_ctx(
             width=40,
             height=10,
             target=40,
-            peoples=(make_people("a", diplomacy=diplomacy), make_people("b", diplomacy=diplomacy)),
+            peoples=(
+                # only mercantilism may matter: the other axes are held at the opposite value
+                make_people(
+                    "a", mercantilism=diplomacy, sociability=1 - diplomacy, honor=1 - diplomacy
+                ),
+                make_people(
+                    "b", mercantilism=diplomacy, sociability=1 - diplomacy, honor=1 - diplomacy
+                ),
+            ),
             params=SimParams(trade_chance=0.5),
         )
         chain = adjacent_regions(ctx, 2)
@@ -315,7 +323,12 @@ def run(ctx: SimContext, seed: int, end: float = 1000.0) -> SimResult:
 
 
 def test_trading_worlds_keep_every_invariant() -> None:
-    peoples = tuple(make_people(f"p{i}", diplomacy=0.8, aggression=0.6) for i in range(6))
+    peoples = tuple(
+        make_people(
+            f"p{i}", sociability=0.8, mercantilism=0.8, honor=0.8, belligerence=0.6, martial=0.6
+        )
+        for i in range(6)
+    )
     ctx = make_ctx(width=60, height=40, target=60, peoples=peoples)
     opened = closed_by_war = lapsed = 0
     for seed in range(6):
@@ -336,7 +349,9 @@ def test_trading_worlds_keep_every_invariant() -> None:
 
 
 def test_trade_can_be_switched_off() -> None:
-    peoples = tuple(make_people(f"p{i}", diplomacy=0.9) for i in range(5))
+    peoples = tuple(
+        make_people(f"p{i}", sociability=0.9, mercantilism=0.9, honor=0.9) for i in range(5)
+    )
     ctx = make_ctx(
         width=60, height=40, target=60, peoples=peoples, params=SimParams(trade_chance=0.0)
     )
@@ -346,7 +361,12 @@ def test_trade_can_be_switched_off() -> None:
 
 def test_trade_makes_peoples_bigger() -> None:
     def mean_population(trade_chance: float) -> float:
-        peoples = tuple(make_people(f"p{i}", diplomacy=1.0, aggression=0.0) for i in range(4))
+        peoples = tuple(
+            make_people(
+                f"p{i}", sociability=1.0, mercantilism=1.0, honor=1.0, belligerence=0.0, martial=0.0
+            )
+            for i in range(4)
+        )
         ctx = make_ctx(
             width=50,
             height=30,

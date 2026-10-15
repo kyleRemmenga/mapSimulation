@@ -30,3 +30,13 @@ def test_every_event_kind_belongs_to_a_history_filter_category() -> None:
     block = block[: block.index("];")]
     listed = set(re.findall(r'"([a-z_]+)"', " ".join(re.findall(r"kinds: \[(.*?)\]", block))))
     assert listed == {kind.value for kind in EventKind}
+
+
+def test_ui_trait_keys_match_the_model() -> None:
+    """The sliders in lib.js must cover exactly the axes the server knows."""
+    from mapsimulation.model import TRAIT_FIELDS
+
+    lib = (Path(__file__).parents[1] / "src/mapsimulation/web/lib.js").read_text()
+    block = lib[lib.index("TRAIT_GROUPS") :]
+    block = block[: block.index("export const TRAIT_KEYS")]
+    assert sorted(re.findall(r'key: "(\w+)"', block)) == sorted(TRAIT_FIELDS)

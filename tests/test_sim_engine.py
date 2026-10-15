@@ -6,7 +6,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import Event, EventKind, People, SimParams
+from mapsimulation.model import TRAIT_FIELDS, Event, EventKind, People, SimParams
 from mapsimulation.sim.engine import SimResult, simulate
 from mapsimulation.sim.setup import assign_homes
 from mapsimulation.sim.state import SimContext, pair_key
@@ -71,18 +71,24 @@ def two_peoples(**traits: float) -> tuple[People, People]:
 
 
 def test_same_seed_gives_identical_history() -> None:
-    ctx = make_ctx(width=30, height=20, peoples=(*two_peoples(aggression=0.9), make_people("c")))
+    ctx = make_ctx(
+        width=30, height=20, peoples=(*two_peoples(belligerence=0.9, martial=0.9), make_people("c"))
+    )
     assert run(ctx, seed=7).events == run(ctx, seed=7).events
 
 
 def test_different_seeds_give_different_histories() -> None:
-    ctx = make_ctx(width=30, height=20, peoples=(*two_peoples(aggression=0.9), make_people("c")))
+    ctx = make_ctx(
+        width=30, height=20, peoples=(*two_peoples(belligerence=0.9, martial=0.9), make_people("c"))
+    )
     histories = {repr(run(ctx, seed=s).events) for s in range(5)}
     assert len(histories) > 1
 
 
 def test_replaying_events_reproduces_the_live_state() -> None:
-    ctx = make_ctx(width=30, height=20, peoples=(*two_peoples(aggression=0.9), make_people("c")))
+    ctx = make_ctx(
+        width=30, height=20, peoples=(*two_peoples(belligerence=0.9, martial=0.9), make_people("c"))
+    )
     result = run(ctx, seed=3)
     assert len(result.events) > 10
     check_history(ctx, result, 0.0, 600.0)
@@ -92,7 +98,7 @@ def test_replaying_events_reproduces_the_live_state() -> None:
 
 
 def test_lone_people_fills_the_map_and_never_fights() -> None:
-    ctx = make_ctx(width=16, height=10, peoples=(make_people("a", expansionism=1.0),))
+    ctx = make_ctx(width=16, height=10, peoples=(make_people("a", ambition=1.0, seafaring=1.0),))
     result = run(ctx, end=3000.0)
     assert not kinds(result.events, K.WAR_DECLARED)
     assert all(owner == "a" for owner in result.state.owner)
@@ -108,7 +114,7 @@ def test_founding_happens_first_at_start_time() -> None:
 
 
 def test_pacifists_never_declare_war() -> None:
-    ctx = make_ctx(width=20, height=10, peoples=two_peoples(aggression=0.0))
+    ctx = make_ctx(width=20, height=10, peoples=two_peoples(belligerence=0.0, martial=0.0))
     result = run(ctx, end=2000.0)
     assert not kinds(result.events, K.WAR_DECLARED)
     assert kinds(result.events, K.EXPANSION)
@@ -116,16 +122,23 @@ def test_pacifists_never_declare_war() -> None:
 
 def test_war_chance_zero_means_no_wars() -> None:
     ctx = make_ctx(
-        width=20, height=10, peoples=two_peoples(aggression=1.0), params=SimParams(war_chance=0.0)
+        width=20,
+        height=10,
+        peoples=two_peoples(belligerence=1.0, martial=1.0),
+        params=SimParams(war_chance=0.0),
     )
     assert not kinds(run(ctx, end=2000.0).events, K.WAR_DECLARED)
 
 
 def test_aggressive_neighbors_fight_and_someone_can_be_destroyed() -> None:
-    ctx = make_ctx(width=24, height=12, peoples=two_peoples(aggression=1.0, expansionism=0.2))
+    ctx = make_ctx(
+        width=24,
+        height=12,
+        peoples=two_peoples(belligerence=1.0, martial=1.0, ambition=0.5, seafaring=0.2),
+    )
     outcomes: set[str] = set()
     extinct = 0
-    for seed in range(12):
+    for seed in range(20):
         result = run(ctx, seed=seed, end=1500.0)
         check_history(ctx, result, 0.0, 1500.0)
         outcomes |= {str(e.payload["outcome"]) for e in kinds(result.events, K.WAR_ENDED)}
@@ -135,7 +148,9 @@ def test_aggressive_neighbors_fight_and_someone_can_be_destroyed() -> None:
 
 
 def test_busy_peoples_do_not_expand_or_declare_during_a_war() -> None:
-    ctx = make_ctx(width=30, height=20, peoples=(*two_peoples(aggression=1.0), make_people("c")))
+    ctx = make_ctx(
+        width=30, height=20, peoples=(*two_peoples(belligerence=1.0, martial=1.0), make_people("c"))
+    )
     result = run(ctx, seed=2, end=1500.0)
     open_wars: dict[frozenset[str], float] = {}
     for e in result.events:
@@ -151,7 +166,9 @@ def test_busy_peoples_do_not_expand_or_declare_during_a_war() -> None:
 
 def test_truce_separates_wars_between_the_same_pair() -> None:
     params = SimParams(truce_years=50.0)
-    ctx = make_ctx(width=24, height=12, peoples=two_peoples(aggression=1.0), params=params)
+    ctx = make_ctx(
+        width=24, height=12, peoples=two_peoples(belligerence=1.0, martial=1.0), params=params
+    )
     for seed in range(8):
         result = run(ctx, seed=seed, end=2000.0)
         last_end: dict[frozenset[str], float] = {}
@@ -167,7 +184,9 @@ def test_truce_separates_wars_between_the_same_pair() -> None:
 
 def test_all_stalemates_leave_the_map_untouched() -> None:
     params = SimParams(stalemate_chance=1.0)
-    ctx = make_ctx(width=24, height=12, peoples=two_peoples(aggression=1.0), params=params)
+    ctx = make_ctx(
+        width=24, height=12, peoples=two_peoples(belligerence=1.0, martial=1.0), params=params
+    )
     result = run(ctx, end=2000.0)
     ends = kinds(result.events, K.WAR_ENDED)
     assert ends
@@ -178,7 +197,11 @@ def test_all_stalemates_leave_the_map_untouched() -> None:
 
 
 def test_conquered_regions_move_to_the_winner() -> None:
-    ctx = make_ctx(width=24, height=12, peoples=two_peoples(aggression=1.0, expansionism=0.0))
+    ctx = make_ctx(
+        width=24,
+        height=12,
+        peoples=two_peoples(belligerence=1.0, martial=1.0, ambition=0.0, seafaring=0.0),
+    )
     for seed in range(12):
         result = run(ctx, seed=seed, end=1500.0)
         conquests = [e for e in kinds(result.events, K.WAR_ENDED) if e.payload["regions_taken"]]
@@ -191,7 +214,9 @@ def test_conquered_regions_move_to_the_winner() -> None:
 
 def test_a_people_that_falls_below_viable_size_dies_out_even_with_land() -> None:
     params = SimParams(min_viable_population=2500.0, stalemate_chance=0.0)
-    ctx = make_ctx(width=24, height=12, peoples=two_peoples(aggression=1.0), params=params)
+    ctx = make_ctx(
+        width=24, height=12, peoples=two_peoples(belligerence=1.0, martial=1.0), params=params
+    )
     for seed in range(20):
         result = run(ctx, seed=seed, end=800.0)
         check_history(ctx, result, 0.0, 800.0)
@@ -217,7 +242,7 @@ def test_a_people_that_falls_below_viable_size_dies_out_even_with_land() -> None
     st.integers(0, 2**32 - 1),
     st.integers(0, 2**32 - 1),
     st.integers(2, 5),
-    st.lists(st.floats(0, 1), min_size=15, max_size=15),
+    st.lists(st.floats(0, 1), min_size=21, max_size=21),
 )
 def test_invariants_on_random_worlds(
     w: int, h: int, map_seed: int, seed: int, n_peoples: int, traits: list[float]
@@ -225,12 +250,7 @@ def test_invariants_on_random_worlds(
     rng = np.random.default_rng(map_seed)
     cells = rng.integers(1, len(Terrain), size=(h, w), dtype=np.uint8)
     peoples = tuple(
-        make_people(
-            f"p{i}",
-            aggression=traits[3 * i % 15],
-            expansionism=traits[(3 * i + 1) % 15],
-            diplomacy=traits[(3 * i + 2) % 15],
-        )
+        make_people(f"p{i}", **{f: traits[(7 * i + k) % 21] for k, f in enumerate(TRAIT_FIELDS)})
         for i in range(n_peoples)
     )
     ctx = make_ctx(cells, target=6, peoples=peoples, map_seed=map_seed % 1000, disasters=True)

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   EVENT_CATEGORIES,
   MAX_CORRECTIONS,
+  TRAIT_KEYS,
   applyStamp,
   borderMasks,
   correctionCount,
@@ -15,6 +16,7 @@ import {
   hexToRgb,
   kindsFor,
   mix,
+  readTraits,
   simplifyPoints,
   slugify,
   undoStamp,
@@ -125,4 +127,16 @@ test("correctionCount merges saved and pending cells without double counting", (
   const paint = new Map([["1,1", "forest"], ["3,3", "forest"]]);
   assert.equal(correctionCount(saved, paint), 3);
   assert.ok(MAX_CORRECTIONS > 0);
+});
+
+test("trait groups cover every axis once and readTraits reads them all", () => {
+  assert.deepEqual(
+    [...TRAIT_KEYS].sort(),
+    ["ambition", "belligerence", "honor", "martial", "mercantilism", "seafaring", "sociability"],
+  );
+  assert.equal(new Set(TRAIT_KEYS).size, TRAIT_KEYS.length);
+  const data = new Map(TRAIT_KEYS.map((k, i) => [k, String(i / 10)]));
+  const read = readTraits(data);
+  assert.equal(Object.keys(read).length, TRAIT_KEYS.length);
+  assert.equal(read[TRAIT_KEYS[3]], 0.3);
 });

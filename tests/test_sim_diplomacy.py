@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import Event, EventKind, SimParams
+from mapsimulation.model import TRAIT_FIELDS, Event, EventKind, SimParams
 from mapsimulation.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
 from mapsimulation.sim.setup import assign_homes
 from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, pair_key
@@ -19,7 +19,7 @@ PLAINS = int(Terrain.PLAINS)
 
 def trio(**params: object) -> SimContext:
     """Three peoples on a plains map; regions 0.. are taken in order by a, b, c."""
-    peoples = tuple(make_people(pid, diplomacy=1.0) for pid in "abc")
+    peoples = tuple(make_people(pid, sociability=1.0, mercantilism=1.0, honor=1.0) for pid in "abc")
     return make_ctx(width=30, height=10, target=40, peoples=peoples, params=SimParams(**params))  # type: ignore[arg-type]
 
 
@@ -162,7 +162,7 @@ def test_no_alliance_without_diplomacy_or_without_contact() -> None:
     a, b, c = neighbours_abc(ctx)
     cold = _Engine(ctx, random.Random(0), 0.0, 100.0)
     for pid in "abc":
-        ctx.peoples[pid] = make_people(pid, diplomacy=0.0)
+        ctx.peoples[pid] = make_people(pid, sociability=0.0, mercantilism=0.0, honor=0.0)
     found(cold.state, a=a, b=b, c=c)
     assert not any(cold._try_alliance("a", 1.0) for _ in range(50))  # pyright: ignore[reportPrivateUsage]
 
@@ -204,7 +204,9 @@ def test_peoples_at_war_or_already_allied_or_freshly_split_do_not_ally() -> None
 
 
 def test_the_enemy_of_my_neighbour_is_my_friend() -> None:
-    peoples = tuple(make_people(pid, diplomacy=1.0) for pid in "abcd")
+    peoples = tuple(
+        make_people(pid, sociability=1.0, mercantilism=1.0, honor=1.0) for pid in "abcd"
+    )
     ctx = make_ctx(
         width=30, height=10, target=30, peoples=peoples, params=SimParams(alliance_chance=1.0)
     )
@@ -223,7 +225,9 @@ def test_the_enemy_of_my_neighbour_is_my_friend() -> None:
 
 
 def test_allies_are_capped_per_people() -> None:
-    peoples = tuple(make_people(pid, diplomacy=1.0) for pid in "abcde")
+    peoples = tuple(
+        make_people(pid, sociability=1.0, mercantilism=1.0, honor=1.0) for pid in "abcde"
+    )
     ctx = make_ctx(
         width=30, height=10, target=30, peoples=peoples, params=SimParams(alliance_chance=1.0)
     )
@@ -237,7 +241,9 @@ def test_allies_are_capped_per_people() -> None:
 
 
 def test_a_candidate_who_already_has_three_allies_is_not_approached() -> None:
-    peoples = tuple(make_people(pid, diplomacy=1.0) for pid in "abcde")
+    peoples = tuple(
+        make_people(pid, sociability=1.0, mercantilism=1.0, honor=1.0) for pid in "abcde"
+    )
     ctx = make_ctx(
         width=120, height=3, target=36, peoples=peoples, params=SimParams(alliance_chance=1.0)
     )
@@ -262,7 +268,11 @@ def test_the_partners_diplomacy_matters_too() -> None:
         width=30,
         height=10,
         target=30,
-        peoples=(make_people("a", diplomacy=1.0), make_people("b", diplomacy=0.0)),
+        peoples=(
+            # mercantilism and honor are maxed for both: only sociability may set the odds
+            make_people("a", sociability=1.0, mercantilism=1.0, honor=1.0),
+            make_people("b", sociability=0.0, mercantilism=1.0, honor=1.0),
+        ),
         params=SimParams(alliance_chance=1.0),
     )
     a, b = (r for r in neighbours_pair(ctx))
@@ -287,7 +297,10 @@ def test_peoples_across_a_sea_link_can_ally() -> None:
         cells,
         target=100,
         params=SimParams(alliance_chance=1.0),
-        peoples=(make_people("a", diplomacy=1.0), make_people("b", diplomacy=1.0)),
+        peoples=(
+            make_people("a", sociability=1.0, mercantilism=1.0, honor=1.0),
+            make_people("b", sociability=1.0, mercantilism=1.0, honor=1.0),
+        ),
     )
     assert ctx.sea[0] == frozenset({1})
     engine = engine_for(ctx)
@@ -358,7 +371,12 @@ def test_an_alliance_lapses_once_and_a_stale_lapse_is_ignored() -> None:
 
 
 def test_hard_and_undiplomatic_peoples_betray_neighbouring_allies_only_when_land_hungry() -> None:
-    peoples = (make_people("a", aggression=1.0, diplomacy=0.0), make_people("b", diplomacy=0.0))
+    peoples = (
+        make_people(
+            "a", belligerence=1.0, martial=1.0, sociability=0.0, mercantilism=0.0, honor=0.0
+        ),
+        make_people("b", sociability=0.0, mercantilism=0.0, honor=0.0),
+    )
     ctx = make_ctx(
         width=30, height=10, target=40, peoples=peoples, params=SimParams(betrayal_chance=1.0)
     )
@@ -377,15 +395,20 @@ def test_hard_and_undiplomatic_peoples_betray_neighbouring_allies_only_when_land
             assert not engine.state.wars  # betrayal alone does not start the war
         return did
 
-    assert betrayed(crowded=True, free_land=False)
-    assert not betrayed(crowded=False, free_land=False)
-    assert not betrayed(crowded=True, free_land=True)
+    assert any(betrayed(crowded=True, free_land=False, seed=n) for n in range(20))
+    assert not any(betrayed(crowded=False, free_land=False, seed=n) for n in range(20))
+    assert not any(betrayed(crowded=True, free_land=True, seed=n) for n in range(20))
 
     docile = make_ctx(
         width=30,
         height=10,
         target=40,
-        peoples=(make_people("a", aggression=0.0, diplomacy=1.0), make_people("b")),
+        peoples=(
+            make_people(
+                "a", belligerence=0.0, martial=0.0, sociability=1.0, mercantilism=1.0, honor=1.0
+            ),
+            make_people("b"),
+        ),
         params=SimParams(betrayal_chance=1.0),
     )
     engine = engine_for(docile)
@@ -499,7 +522,12 @@ def run(ctx: SimContext, seed: int, end: float = 1000.0) -> SimResult:
 
 
 def test_diplomatic_worlds_form_and_lose_alliances_but_allies_never_fight() -> None:
-    peoples = tuple(make_people(f"p{i}", diplomacy=0.9, aggression=0.6) for i in range(6))
+    peoples = tuple(
+        make_people(
+            f"p{i}", sociability=0.9, mercantilism=0.9, honor=0.9, belligerence=0.6, martial=0.6
+        )
+        for i in range(6)
+    )
     ctx = make_ctx(width=60, height=40, target=60, peoples=peoples)
     seen = {K.ALLIANCE: 0, K.TREATY_BROKEN: 0}
     joined = 0
@@ -525,7 +553,9 @@ def test_diplomatic_worlds_form_and_lose_alliances_but_allies_never_fight() -> N
 
 
 def test_alliances_can_be_switched_off() -> None:
-    peoples = tuple(make_people(f"p{i}", diplomacy=0.9) for i in range(5))
+    peoples = tuple(
+        make_people(f"p{i}", sociability=0.9, mercantilism=0.9, honor=0.9) for i in range(5)
+    )
     ctx = make_ctx(
         width=60, height=40, target=60, peoples=peoples, params=SimParams(alliance_chance=0.0)
     )
@@ -537,7 +567,12 @@ def test_alliances_can_be_switched_off() -> None:
 
 def test_alliances_make_wars_between_the_same_peoples_less_likely_than_a_hostile_world() -> None:
     def own_wars(alliance_chance: float) -> float:
-        peoples = tuple(make_people(f"p{i}", diplomacy=0.8, aggression=0.8) for i in range(6))
+        peoples = tuple(
+            make_people(
+                f"p{i}", sociability=0.8, mercantilism=0.8, honor=0.8, belligerence=0.8, martial=0.8
+            )
+            for i in range(6)
+        )
         ctx = make_ctx(
             width=60,
             height=40,
@@ -554,3 +589,50 @@ def test_alliances_make_wars_between_the_same_peoples_less_likely_than_a_hostile
         return total / 8
 
     assert own_wars(1.0) < own_wars(0.0)
+
+
+# ---- honor: the only axis behind betrayal and allies answering calls ------------------------
+
+
+def betrayal_rate(**traits: float) -> float:
+    ctx = make_ctx(
+        width=30,
+        height=10,
+        target=40,
+        peoples=(make_people("a", **traits), make_people("b")),
+        params=SimParams(betrayal_chance=1.0),
+    )
+    a, b = neighbours_pair(ctx)
+    hits = 0
+    for seed in range(600):
+        engine = engine_for(ctx, seed)
+        found(engine.state, a=a, b=b)
+        engine.state.apply(make_event(K.ALLIANCE, ("a", "b"), time=1.0))
+        hits += engine._try_betrayal("a", 2.0, True, False)  # pyright: ignore[reportPrivateUsage]
+    return hits / 600
+
+
+def test_low_honor_betrays_more_often_and_full_honor_never_does() -> None:
+    assert betrayal_rate(honor=1.0) == 0.0
+    assert betrayal_rate(honor=0.0) > betrayal_rate(honor=0.5) + 0.1
+
+
+def test_betrayal_ignores_every_axis_but_honor() -> None:
+    others = [f for f in TRAIT_FIELDS if f != "honor"]
+    low = betrayal_rate(honor=0.5, **dict.fromkeys(others, 0.0))
+    high = betrayal_rate(honor=0.5, **dict.fromkeys(others, 1.0))
+    assert low == high
+
+
+def intervention_rate(honor: float) -> float:
+    joined = 0
+    for seed in range(600):
+        engine, _ = war_setup(0.5, seed)
+        engine.ctx.peoples["c"] = make_people("c", honor=honor)
+        engine._declare("a", "b", 2.0, None)  # pyright: ignore[reportPrivateUsage]
+        joined += any(e.payload.get("intervention") for e in engine.events)
+    return joined / 600
+
+
+def test_honourable_allies_answer_the_call_more_often() -> None:
+    assert intervention_rate(1.0) > intervention_rate(0.0) + 0.25  # 0.75 vs 0.25

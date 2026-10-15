@@ -293,7 +293,7 @@ def test_peoples_lifecycle(client: TestClient) -> None:
     make(client)
     added = client.post(
         "/api/projects/aldoria/peoples",
-        json={"id": "ash", "name": "Ash Clans", "aggression": 0.9, "color": "#aa3322"},
+        json={"id": "ash", "name": "Ash Clans", "belligerence": 0.9, "color": "#aa3322"},
     )
     assert added.status_code == 201
     assert [p["id"] for p in added.json()["peoples"]] == ["ash"]
@@ -303,7 +303,7 @@ def test_peoples_lifecycle(client: TestClient) -> None:
     )
     assert (
         client.post(
-            "/api/projects/aldoria/peoples", json={"id": "x", "name": "X", "aggression": 3}
+            "/api/projects/aldoria/peoples", json={"id": "x", "name": "X", "belligerence": 3}
         ).status_code
         == 400
     )
@@ -313,17 +313,16 @@ def test_peoples_lifecycle(client: TestClient) -> None:
     )
 
     patched = client.patch(
-        "/api/projects/aldoria/peoples/ash", json={"diplomacy": 0.2, "name": "Ash Folk"}
+        "/api/projects/aldoria/peoples/ash", json={"honor": 0.2, "name": "Ash Folk"}
     )
     assert patched.status_code == 200
     ash = patched.json()["peoples"][0]
-    assert (ash["diplomacy"], ash["name"], ash["aggression"]) == (0.2, "Ash Folk", 0.9)
+    assert (ash["honor"], ash["name"], ash["belligerence"]) == (0.2, "Ash Folk", 0.9)
+    assert ash["temperament"]  # derived label, never stored
     assert (
         client.patch("/api/projects/aldoria/peoples/ash", json={"id": "other"}).status_code == 400
     )
-    assert (
-        client.patch("/api/projects/aldoria/peoples/ash", json={"diplomacy": 7}).status_code == 400
-    )
+    assert client.patch("/api/projects/aldoria/peoples/ash", json={"honor": 7}).status_code == 400
     assert (
         client.patch("/api/projects/aldoria/peoples/ghost", json={"name": "G"}).status_code == 400
     )

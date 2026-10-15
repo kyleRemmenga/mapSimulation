@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeWarning, formatYear, hexToRgb, kindsFor, mix, simplifyPoints, slugify, undoStamp,
+  decodeRle, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -527,18 +527,14 @@ function renderPeoples() {
         " ",
         h("button", { className: "small", type: "button", onclick: () => beginHomeland(p.id) }, "Homeland"),
       ),
-      h("span", { className: "stats" }, status + (p.home_region !== null ? ` · homeland: ${S.regions.regions[p.home_region]?.name ?? p.home_region}` : "")),
+      h("span", { className: "stats" }, `${p.temperament} · ${status}` + (p.home_region !== null ? ` · homeland: ${S.regions.regions[p.home_region]?.name ?? p.home_region}` : "")),
     );
     return row;
   });
   const add = h("form", { id: "add-people", onsubmit: (event) => { event.preventDefault(); addPeople(new FormData(event.target)); } },
     h("h3", {}, "Add a people"),
     h("label", {}, "Name", h("input", { name: "name", required: true, maxlength: 80, autocomplete: "off" })),
-    h("div", { className: "traits" },
-      ...["aggression", "expansionism", "diplomacy"].flatMap((trait) => [
-        h("label", { for: `add-${trait}` }, trait[0].toUpperCase() + trait.slice(1)),
-        h("input", { id: `add-${trait}`, type: "range", min: 0, max: 1, step: 0.05, name: trait, value: 0.5 }),
-      ])),
+    traitSliders("add", () => 0.5),
     h("div", { className: "buttons left" }, h("button", { type: "submit" }, "Add people")),
   );
   const fill = h("form", { onsubmit: (event) => { event.preventDefault(); fillPeoples(Number(new FormData(event.target).get("count"))); } },
@@ -565,8 +561,7 @@ async function addPeople(form) {
     method: "POST",
     json: {
       id, name, color: palette[S.summary.peoples.length % palette.length],
-      aggression: Number(form.get("aggression")), expansionism: Number(form.get("expansionism")),
-      diplomacy: Number(form.get("diplomacy")),
+      ...readTraits(form),
     },
   }, `Added ${name}.`);
 }
@@ -582,13 +577,25 @@ function beginHomeland(id) {
   toast("Click a region on the map.");
 }
 
+/** One slider per personality axis, grouped, each with a hint and its current value. */
+function traitSliders(prefix, valueOf) {
+  return h("div", { className: "trait-groups" }, TRAIT_GROUPS.map((group) =>
+    h("fieldset", { className: "trait-group" },
+      h("legend", {}, group.title),
+      group.traits.map(({ key, label, hint }) => {
+        const input = h("input", { id: `${prefix}-${key}`, type: "range", min: 0, max: 1, step: 0.05, name: key, value: valueOf(key), title: hint });
+        const shown = h("span", { className: "trait-value" }, String(valueOf(key)));
+        input.addEventListener("input", () => { shown.textContent = input.value; });
+        return h("div", { className: "trait-row", title: hint }, h("label", { for: `${prefix}-${key}` }, label), input, shown);
+      }))));
+}
+
 function editPeople(id) {
   const p = peopleById().get(id);
   const dialog = $("#edit-dialog");
   const name = h("input", { name: "name", value: p.name, maxlength: 80, required: true });
   const color = h("input", { name: "color", type: "color", value: p.color });
-  const traits = ["aggression", "expansionism", "diplomacy"].map((t) =>
-    h("label", {}, `${t[0].toUpperCase()}${t.slice(1)} (${p[t]})`, h("input", { type: "range", min: 0, max: 1, step: 0.05, name: t, value: p[t] })));
+  const traits = traitSliders("edit", (key) => p[key]);
   const form = h("form", { method: "dialog" },
     h("h2", {}, "Edit people"),
     h("label", {}, "Name", name),
@@ -614,8 +621,7 @@ function editPeople(id) {
       method: "PATCH",
       json: {
         name: String(data.get("name")).trim(), color: data.get("color"),
-        aggression: Number(data.get("aggression")), expansionism: Number(data.get("expansionism")),
-        diplomacy: Number(data.get("diplomacy")),
+        ...readTraits(data),
       },
     }, "Saved.");
   }, { once: true });

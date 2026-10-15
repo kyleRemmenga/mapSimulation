@@ -103,8 +103,12 @@ _DISASTER_PHRASES = {
 MAX_STEPS = 500_000  # scheduled occurrences one run may process (a typical 1,000-year world: ~3k)
 DEFAULT_TIME_BUDGET = 30.0  # seconds one run may take before it is refused
 _MAX_ALLIES = 3  # no people holds more alliances than this, which keeps blocs from swallowing all
-_SEA_SETTLER_BASE = 0.3  # even a non-expansionist people sails at this share of the chance
-_DIPLOMACY_DAMPING = 0.8  # max share of war chance a perfectly diplomatic people forgoes
+_SEA_SETTLER_BASE = (
+    0.3  # even a landlocked-minded (seafaring 0) people sails at this share of the chance
+)
+# Trait scales: a middling people (every trait 0.5) behaves like the old three-trait average.
+_WAR_SCALE = 0.5  # belligerence -> share of SimParams.war_chance
+_BETRAYAL_SCALE = 0.5  # (1 - honor) -> share of SimParams.betrayal_chance
 _OVERWHELMING = 0.99  # win probability above which a victor may annihilate a people's last land
 _WAR_LOSER_CASUALTIES = (0.2, 0.5)
 _WAR_WINNER_CASUALTIES = (0.05, 0.25)
@@ -500,7 +504,7 @@ class _Engine:
 
     def _schedule_action(self, pid: str, now: float) -> None:
         people = self.ctx.peoples[pid]
-        pace = _MIN_ACTION_RATE + 0.5 * (people.expansionism + people.aggression)
+        pace = _MIN_ACTION_RATE + people.ambition
         wait = self.rng.expovariate(pace / self.ctx.params.action_interval)
         self._push(now + wait, "act", people=pid)
 
@@ -521,7 +525,7 @@ class _Engine:
         crowded = pressure >= params.expansion_threshold
         free = self._free_neighbors(pid, time)
 
-        if free and crowded and self.rng.random() < 0.2 + 0.7 * people.expansionism:
+        if free and crowded and self.rng.random() < 0.2 + 0.7 * people.ambition:
             region = self.rng.choices(free, weights=[self.ctx.capacity[r] for r in free])[0]
             self._emit(
                 time,
@@ -542,9 +546,7 @@ class _Engine:
         ):
             return
 
-        war_odds = (
-            params.war_chance * people.aggression * (1.0 - _DIPLOMACY_DAMPING * people.diplomacy)
-        )
+        war_odds = params.war_chance * _WAR_SCALE * people.belligerence
         if (crowded or not free) and self.rng.random() < war_odds:
             self._maybe_declare_war(pid, time)
 
@@ -559,7 +561,7 @@ class _Engine:
             return False
         people = self.ctx.peoples[pid]
         chance = self.ctx.params.sea_settlement_chance * (
-            _SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.expansionism
+            _SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.seafaring
         )
         if self.rng.random() >= chance:
             return False
@@ -655,9 +657,9 @@ class _Engine:
             weights.append(3.0 if fights_a_neighbour else 1.0)
         if not options:
             return False
-        mine = self.ctx.peoples[pid].diplomacy
+        mine = self.ctx.peoples[pid].sociability
         target = self.rng.choices(options, weights=weights)[0]
-        theirs = self.ctx.peoples[target].diplomacy
+        theirs = self.ctx.peoples[target].sociability
         if self.rng.random() >= params.alliance_chance * (mine + theirs) / 2.0:
             return False
         self._emit(
@@ -702,8 +704,8 @@ class _Engine:
         if not options:
             return False
         target = self.rng.choices(options, weights=weights)[0]
-        mine = self.ctx.peoples[pid].diplomacy
-        theirs = self.ctx.peoples[target].diplomacy
+        mine = self.ctx.peoples[pid].mercantilism
+        theirs = self.ctx.peoples[target].mercantilism
         if self.rng.random() >= params.trade_chance * (mine + theirs) / 2.0:
             return False
         self._emit(
@@ -740,7 +742,7 @@ class _Engine:
         if not crowded or has_free_land:
             return False
         people = self.ctx.peoples[pid]
-        odds = self.ctx.params.betrayal_chance * people.aggression * (1.0 - people.diplomacy)
+        odds = self.ctx.params.betrayal_chance * _BETRAYAL_SCALE * (1.0 - people.honor)
         by_land, by_sea = self._contacts(pid)
         victims = [a for a in self.state.allies_of(pid) if a in by_land | by_sea]
         if not victims or self.rng.random() >= odds:
@@ -766,7 +768,8 @@ class _Engine:
                     or key in self.state.alliances  # allied to both sides: stays neutral
                 ):
                     continue
-                if self.rng.random() < chance:
+                # a dishonourable ally is a poor friend: honor scales the call by 0.5x to 1.5x
+                if self.rng.random() < min(1.0, chance * (0.5 + self.ctx.peoples[ally].honor)):
                     self._declare(
                         ally,
                         enemy,
@@ -824,7 +827,7 @@ class _Engine:
 
     def _strength(self, pid: str, time: float, *, defending: bool) -> float:
         people: People = self.ctx.peoples[pid]
-        base = self.state.population_at(pid, time) * (0.6 + 0.8 * people.aggression)
+        base = self.state.population_at(pid, time) * (0.6 + 0.8 * people.martial)
         bonus = self.ctx.params.defender_bonus if defending else 1.0
         return max(base * bonus, 1e-9)
 

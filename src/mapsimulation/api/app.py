@@ -57,6 +57,7 @@ from mapsimulation.mapgen import (
 )
 from mapsimulation.mapgrid import DEFAULT_MAX_DIMENSION, Terrain, TerrainGrid
 from mapsimulation.model import (
+    TRAIT_FIELDS,
     Event,
     EventKind,
     People,
@@ -69,6 +70,7 @@ from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
 from mapsimulation.sim.state import InvalidEventError, SimContext, replay
 from mapsimulation.stamps import MAX_POINTS, MAX_SIZE, MIN_SIZE, StampError, StampKind, stamp_cells
 from mapsimulation.storage import MAX_MAP_BYTES
+from mapsimulation.traits import temperament
 
 Slug = Annotated[str, PathParam(pattern=SLUG_PATTERN)]
 Mode = Literal["record", "resimulate"]
@@ -183,13 +185,20 @@ def terrain_payload(grid: TerrainGrid) -> dict[str, Any]:
     }
 
 
+def people_json(people: People) -> dict[str, Any]:
+    """A people as the UI sees it: its fields plus the derived temperament label."""
+    data: dict[str, Any] = dump(people, People)
+    data["temperament"] = temperament({f: data[f] for f in TRAIT_FIELDS})
+    return data
+
+
 def summary(slug: str, project: Project) -> dict[str, Any]:
     regions = project.region_map()
     return {
         "slug": slug,
         "name": project.config.name,
         "config": dump(project.config, ProjectConfig),
-        "peoples": [dump(p, People) for p in project.peoples],
+        "peoples": [people_json(p) for p in project.peoples],
         "event_count": len(project.events),
         "width": regions.width,
         "height": regions.height,
@@ -619,7 +628,7 @@ def create_app(
 
     @router.patch("/projects/{slug}/peoples/{people_id}")
     def patch_people(slug: Slug, people_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        allowed = {"name", "color", "aggression", "expansionism", "diplomacy"}
+        allowed = {"name", "color", *TRAIT_FIELDS}
         if set(body) - allowed:
             msg = f"editable fields: {sorted(allowed)}"
             raise ProjectError(msg)

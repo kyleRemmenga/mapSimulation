@@ -38,7 +38,7 @@ def make_project(**overrides: object) -> Project:
         ),
         "map_bytes": image_bytes(),
         "peoples": (
-            People(id="ash", name="Ash Clans", color="#aa3322", aggression=0.9, home_region=0),
+            People(id="ash", name="Ash Clans", color="#aa3322", belligerence=0.9, home_region=0),
             People(id="reed", name="Reed Folk", origin="generated"),
         ),
         "events": (
@@ -92,7 +92,7 @@ def test_layout_is_human_readable(tmp_path: Path) -> None:
     save_project(project, tmp_path)
     doc = read_doc(tmp_path)
     digest = hashlib.sha256(project.map_bytes).hexdigest()[:12]
-    assert doc["schema_version"] == 1
+    assert doc["schema_version"] == storage.SCHEMA_VERSION
     assert doc["map_file"] == f"map-{digest}.png"
     assert doc["config"]["terrain_overrides"] == [{"x": 8, "y": 2, "terrain": "mountain"}]
     assert doc["peoples"][0]["name"] == "Ash Clans"
@@ -243,7 +243,7 @@ def _duplicate_first_event(d: dict[str, Any]) -> None:
 
 
 BAD_DOCS: list[tuple[Mutator, str]] = [
-    (_set(schema_version=2), "newer version"),
+    (_set(schema_version=3), "newer version"),
     (_set(schema_version=0), "unsupported"),
     (_set(schema_version=True), "schema_version"),
     (_drop("schema_version"), "schema_version"),
@@ -251,8 +251,9 @@ BAD_DOCS: list[tuple[Mutator, str]] = [
     (_drop("map_file"), "map_file"),
     (_set(map_file="../../etc/passwd"), "map_file"),
     (_set(map_file="map-abc.png"), "map_file"),
-    (_set_in("peoples", 0, aggression=3), "aggression"),
-    (_set_in("peoples", 0, aggression="0.5"), "aggression"),
+    (_set_in("peoples", 0, belligerence=3), "belligerence"),
+    (_set_in("peoples", 0, belligerence="0.5"), "belligerence"),
+    (_set_in("peoples", 0, aggression=0.5), "aggression"),
     (_set_in("config", None, terrain_overrides=[{"x": 0, "y": 0, "terrain": "lava"}]), "terrain"),
     (_set_in("events", 0, kind="boom"), "kind"),
     (_set_in("events", 0, region=True), "region"),
@@ -401,7 +402,12 @@ def test_older_documents_are_migrated(tmp_path: Path, monkeypatch: pytest.Monkey
     write_doc(tmp_path, doc)
     with pytest.raises(ProjectError, match="unsupported"):
         load_project(tmp_path)
-    monkeypatch.setattr(storage, "_MIGRATIONS", {0: migrate_0_to_1})
+    monkeypatch.setattr(
+        storage,
+        "_MIGRATIONS",
+        {**storage._MIGRATIONS, 0: migrate_0_to_1},  # pyright: ignore[reportPrivateUsage]
+    )
+    # (the v1 -> v2 trait migration runs after the test's own 0 -> 1 step)
     assert load_project(tmp_path) == project
 
 
@@ -461,3 +467,41 @@ def test_validate_references_rejects_out_of_range_ids() -> None:
 def test_undecodable_map_is_a_project_error() -> None:
     with pytest.raises(ProjectError, match="could not decode"):
         make_project(map_bytes=b"junk").terrain_grid()
+
+
+# ---- schema migration ---------------------------------------------------------------------
+
+
+def test_a_version_1_project_is_migrated_to_the_seven_axes(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 1
+    for person in doc["peoples"]:
+        for axis in ("belligerence", "martial", "ambition", "seafaring"):
+            person.pop(axis)
+        for axis in ("sociability", "mercantilism", "honor"):
+            person.pop(axis)
+        person.update(aggression=0.9, expansionism=0.2, diplomacy=0.7)
+    write_doc(tmp_path, doc)
+
+    loaded = load_project(tmp_path)
+
+    assert loaded.peoples[0].belligerence == loaded.peoples[0].martial == 0.9
+    assert loaded.peoples[0].ambition == loaded.peoples[0].seafaring == 0.2
+    assert loaded.peoples[0].sociability == 0.7
+    assert loaded.peoples[0].mercantilism == loaded.peoples[0].honor == 0.7
+    assert loaded.events == make_project().events  # history is never rewritten
+    save_project(loaded, tmp_path)  # and the upgraded project saves as the current version
+    assert read_doc(tmp_path)["schema_version"] == storage.SCHEMA_VERSION
+    assert load_project(tmp_path) == loaded
+
+
+@pytest.mark.parametrize("peoples", [None, 5, "x", {"a": 1}, [None], [3]])
+def test_malformed_peoples_in_an_old_file_fail_cleanly(tmp_path: Path, peoples: object) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 1
+    doc["peoples"] = peoples
+    write_doc(tmp_path, doc)
+    with pytest.raises(ProjectError):
+        load_project(tmp_path)

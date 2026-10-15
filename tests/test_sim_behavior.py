@@ -5,7 +5,7 @@ import statistics
 
 import pytest
 
-from mapsimulation.model import Event, SimParams
+from mapsimulation.model import TRAIT_FIELDS, Event, SimParams
 from mapsimulation.model import EventKind as K
 from mapsimulation.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
 from mapsimulation.sim.setup import assign_homes
@@ -21,7 +21,8 @@ def duel(
     seed: int,
     *,
     params: SimParams | None = None,
-    attacker_aggression: float = 0.5,
+    attacker_martial: float = 0.5,
+    attacker_belligerence: float = 0.5,
     regions_each: int = 2,
 ) -> dict[str, object]:
     """Resolve one war between two bordering peoples; return the war_ended payload."""
@@ -30,7 +31,8 @@ def duel(
         defender_pop,
         seed,
         params=params,
-        attacker_aggression=attacker_aggression,
+        attacker_martial=attacker_martial,
+        attacker_belligerence=attacker_belligerence,
         regions_each=regions_each,
     )
     return dict(next(e for e in events if e.kind == K.WAR_ENDED).payload)
@@ -42,12 +44,13 @@ def duel_events(
     seed: int,
     *,
     params: SimParams | None = None,
-    attacker_aggression: float = 0.5,
+    attacker_martial: float = 0.5,
+    attacker_belligerence: float = 0.5,
     regions_each: int = 2,
 ) -> list[Event]:
     """Resolve one war between two bordering peoples of the given populations."""
-    a = make_people("a", aggression=attacker_aggression)
-    b = make_people("b", aggression=0.5)
+    a = make_people("a", belligerence=attacker_belligerence, martial=attacker_martial)
+    b = make_people("b", belligerence=0.5, martial=0.5)
     # a strip of regions, so the two sides' holdings meet at one border
     ctx = make_ctx(width=120, height=4, target=32, peoples=(a, b), params=params)
     strip = sorted(ctx.regions.regions, key=lambda r: r.centroid[0])
@@ -94,10 +97,10 @@ def test_a_bigger_defender_bonus_helps_defenders() -> None:
     assert high < low - 0.15
 
 
-def test_aggression_adds_strength() -> None:
-    meek = attacker_win_rate(500, 500, attacker_aggression=0.0)
-    fierce = attacker_win_rate(500, 500, attacker_aggression=1.0)
-    assert fierce > meek + 0.3
+def test_martial_skill_adds_strength() -> None:
+    meek = attacker_win_rate(500, 500, attacker_martial=0.0)
+    skilled = attacker_win_rate(500, 500, attacker_martial=1.0)
+    assert skilled > meek + 0.3
 
 
 def test_stalemate_rate_matches_the_parameter() -> None:
@@ -135,18 +138,39 @@ def test_overwhelming_victors_take_more_land_than_narrow_ones() -> None:
     assert mean_taken(5000) >= mean_taken(500)
 
 
-def expansions(expansionism: float, seeds: range, years: float = 150.0) -> float:
+def test_belligerence_adds_no_strength() -> None:
+    """Eagerness to start wars is not skill at winning them."""
+    calm = attacker_win_rate(500, 500, attacker_belligerence=0.0)
+    fierce = attacker_win_rate(500, 500, attacker_belligerence=1.0)
+    assert abs(fierce - calm) < 0.12
+
+
+def expansions(
+    ambition: float, seeds: range, years: float = 150.0, seafaring: float = 0.5
+) -> float:
     counts: list[int] = []
     for seed in seeds:
-        ctx = make_ctx(width=30, height=20, peoples=(make_people("a", expansionism=expansionism),))
+        ctx = make_ctx(
+            width=30,
+            height=20,
+            peoples=(make_people("a", ambition=ambition, seafaring=seafaring),),
+        )
         homes = assign_homes(tuple(ctx.peoples.values()), ctx, random.Random(seed))
         result = simulate(ctx, homes, rng=random.Random(seed), start=0.0, end=years)
         counts.append(sum(e.kind == K.EXPANSION for e in result.events))
     return statistics.mean(counts)
 
 
-def test_expansionist_peoples_grow_faster() -> None:
+def test_ambitious_peoples_grow_faster() -> None:
     assert expansions(1.0, range(20)) > 1.5 * expansions(0.0, range(20))
+
+
+def test_seafaring_does_not_change_expansion_over_land() -> None:
+    sailors, landlubbers = (
+        expansions(0.7, range(20), seafaring=1.0),
+        expansions(0.7, range(20), seafaring=0.0),
+    )
+    assert sailors == landlubbers  # same seeds, and no water to sail across
 
 
 def wars(ctx: SimContext, seeds: range, years: float) -> list[int]:
@@ -158,23 +182,22 @@ def wars(ctx: SimContext, seeds: range, years: float) -> list[int]:
     return counts
 
 
-def test_aggression_drives_war_frequency() -> None:
-    def mean_wars(aggression: float) -> float:
-        peoples = tuple(make_people(f"p{i}", aggression=aggression) for i in range(4))
-        ctx = make_ctx(width=30, height=20, target=40, peoples=peoples)
-        return statistics.mean(wars(ctx, range(10), 600.0))
+def mean_wars(**traits: float) -> float:
+    peoples = tuple(make_people(f"p{i}", **traits) for i in range(4))
+    ctx = make_ctx(width=30, height=20, target=40, peoples=peoples)
+    return statistics.mean(wars(ctx, range(10), 600.0))
 
-    calm, fierce = mean_wars(0.2), mean_wars(0.9)
+
+def test_belligerence_drives_war_frequency() -> None:
+    calm, fierce = mean_wars(belligerence=0.2), mean_wars(belligerence=0.9)
     assert fierce > 2 * calm
 
 
-def test_diplomacy_reduces_war() -> None:
-    def mean_wars(diplomacy: float) -> float:
-        peoples = tuple(make_people(f"p{i}", aggression=0.9, diplomacy=diplomacy) for i in range(4))
-        ctx = make_ctx(width=30, height=20, target=40, peoples=peoples)
-        return statistics.mean(wars(ctx, range(10), 600.0))
-
-    assert mean_wars(1.0) < mean_wars(0.0)
+def test_martial_skill_does_not_start_wars() -> None:
+    """Skill at fighting is not the wish to fight: it leaves how often wars begin alone."""
+    untrained, veteran = mean_wars(martial=0.0), mean_wars(martial=1.0)
+    assert veteran < 1.6 * untrained
+    assert untrained < 1.6 * veteran
 
 
 def test_weaker_neighbors_are_targeted_more_often() -> None:
@@ -182,7 +205,11 @@ def test_weaker_neighbors_are_targeted_more_often() -> None:
     big_targets = 0
     small_targets = 0
     for seed in range(TRIALS):
-        peoples = (make_people("a", aggression=1.0), make_people("big"), make_people("small"))
+        peoples = (
+            make_people("a", belligerence=1.0, martial=1.0),
+            make_people("big"),
+            make_people("small"),
+        )
         ctx = make_ctx(width=24, height=12, target=24, peoples=peoples)
         engine = _Engine(ctx, random.Random(seed), 0.0, 100.0)
         engine.state.apply(make_event(K.FOUNDING, ("a",), region=0, population=500))
@@ -199,25 +226,33 @@ def test_weaker_neighbors_are_targeted_more_often() -> None:
 
 def test_default_parameters_give_a_war_every_so_often_not_constantly() -> None:
     """Calibration guard: ~5 peoples on a mid-size map over 1000 years."""
-    peoples = tuple(make_people(f"p{i}", aggression=0.5) for i in range(5))
+    peoples = tuple(make_people(f"p{i}", belligerence=0.5, martial=0.5) for i in range(5))
     ctx = make_ctx(width=40, height=30, target=50, peoples=peoples)
     per_century = [c / 10 for c in wars(ctx, range(10), 1000.0)]
     mean = statistics.mean(per_century)
     assert 0.3 <= mean <= 3.0, f"{mean:.2f} wars per century"
 
 
-def test_action_pace_scales_with_traits() -> None:
-    def decisions(expansionism: float, aggression: float) -> int:
-        ctx = make_ctx(
-            peoples=(make_people("a", expansionism=expansionism, aggression=aggression),)
-        )
-        engine = _Engine(ctx, random.Random(0), 0.0, 1.0)
-        engine.state.apply(make_event(K.FOUNDING, ("a",), region=0, population=50))
-        for _ in range(2000):
-            engine._schedule_action("a", 0.0)  # pyright: ignore[reportPrivateUsage]
-        return sum(1 for item in engine.queue if item.time < 8.0)
+def pace_decisions(**traits: float) -> int:
+    ctx = make_ctx(peoples=(make_people("a", **traits),))
+    engine = _Engine(ctx, random.Random(0), 0.0, 1.0)
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=0, population=50))
+    for _ in range(2000):
+        engine._schedule_action("a", 0.0)  # pyright: ignore[reportPrivateUsage]
+    return sum(1 for item in engine.queue if item.time < 8.0)
 
-    assert decisions(1.0, 1.0) > 1.8 * decisions(0.0, 0.0)  # 1.5x vs 0.5x rate => ~3x
+
+def test_ambition_sets_the_pace_of_decisions() -> None:
+    def pace(ambition: float) -> int:  # every other axis is held at the opposite value
+        others = {f: 1.0 - ambition for f in TRAIT_FIELDS if f != "ambition"}
+        return pace_decisions(ambition=ambition, **others)
+
+    assert pace(1.0) > 1.8 * pace(0.0)  # 1.5x vs 0.5x rate => ~3x
+
+
+@pytest.mark.parametrize("axis", [f for f in TRAIT_FIELDS if f != "ambition"])
+def test_no_other_axis_changes_the_pace_of_decisions(axis: str) -> None:
+    assert pace_decisions(**{axis: 0.0}) == pace_decisions(**{axis: 1.0})
 
 
 @pytest.mark.parametrize("seed", range(3))

@@ -145,3 +145,26 @@ export function correctionCount(saved, paint) {
   for (const key of paint.keys()) keys.add(key);
   return keys.size;
 }
+
+/** The personality axes, grouped for display. Keys match `TRAIT_FIELDS` in model.py. */
+export const TRAIT_GROUPS = [
+  { title: "Conflict", traits: [
+    { key: "belligerence", label: "Belligerence", hint: "How readily it starts wars" },
+    { key: "martial", label: "Martial skill", hint: "How well it fights, attacking or defending" },
+  ] },
+  { title: "Growth", traits: [
+    { key: "ambition", label: "Ambition", hint: "Hunger for new land, and how often it acts" },
+    { key: "seafaring", label: "Seafaring", hint: "Willingness to settle across the water" },
+  ] },
+  { title: "Diplomacy", traits: [
+    { key: "sociability", label: "Sociability", hint: "Forming alliances" },
+    { key: "mercantilism", label: "Mercantilism", hint: "Opening trade routes" },
+    { key: "honor", label: "Honor", hint: "Keeping treaties and answering allies' calls" },
+  ] },
+];
+export const TRAIT_KEYS = TRAIT_GROUPS.flatMap((g) => g.traits.map((t) => t.key));
+
+/** Read every trait from a FormData-like object (`get(name)`) into {key: number}. */
+export function readTraits(data) {
+  return Object.fromEntries(TRAIT_KEYS.map((key) => [key, Number(data.get(key))]));
+}

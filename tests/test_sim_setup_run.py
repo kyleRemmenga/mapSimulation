@@ -7,7 +7,7 @@ from PIL import Image
 
 from mapsimulation.history import homelands, people_log
 from mapsimulation.mapgrid import DEFAULT_PALETTE, Terrain
-from mapsimulation.model import EventKind, People, ProjectConfig, SimParams
+from mapsimulation.model import TRAIT_FIELDS, EventKind, People, ProjectConfig, SimParams
 from mapsimulation.project import Project, ProjectError
 from mapsimulation.sim.run import fill_peoples, simulate_project
 from mapsimulation.sim.setup import assign_homes, generate_peoples
@@ -92,7 +92,7 @@ def test_generated_peoples_are_unique_valid_and_deterministic() -> None:
     assert len({p.id for p in (*existing, *made)}) == 31
     assert len({p.name for p in made}) == 30
     assert all(p.origin == "generated" for p in made)
-    assert all(0.1 <= p.aggression <= 0.9 for p in made)
+    assert all(0.0 <= getattr(p, f) <= 1.0 for p in made for f in TRAIT_FIELDS)
     assert len({p.color for p in made}) == 30
     assert made == generate_peoples(30, existing, random.Random(4))
 

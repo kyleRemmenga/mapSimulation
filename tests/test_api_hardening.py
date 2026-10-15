@@ -258,7 +258,7 @@ HOSTILE = [
     b'{"corrections": [{"x": "ZZMARKERZZ"}]}',
     b'{"id": "a b", "name": "n"}',
     b'{"id": "ok", "name": "n", "home_region": "ZZMARKERZZ"}',
-    b'{"id": "ok", "name": "n", "aggression": NaN}',
+    b'{"id": "ok", "name": "n", "belligerence": NaN}',
     b'{"name": "x\\u0000y"}',
     b'{"payload": {"a": [' + b"1," * 120_000 + b'1]}, "time": 1, "kind": "note"}',
 ]
