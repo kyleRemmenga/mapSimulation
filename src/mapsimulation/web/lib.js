@@ -99,3 +99,49 @@ export function kindsFor(categoryIds) {
   const chosen = new Set(categoryIds);
   return EVENT_CATEGORIES.filter((c) => chosen.has(c.id)).flatMap((c) => c.kinds);
 }
+
+/** Largest number of saved terrain corrections the server accepts. */
+export const MAX_CORRECTIONS = 200000;
+
+/** Thin a dragged path to at most `max` points: drops repeats, keeps both ends, spreads the rest evenly. */
+export function simplifyPoints(points, max) {
+  const out = [];
+  for (const p of points) {
+    const last = out[out.length - 1];
+    if (!last || last.x !== p.x || last.y !== p.y) out.push(p);
+  }
+  if (out.length <= max) return out;
+  const thinned = [];
+  for (let i = 0; i < max; i++) thinned.push(out[Math.round((i * (out.length - 1)) / (max - 1))]);
+  return thinned;
+}
+
+/**
+ * Add stamp cells ({x, y, terrain}) to a pending-paint Map ("x,y" -> terrain name).
+ * Returns an undo record for `undoStamp`.
+ */
+export function applyStamp(paint, cells) {
+  const previous = [];
+  for (const { x, y, terrain } of cells) {
+    const key = `${x},${y}`;
+    previous.push([key, paint.get(key)]);
+    paint.set(key, terrain);
+  }
+  return previous;
+}
+
+/** Reverse one `applyStamp` (later stamps must be undone first). */
+export function undoStamp(paint, previous) {
+  for (let i = previous.length - 1; i >= 0; i--) {
+    const [key, before] = previous[i];
+    if (before === undefined) paint.delete(key);
+    else paint.set(key, before);
+  }
+}
+
+/** How many corrections would be saved if the pending paint were applied on top of the saved ones. */
+export function correctionCount(saved, paint) {
+  const keys = new Set(saved.map((o) => `${o.x},${o.y}`));
+  for (const key of paint.keys()) keys.add(key);
+  return keys.size;
+}

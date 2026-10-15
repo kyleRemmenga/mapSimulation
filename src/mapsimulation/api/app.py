@@ -47,7 +47,15 @@ from mapsimulation.edit import (
     warnings_in,
 )
 from mapsimulation.history import export_markdown, people_log, render_events, touches_region
-from mapsimulation.mapgrid import Terrain
+from mapsimulation.mapgen import (
+    DEFAULT_DIMENSION,
+    MAX_DIMENSION,
+    MIN_DIMENSION,
+    Template,
+    generate_terrain,
+    grid_to_png,
+)
+from mapsimulation.mapgrid import DEFAULT_MAX_DIMENSION, Terrain, TerrainGrid
 from mapsimulation.model import (
     Event,
     EventKind,
@@ -59,6 +67,7 @@ from mapsimulation.model import (
 from mapsimulation.project import EventNotFoundError, Project, ProjectError, short_error
 from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
 from mapsimulation.sim.state import InvalidEventError, SimContext, replay
+from mapsimulation.stamps import MAX_POINTS, MAX_SIZE, MIN_SIZE, StampError, StampKind, stamp_cells
 from mapsimulation.storage import MAX_MAP_BYTES
 
 Slug = Annotated[str, PathParam(pattern=SLUG_PATTERN)]
@@ -90,6 +99,24 @@ MEDIA_TYPES = {
 class Corrections(BaseModel):
     corrections: list[dict[str, Any]]
     discard_history: bool = False
+
+
+Seed = Annotated[int, Field(ge=0, lt=2**63)]
+Dimension = Annotated[int, Field(ge=MIN_DIMENSION, le=MAX_DIMENSION)]
+
+
+class TemplateBody(BaseModel):
+    template: Template
+    width: Dimension = DEFAULT_DIMENSION
+    height: Dimension = DEFAULT_DIMENSION
+    seed: Seed = 0
+
+
+class StampBody(BaseModel):
+    kind: StampKind
+    points: Annotated[list[tuple[int, int]], Field(min_length=1, max_length=MAX_POINTS)]
+    size: Annotated[int, Field(ge=MIN_SIZE, le=MAX_SIZE)]
+    seed: Seed = 0
 
 
 class ConfigBody(BaseModel):
@@ -144,6 +171,16 @@ def dump(value: object, kind: type[Any]) -> Any:
 def _short(exc: ValidationError) -> str:
     errors = exc.errors(include_input=False, include_url=False, include_context=False)
     return "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in errors[:4])
+
+
+def terrain_payload(grid: TerrainGrid) -> dict[str, Any]:
+    rows = ["".join(TERRAIN_CHARS[Terrain(int(v))] for v in row) for row in grid.cells]
+    return {
+        "width": grid.width,
+        "height": grid.height,
+        "legend": {c: t.name.lower() for t, c in TERRAIN_CHARS.items()},
+        "rows": rows,
+    }
 
 
 def summary(slug: str, project: Project) -> dict[str, Any]:
@@ -374,7 +411,7 @@ def create_app(
         # other ValueError might contain anything, so it gets a generic message.
         if isinstance(exc, ValidationError):
             return reply(400, _short(exc))
-        if isinstance(exc, InvalidEventError):
+        if isinstance(exc, InvalidEventError | StampError):
             return reply(400, str(exc))
         return reply(400, "the request could not be processed")
 
@@ -421,21 +458,42 @@ def create_app(
     def create_project(
         slug: Annotated[str, Form(pattern=SLUG_PATTERN)],
         name: Annotated[str, Form()],
-        map: Annotated[UploadFile, File()],
-        seed: Annotated[int, Form()] = 0,
+        map: Annotated[UploadFile | None, File()] = None,
+        template: Annotated[Template | None, Form()] = None,
+        width: Annotated[Dimension, Form()] = DEFAULT_DIMENSION,
+        height: Annotated[Dimension, Form()] = DEFAULT_DIMENSION,
+        map_seed: Annotated[Seed | None, Form()] = None,
+        seed: Annotated[Seed, Form()] = 0,
         target_cells_per_region: Annotated[int, Form()] = 64,
     ) -> dict[str, Any]:
+        if (map is None) == (template is None):
+            msg = "give either a map image or a template, not both and not neither"
+            raise ProjectError(msg)
         if store.exists(slug):  # cheap check first: a duplicate must not cost an image decode
             msg = f"a project named {slug!r} already exists"
             raise ExistsError(msg)
-        data = map.file.read(MAX_MAP_BYTES + 1)
-        if len(data) > MAX_MAP_BYTES:
-            # a JSONResponse is a valid reply; the annotation only describes the success body
-            return reply(413, "map image is too large")  # type: ignore[return-value]
-        config = parse(
-            ProjectConfig,
-            {"name": name, "seed": seed, "target_cells_per_region": target_cells_per_region},
-        )
+        fields: dict[str, Any] = {
+            "name": name,
+            "seed": seed,
+            "target_cells_per_region": target_cells_per_region,
+        }
+        config = parse(ProjectConfig, fields)  # (validates the seed etc. before any real work)
+        if map is not None:
+            data = map.file.read(MAX_MAP_BYTES + 1)
+            if len(data) > MAX_MAP_BYTES:
+                # a JSONResponse is a valid reply; the annotation only describes the success body
+                return reply(413, "map image is too large")  # type: ignore[return-value]
+        elif template is not None:
+            with store.heavy():
+                data = grid_to_png(
+                    generate_terrain(
+                        template, width, height, seed if map_seed is None else map_seed
+                    )
+                )
+            # the generated grid is one cell per pixel; keep it from being downscaled
+            config = replace(config, max_dimension=max(DEFAULT_MAX_DIMENSION, width, height))
+        else:
+            raise AssertionError  # unreachable: exactly one source was checked above
         project = Project(config=config, map_bytes=data)
         with store.heavy():
             project.terrain_grid()  # decodes and validates the image (ProjectError -> 400)
@@ -466,13 +524,25 @@ def create_app(
 
     @router.get("/projects/{slug}/terrain")
     def get_terrain(slug: Slug) -> dict[str, Any]:
-        grid = store.load(slug).terrain_grid()
-        rows = ["".join(TERRAIN_CHARS[Terrain(int(v))] for v in row) for row in grid.cells]
+        return terrain_payload(store.load(slug).terrain_grid())
+
+    @router.post("/map-templates/preview")
+    def preview_template(body: TemplateBody) -> dict[str, Any]:
+        with store.heavy():
+            return terrain_payload(
+                generate_terrain(body.template, body.width, body.height, body.seed)
+            )
+
+    @router.post("/projects/{slug}/terrain-stamp")
+    def preview_stamp(slug: Slug, body: StampBody) -> dict[str, Any]:
+        """Cells a stamp would change; read-only, nothing is saved until corrections are applied."""
+        grid = store.load(slug).terrain_grid()  # (takes its own slot on a cache miss: never nest)
+        with store.heavy():
+            cells = stamp_cells(grid, body.kind, body.points, body.size, body.seed)
         return {
-            "width": grid.width,
-            "height": grid.height,
-            "legend": {c: t.name.lower() for t, c in TERRAIN_CHARS.items()},
-            "rows": rows,
+            "cells": [
+                {"x": x, "y": y, "terrain": t.name.lower()} for (x, y), t in sorted(cells.items())
+            ]
         }
 
     @router.put("/projects/{slug}/terrain-corrections")

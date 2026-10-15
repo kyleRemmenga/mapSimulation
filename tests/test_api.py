@@ -101,7 +101,7 @@ def test_bad_uploads_are_rejected(client: TestClient) -> None:
     )
     assert empty_name.status_code == 400
     missing = client.post("/api/projects", data={"slug": "x", "name": "X"})
-    assert missing.status_code == 422
+    assert missing.status_code == 400  # neither a map nor a template
 
 
 @pytest.mark.parametrize(

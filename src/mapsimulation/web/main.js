@@ -1,8 +1,8 @@
 // mapSimulation front end: no build step, no dependencies. All user-supplied text is inserted
 // with textContent (never innerHTML).
 import {
-  EVENT_CATEGORIES, TERRAIN_COLORS, borderMasks, cellAt, debounce, decodeRle, describeWarning, formatYear,
-  hexToRgb, kindsFor, mix, slugify,
+  EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
+  decodeRle, describeWarning, formatYear, hexToRgb, kindsFor, mix, simplifyPoints, slugify, undoStamp,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -73,6 +73,7 @@ const S = {
   slug: null, summary: null, terrain: null, regions: null, labels: null, masks: null,
   world: null, time: 0, selected: null, mode: null, homelandFor: null,
   paint: new Map(), brush: "water", radius: 0,
+  stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   log: { events: [], total: 0, people: "", categories: new Set() },
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
   generation: 0, // bumped whenever the project changes, so late responses about the old one are dropped
@@ -141,6 +142,7 @@ async function loadProject(slug) {
   S.story = null;
   S.generation += 1;
   S.paint.clear();
+  S.stamps = [];
   S.mode = null;
   S.homelandFor = null;
   const [summary, terrain] = await Promise.all([api(`/projects/${slug}`), api(`/projects/${slug}/terrain`)]);
@@ -310,6 +312,7 @@ function setupMapEvents() {
   const pointerCell = (event) =>
     cellAt(event.clientX, event.clientY, canvas.getBoundingClientRect(), S.terrain.width, S.terrain.height);
   let painting = false;
+  let dragPath = null; // cells visited while dragging a stamp
 
   const paintAt = (cell) => {
     if (!cell) return;
@@ -321,6 +324,7 @@ function setupMapEvents() {
         S.paint.set(`${x},${y}`, S.brush);
       }
     }
+    S.stamps = []; // hand-painted cells may overlap earlier stamps, so those can no longer be undone cleanly
     drawMap();
     renderSettings();
   };
@@ -332,6 +336,12 @@ function setupMapEvents() {
       painting = true;
       canvas.setPointerCapture(event.pointerId);
       paintAt(cell);
+      return;
+    }
+    if (S.mode === "stamp") {
+      if (!cell) return;
+      dragPath = [cell];
+      canvas.setPointerCapture(event.pointerId);
       return;
     }
     const region = regionAtCell(cell);
@@ -353,10 +363,18 @@ function setupMapEvents() {
     if (!S.terrain) return;
     const cell = pointerCell(event);
     if (painting) paintAt(cell);
+    if (dragPath && cell) {
+      const last = dragPath[dragPath.length - 1];
+      if (last.x !== cell.x || last.y !== cell.y) dragPath.push(cell);
+    }
     $("#hover-info").textContent = cell ? describeRegion(regionAtCell(cell)) : "";
   });
-  const stop = () => { painting = false; };
-  canvas.addEventListener("pointerup", stop);
+  const stop = () => { painting = false; dragPath = null; };
+  canvas.addEventListener("pointerup", () => {
+    const path = dragPath;
+    stop();
+    if (path) placeStamp(path);
+  });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
   for (const id of ["show-owners", "show-borders", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
@@ -471,6 +489,9 @@ function renderHint() {
     text = `Click a land region to make it the homeland of ${p ? p.name : S.homelandFor}.`;
   } else if (S.mode === "paint") {
     text = "Paint mode: drag over the map to correct terrain, then apply the corrections in Settings.";
+  } else if (S.mode === "stamp") {
+    const what = S.stamp === "mountains" || S.stamp === "river" ? "drag along the path you want" : "click where you want it";
+    text = `Stamp mode (${S.stamp}): ${what}. Features are shaped from the saved map (not your unsaved paint), previewed here, and saved when you apply the corrections in Settings.`;
   }
   hint.hidden = !text;
   hint.textContent = text;
@@ -874,6 +895,10 @@ function renderSettings() {
     Object.keys(TERRAIN_COLORS).map((t) => h("option", { value: t, selected: t === S.brush }, t)));
   const radius = h("select", { "aria-label": "Brush size", onchange: (e) => { S.radius = Number(e.target.value); } },
     [0, 1, 2, 3].map((r) => h("option", { value: r, selected: r === S.radius }, r === 0 ? "1 cell" : `${2 * r + 1}×${2 * r + 1}`)));
+  const stampKind = h("select", { "aria-label": "Feature to place", onchange: (e) => { S.stamp = e.target.value; renderHint(); } },
+    ["mountains", "lake", "river", "forest", "desert", "island"].map((k) => h("option", { value: k, selected: k === S.stamp }, k)));
+  const stampSize = h("select", { "aria-label": "Feature size", onchange: (e) => { S.stampSize = Number(e.target.value); } },
+    [3, 6, 10, 16, 24, 40].map((r) => h("option", { value: r, selected: r === S.stampSize }, `size ${r}`)));
   const terrain = h("div", {},
     h("h2", {}, "Terrain"),
     h("p", { className: "muted" }, "The picture is read automatically. Paint corrections where it guessed wrong."),
@@ -881,9 +906,16 @@ function renderSettings() {
       brush, radius,
       h("button", { type: "button", "aria-pressed": String(S.mode === "paint"), onclick: () => { S.mode = S.mode === "paint" ? null : "paint"; renderHint(); renderSettings(); } },
         S.mode === "paint" ? "Stop painting" : "Paint terrain")),
+    h("h3", {}, "Add features"),
+    h("p", { className: "muted" }, "Stamp a shaped feature onto the map. Mountains and rivers follow a drag; the rest are placed with a click."),
+    h("div", { className: "filters" },
+      stampKind, stampSize,
+      h("button", { type: "button", "aria-pressed": String(S.mode === "stamp"), onclick: () => { S.mode = S.mode === "stamp" ? null : "stamp"; renderHint(); renderSettings(); } },
+        S.mode === "stamp" ? "Stop stamping" : "Place features"),
+      h("button", { type: "button", disabled: S.stamps.length === 0, title: "Hand-painting after a feature makes it permanent until you discard", onclick: undoLastStamp }, "Undo last feature")),
     h("div", { className: "buttons left" },
       h("button", { type: "button", className: "primary", disabled: S.paint.size === 0, onclick: applyTerrain }, `Apply ${S.paint.size} correction${S.paint.size === 1 ? "" : "s"}`),
-      h("button", { type: "button", disabled: S.paint.size === 0, onclick: () => { S.paint.clear(); drawMap(); renderSettings(); } }, "Discard"),
+      h("button", { type: "button", disabled: S.paint.size === 0, onclick: () => { S.paint.clear(); S.stamps = []; drawMap(); renderSettings(); } }, "Discard"),
       h("span", { className: "muted" }, `${c.terrain_overrides.length} saved correction${c.terrain_overrides.length === 1 ? "" : "s"}`)),
   );
   panel.replaceChildren(form, terrain);
@@ -914,6 +946,36 @@ async function saveConfig(form) {
   });
 }
 
+async function placeStamp(path) {
+  const slug = S.slug;
+  const generation = S.generation;
+  const points = simplifyPoints(path, 200).map((p) => [p.x, p.y]);
+  const single = S.stamp !== "mountains" && S.stamp !== "river";
+  await guard(async () => {
+    const { cells } = await api(`/projects/${slug}/terrain-stamp`, {
+      method: "POST",
+      json: { kind: S.stamp, points: single ? points.slice(0, 1) : points, size: S.stampSize, seed: Math.floor(Math.random() * 2 ** 31) },
+    });
+    if (slug !== S.slug || generation !== S.generation || S.mode !== "stamp") return; // moved on while we waited
+    if (!cells.length) { toast("That feature would not change anything there.", "info"); return; }
+    if (correctionCount(S.summary.config.terrain_overrides, S.paint) + cells.length > MAX_CORRECTIONS) {
+      toast("Too many terrain corrections for one project.", "error");
+      return;
+    }
+    S.stamps.push(applyStamp(S.paint, cells));
+    drawMap();
+    renderSettings();
+  });
+}
+
+function undoLastStamp() {
+  const record = S.stamps.pop();
+  if (!record) return;
+  undoStamp(S.paint, record);
+  drawMap();
+  renderSettings();
+}
+
 async function applyTerrain() {
   const existing = new Map(S.summary.config.terrain_overrides.map((o) => [`${o.x},${o.y}`, o.terrain]));
   for (const [key, terrain] of S.paint) existing.set(key, terrain);
@@ -926,6 +988,7 @@ async function applyTerrain() {
       api(`/projects/${S.slug}/terrain-corrections`, { method: "PUT", json: { corrections, discard_history: discard } }));
     if (!summary) return;
     S.paint.clear();
+    S.stamps = [];
     S.mode = null;
     S.terrain = await api(`/projects/${S.slug}/terrain`);
     await applyChange(summary);
@@ -937,7 +1000,47 @@ async function applyTerrain() {
 
 function setupProjectControls() {
   $("#project-select").addEventListener("change", (e) => guard(() => loadProject(e.target.value)));
-  const open = () => { $("#new-form").reset(); $("#new-dialog").showModal(); };
+  const newForm = $("#new-form");
+  const generating = () => newForm.elements.source.value === "generate";
+  const syncSource = () => {
+    $("#source-upload").hidden = generating();
+    $("#source-generate").hidden = !generating();
+    newForm.elements.map.required = !generating();
+  };
+  let previewToken = 0;
+  const previewMap = async () => {
+    const token = ++previewToken;
+    const body = {
+      template: newForm.elements.template.value,
+      width: Number(newForm.elements.width.value),
+      height: Number(newForm.elements.height.value),
+      seed: Number(newForm.elements.map_seed.value || newForm.elements.seed.value || 0),
+    };
+    await guard(async () => {
+      const terrain = await api("/map-templates/preview", { method: "POST", json: body });
+      if (token !== previewToken || !$("#new-dialog").open) return; // a newer preview, or the dialog closed
+      const canvas = $("#gen-canvas");
+      canvas.width = terrain.width;
+      canvas.height = terrain.height;
+      const image = new ImageData(terrain.width, terrain.height);
+      const colors = Object.fromEntries(Object.entries(terrain.legend).map(([c, t]) => [c, hexToRgb(TERRAIN_COLORS[t])]));
+      terrain.rows.forEach((row, y) => {
+        for (let x = 0; x < terrain.width; x++) {
+          const [r, g, b] = colors[row[x]];
+          image.data.set([r, g, b, 255], (y * terrain.width + x) * 4);
+        }
+      });
+      canvas.getContext("2d").putImageData(image, 0, 0);
+      canvas.hidden = false;
+    });
+  };
+  for (const radio of newForm.elements.source) radio.addEventListener("change", syncSource);
+  $("#gen-preview").addEventListener("click", previewMap);
+  $("#gen-reroll").addEventListener("click", () => {
+    newForm.elements.map_seed.value = String(Math.floor(Math.random() * 1_000_000));
+    previewMap();
+  });
+  const open = () => { newForm.reset(); $("#gen-canvas").hidden = true; syncSource(); $("#new-dialog").showModal(); };
   $("#new-project").addEventListener("click", open);
   $("#welcome-new").addEventListener("click", open);
   $("#new-form").addEventListener("submit", async (event) => {
@@ -953,7 +1056,14 @@ function setupProjectControls() {
     form.set("name", name);
     form.set("seed", String(data.get("seed")));
     form.set("target_cells_per_region", String(data.get("target")));
-    form.set("map", data.get("map"));
+    if (data.get("source") === "generate") {
+      form.set("template", String(data.get("template")));
+      form.set("width", String(data.get("width")));
+      form.set("height", String(data.get("height")));
+      if (String(data.get("map_seed")).trim()) form.set("map_seed", String(data.get("map_seed")).trim());
+    } else {
+      form.set("map", data.get("map"));
+    }
     $("#new-dialog").close();
     await guard(async () => {
       await api("/projects", { method: "POST", form });

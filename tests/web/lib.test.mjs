@@ -3,7 +3,10 @@ import test from "node:test";
 
 import {
   EVENT_CATEGORIES,
+  MAX_CORRECTIONS,
+  applyStamp,
   borderMasks,
+  correctionCount,
   cellAt,
   debounce,
   decodeRle,
@@ -12,7 +15,9 @@ import {
   hexToRgb,
   kindsFor,
   mix,
+  simplifyPoints,
   slugify,
+  undoStamp,
 } from "../../src/mapsimulation/web/lib.js";
 
 test("decodeRle expands runs and checks the total", () => {
@@ -90,4 +95,34 @@ test("kindsFor expands chosen categories and ignores unknown ones", () => {
 test("no event kind is in two categories", () => {
   const all = EVENT_CATEGORIES.flatMap((c) => c.kinds);
   assert.equal(new Set(all).size, all.length);
+});
+
+test("simplifyPoints drops repeats and keeps the ends when thinning", () => {
+  const pts = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }, { x: 4, y: 0 }];
+  assert.deepEqual(simplifyPoints(pts, 10).map((p) => p.x), [0, 1, 2, 3, 4]);
+  const thin = simplifyPoints(pts, 3);
+  assert.equal(thin.length, 3);
+  assert.equal(thin[0].x, 0);
+  assert.equal(thin[2].x, 4);
+  const long = Array.from({ length: 1000 }, (_, i) => ({ x: i, y: 0 }));
+  assert.equal(simplifyPoints(long, 200).length, 200);
+  assert.deepEqual(simplifyPoints([], 5), []);
+});
+
+test("applyStamp and undoStamp restore earlier paint exactly", () => {
+  const paint = new Map([["1,1", "water"]]);
+  const first = applyStamp(paint, [{ x: 1, y: 1, terrain: "forest" }, { x: 2, y: 2, terrain: "forest" }]);
+  const second = applyStamp(paint, [{ x: 2, y: 2, terrain: "mountain" }]);
+  assert.equal(paint.get("2,2"), "mountain");
+  undoStamp(paint, second);
+  assert.equal(paint.get("2,2"), "forest");
+  undoStamp(paint, first);
+  assert.deepEqual([...paint], [["1,1", "water"]]);
+});
+
+test("correctionCount merges saved and pending cells without double counting", () => {
+  const saved = [{ x: 1, y: 1, terrain: "water" }, { x: 2, y: 2, terrain: "water" }];
+  const paint = new Map([["1,1", "forest"], ["3,3", "forest"]]);
+  assert.equal(correctionCount(saved, paint), 3);
+  assert.ok(MAX_CORRECTIONS > 0);
 });

@@ -197,6 +197,30 @@ await page.waitForSelector("#confirm-dialog[open]");
 await page.click("#confirm-ok");
 await page.waitForSelector("#welcome:not([hidden])");
 
+// generate a map from a template, preview it, create the project, then stamp a lake on it
+await page.click("#welcome-new");
+await page.check('#new-form input[name="source"][value="generate"]');
+await page.selectOption('#new-form select[name="template"]', "continent");
+await page.click("#gen-reroll");
+await page.waitForSelector("#gen-canvas:not([hidden])");
+await page.fill('#new-form input[name="name"]', "Generated World");
+await page.click('#new-form button[type="submit"]');
+await page.waitForSelector("#workspace:not([hidden])");
+assert.equal(await page.inputValue("#project-select"), "generated-world");
+await page.click("#tab-settings");
+await page.selectOption('select[aria-label="Feature to place"]', "lake");
+await page.click("text=Place features");
+await page.waitForSelector("#mode-hint:not([hidden])");
+const gbox = await page.locator("#map").boundingBox();
+await page.mouse.click(gbox.x + gbox.width * 0.5, gbox.y + gbox.height * 0.5);
+await page.waitForFunction(() => /Apply [1-9]\d* correction/.test(document.querySelector("#panel-settings").textContent));
+await page.click("text=Undo last feature");
+await page.waitForFunction(() => /Apply 0 correction/.test(document.querySelector("#panel-settings").textContent));
+await page.mouse.click(gbox.x + gbox.width * 0.5, gbox.y + gbox.height * 0.5);
+await page.waitForFunction(() => /Apply [1-9]\d* correction/.test(document.querySelector("#panel-settings").textContent));
+await page.click("#panel-settings button:has-text('Apply')");
+await page.waitForSelector(".toast:has-text('Terrain corrected')");
+
 await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
 await browser.close();
 assert.deepEqual(problems, [], problems.join("\n"));

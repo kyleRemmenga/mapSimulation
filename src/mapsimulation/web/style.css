@@ -133,3 +133,9 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   #project-select { min-width: 0; flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+fieldset.source { border: 0; padding: 0; margin: .5rem 0; display: flex; gap: 1rem; flex-wrap: wrap; }
+fieldset.source legend { padding: 0; font-size: .9rem; }
+label.inline { display: inline-flex; align-items: center; gap: .35rem; }
+label.inline input { width: auto; }
+#gen-canvas { display: block; width: 100%; max-height: 16rem; object-fit: contain; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 6px; margin: .4rem 0; }

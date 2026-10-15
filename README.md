@@ -1,6 +1,6 @@
 # mapSimulation
 
-Upload a map, add peoples, and simulate history on it: expansion, wars, alliances, trade,
+Upload (or generate) a map, add peoples, and simulate history on it: expansion, wars, alliances, trade,
 disasters and cataclysms, all logged per people. Every part of the history is editable.
 
 ## Run
@@ -16,11 +16,18 @@ Open http://127.0.0.1:8000/ for the browser UI: upload a map, add peoples (or ra
 press **Simulate history**, drag the timeline, click regions to rename them, and edit any event
 from the **History** tab. Click a region to see everything that happened there, or press
 **History** on a people to see theirs; narrow either by Expansion, Military, Diplomacy, Disasters
-or Notes. The UI is plain HTML/JS served by the same server (no build step).
+or Notes. No map handy? Choose **Generate one** when creating a project (continent, islands,
+mountainous or river valley; preview and re-roll before you commit), then use **Settings → Add
+features** to stamp mountain ranges, lakes, rivers, forests, deserts or islands wherever you
+want them. Features are previewed, can be undone, and are saved as ordinary terrain corrections.
+The UI is plain HTML/JS served by the same server (no build step).
 
 ## Typical flow (HTTP)
 
-1. `POST /api/projects` (multipart: `slug`, `name`, `map` image, optional `seed`)
+1. `POST /api/projects` (multipart: `slug`, `name`, then either a `map` image or a `template`
+   (`continent`, `islands`, `mountainous`, `river_valley`) with optional `width`, `height`,
+   `map_seed`; optional `seed`). `POST /api/map-templates/preview` shows a template without saving;
+   `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
 3. `POST /api/projects/{slug}/simulate`
 4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `start`, `end`),
