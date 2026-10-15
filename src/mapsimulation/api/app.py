@@ -637,6 +637,7 @@ def create_app(
             ],
             "alliances": pairs(state.alliances),
             "trade": pairs(state.trade),
+            "ruined": {str(r): y for r, y in sorted(state.ruined_until.items()) if y > at},
         }
 
     @router.get("/projects/{slug}/events")

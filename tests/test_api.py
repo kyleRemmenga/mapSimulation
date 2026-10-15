@@ -539,6 +539,28 @@ def test_skipped_pinned_events_are_reported_in_the_response_and_the_log(client: 
 # ---- the world at a moment ---------------------------------------------------------------------
 
 
+def test_world_state_reports_regions_still_in_ruins(client: TestClient) -> None:
+    simulated(client, peoples=2)
+    disaster: dict[str, Any] = {
+        "time": 100.0,
+        "kind": "disaster",
+        "actors": [],
+        "region": 3,
+        "payload": {"type": "meteor", "severity": 0.9, "regions": [3], "ruins": {"3": 160.0}},
+    }
+    assert client.post("/api/projects/aldoria/events", json=disaster).status_code == 201
+
+    def ruin_of_three(time: float) -> float | None:
+        ruined = client.get(f"/api/projects/aldoria/state?time={time}").json()["ruined"]
+        value: float | None = ruined.get("3")
+        return value
+
+    assert ruin_of_three(99.0) is None
+    assert ruin_of_three(100.0) == 160.0
+    assert ruin_of_three(159.0) == 160.0
+    assert ruin_of_three(160.0) is None
+
+
 def test_world_state_at_any_time(client: TestClient) -> None:
     body = simulated(client)
     ids = [p["id"] for p in body["peoples"]]

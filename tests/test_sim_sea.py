@@ -430,3 +430,17 @@ def test_sea_parameters_default_to_a_modest_range() -> None:
     params = SimParams()
     assert params.sea_range == 25.0
     assert params.sea_settlement_chance == 0.3
+
+
+def test_nobody_sails_to_a_coast_that_lies_in_ruins() -> None:
+    params = SimParams(sea_settlement_chance=1.0)
+    ctx = two_islands(peoples=(make_people("a", expansionism=1.0),), params=params)
+    for seed in range(10):
+        engine = _Engine(ctx, random.Random(seed), 0.0, 100.0)
+        engine.state.apply(make_event(K.FOUNDING, ("a",), region=0, population=500))
+        targets = sorted(ctx.sea[0])
+        assert targets
+        engine.state.ruined_until.update(dict.fromkeys(targets, 50.0))
+        assert not engine._try_sea_settlement("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+        assert not engine.events
+        assert engine._try_sea_settlement("a", 50.0)  # pyright: ignore[reportPrivateUsage]

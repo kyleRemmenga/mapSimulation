@@ -519,7 +519,7 @@ class _Engine:
             return  # landless but alive: only a pinned extinction is pending, so nothing to decide
         pressure = self.state.population_at(pid, time) / capacity
         crowded = pressure >= params.expansion_threshold
-        free = self._free_neighbors(pid)
+        free = self._free_neighbors(pid, time)
 
         if free and crowded and self.rng.random() < 0.2 + 0.7 * people.expansionism:
             region = self.rng.choices(free, weights=[self.ctx.capacity[r] for r in free])[0]
@@ -553,7 +553,7 @@ class _Engine:
         targets: dict[int, int] = {}  # target region -> owned region the boats leave from
         for origin in sorted(self.state.regions_of.get(pid, ())):
             for target in sorted(self.ctx.sea[origin]):
-                if self.state.owner[target] is None:
+                if self._settleable(target, time):
                     targets.setdefault(target, origin)
         if not targets:
             return False
@@ -576,13 +576,17 @@ class _Engine:
         )
         return True
 
-    def _free_neighbors(self, pid: str) -> list[int]:
+    def _settleable(self, region: int, time: float) -> bool:
+        """Unclaimed and not still in ruins."""
+        return self.state.owner[region] is None and not self.state.is_ruined(region, time)
+
+    def _free_neighbors(self, pid: str, time: float) -> list[int]:
         neighbors = self.ctx.regions.neighbors
         found = {
             n
             for r in self.state.regions_of.get(pid, ())
             for n in neighbors[r]
-            if self.state.owner[n] is None
+            if self._settleable(n, time)
         }
         return sorted(found)
 
@@ -939,8 +943,8 @@ class _Engine:
 
         Peoples lose population in proportion to how much of their land is hit; a bad enough
         disaster ruins the epicentre (and a meteor most of everything it hits), leaving
-        the region unowned. Disasters that touch no people, or cost them next to nothing, are
-        not recorded; meteors always are.
+        the region unowned and unsettleable for ``ruin_years``. Disasters that touch no people, or
+        cost them next to nothing, are not recorded; meteors always are.
         """
         meteor = kind == "meteor"
         share = _METEOR_REACH_SHARE if meteor else _REACH_SHARE
@@ -960,7 +964,7 @@ class _Engine:
         lost = sorted(r for r in ruined if self.state.owner[r] is not None)
         if not meteor and not lost and max(casualties.values(), default=0.0) < _NOTABLE_LOSS:
             return
-        self._emit_disaster(time, kind, epicentre, severity, owners, hit, casualties, lost)
+        self._emit_disaster(time, kind, epicentre, severity, owners, hit, casualties, lost, ruined)
         for pid in owners:
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
@@ -975,28 +979,35 @@ class _Engine:
         hit: list[int],
         casualties: dict[str, float],
         lost: list[int],
+        ruined: list[int],
     ) -> None:
         """Record a disaster, split into several same-time events if it touches many peoples.
 
         An event names at most MAX_ACTORS peoples, and the reducer needs every casualty entry's
         people among them, so a disaster that reaches more peoples is recorded in chunks, each
-        with its own casualties and the ruined regions of its own peoples.
+        with its own casualties and the ruined regions of its own peoples (ruined land nobody held
+        goes in the first).
         """
+        recovers = time + self.ctx.params.ruin_years
+        unowned = [r for r in ruined if r not in lost]  # (listed once, in the first chunk)
         chunks = [owners[i : i + MAX_ACTORS] for i in range(0, len(owners), MAX_ACTORS)] or [[]]
-        for chunk in chunks:
+        for index, chunk in enumerate(chunks):
             members = set(chunk)
+            mine = [r for r in lost if self.state.owner[r] in members]
+            chunk_ruins = sorted(mine + (unowned if index == 0 else []))
             payload: dict[str, JsonValue] = {
                 "type": kind,
                 "severity": severity,
                 "regions": list(hit),
                 "casualties": {p: casualties[p] for p in chunk if p in casualties},
-                "lost_regions": [r for r in lost if self.state.owner[r] in members],
+                "lost_regions": list[JsonValue](mine),
+                "ruins": {str(r): recovers for r in chunk_ruins},
             }
             self._emit(
                 time,
                 EventKind.DISASTER,
                 tuple(chunk),
-                _disaster_text(kind, epicentre, severity, chunk),
+                _disaster_text(kind, epicentre, severity, chunk, len(chunk_ruins)),
                 region=epicentre,
                 payload=payload,
             )
@@ -1045,7 +1056,9 @@ class _Engine:
         severity = min(1.0, 0.8 * self.drng.betavariate(2.0, 4.0))
         casualties = {pid: min(0.6, severity * self.drng.uniform(0.3, 0.8)) for pid in sick}
         owners = tuple(sorted(sick))  # (chunked into events of at most MAX_ACTORS peoples)
-        self._emit_disaster(time, "plague", epicentre, severity, list(owners), [], casualties, [])
+        self._emit_disaster(
+            time, "plague", epicentre, severity, list(owners), [], casualties, [], []
+        )
         for pid in owners:
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
@@ -1060,7 +1073,9 @@ class _Engine:
         return True
 
 
-def _disaster_text(kind: str, epicentre: int, severity: float, owners: list[str]) -> str:
+def _disaster_text(
+    kind: str, epicentre: int, severity: float, owners: list[str], ruined: int = 0
+) -> str:
     where = _r(epicentre)
     if kind == "meteor":
         text = f"A meteor falls on {where}: a cataclysm"
@@ -1075,10 +1090,13 @@ def _disaster_text(kind: str, epicentre: int, severity: float, owners: list[str]
             else "catastrophic"
         )
         text = f"A {adjective} {_DISASTER_PHRASES[kind]} {where}"
+    land = "the land lies in ruins" if ruined == 1 else f"{ruined} regions lie in ruins"
     if not owners:
-        return text + "."
+        return f"{text}; {land}." if ruined else text + "."
     names = [f"the {_p(o)}" for o in owners]
     if len(names) > 3:
-        return f"{text}; {len(names)} peoples suffer."
-    joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-    return f"{text}; {joined} suffer."
+        text += f"; {len(names)} peoples suffer"
+    else:
+        joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        text += f"; {joined} suffer"
+    return f"{text}, and {land}." if ruined else text + "."
