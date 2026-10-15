@@ -20,6 +20,31 @@ def people_log(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:
     return tuple(sorted(mine, key=lambda e: e.time))
 
 
+_REGION_LISTS = ("regions", "lost_regions", "regions_taken")  # payload lists of region numbers
+
+
+def touches_region(event: Event, region: int) -> bool:
+    """Does ``event`` concern ``region``?
+
+    True for an event placed there (founding, expansion, a disaster's epicentre), one whose
+    payload names it (hit, lost, ruined or conquered by a war, or the shore a voyage left
+    from), and any entry whose text refers to it as ``{region:<number>}``.
+    """
+    if event.region == region:
+        return True
+    payload = event.payload
+    for key in _REGION_LISTS:
+        listed = payload.get(key)
+        if isinstance(listed, list) and region in listed:
+            return True
+    if payload.get("from_region") == region:
+        return True
+    ruins = payload.get("ruins")
+    if isinstance(ruins, dict) and str(region) in ruins:
+        return True
+    return f"{{region:{region}}}" in event.text
+
+
 def homelands(events: tuple[Event, ...]) -> dict[str, int]:
     """Homeland region of every founded people, taken from its founding event."""
     return {

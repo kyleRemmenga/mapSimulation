@@ -84,3 +84,18 @@ export const TERRAIN_COLORS = {
   desert: "#dccb8b",
   snow: "#eef3f7",
 };
+
+/** Groups of event kinds the History panel filters by (an empty selection means everything). */
+export const EVENT_CATEGORIES = [
+  { id: "expansion", label: "Expansion", kinds: ["founding", "expansion"] },
+  { id: "military", label: "Military", kinds: ["war_declared", "war_ended"] },
+  { id: "diplomacy", label: "Diplomacy", kinds: ["alliance", "treaty_broken", "trade"] },
+  { id: "disasters", label: "Disasters", kinds: ["disaster", "collapse", "extinction"] },
+  { id: "notes", label: "Notes", kinds: ["note"] },
+];
+
+/** The event kinds covered by the chosen category ids (unknown ids are ignored). */
+export function kindsFor(categoryIds) {
+  const chosen = new Set(categoryIds);
+  return EVENT_CATEGORIES.filter((c) => chosen.has(c.id)).flatMap((c) => c.kinds);
+}

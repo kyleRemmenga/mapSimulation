@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  EVENT_CATEGORIES,
   borderMasks,
   cellAt,
   debounce,
@@ -9,6 +10,7 @@ import {
   describeWarning,
   formatYear,
   hexToRgb,
+  kindsFor,
   mix,
   slugify,
 } from "../../src/mapsimulation/web/lib.js";
@@ -76,4 +78,16 @@ test("describeWarning mentions the year, the kind and the reason", () => {
   assert.match(text, /war declared/);
   assert.match(text, /e1/);
   assert.match(text, /x is dead/);
+});
+
+test("kindsFor expands chosen categories and ignores unknown ones", () => {
+  assert.deepEqual(kindsFor([]), []);
+  assert.deepEqual(kindsFor(["military"]), ["war_declared", "war_ended"]);
+  assert.deepEqual(kindsFor(new Set(["diplomacy", "nope"])), ["alliance", "treaty_broken", "trade"]);
+  assert.deepEqual(kindsFor(["notes", "expansion"]), ["founding", "expansion", "note"]);
+});
+
+test("no event kind is in two categories", () => {
+  const all = EVENT_CATEGORIES.flatMap((c) => c.kinds);
+  assert.equal(new Set(all).size, all.length);
 });

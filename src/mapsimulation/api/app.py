@@ -46,7 +46,7 @@ from mapsimulation.edit import (
     reroll,
     warnings_in,
 )
-from mapsimulation.history import export_markdown, people_log, render_events
+from mapsimulation.history import export_markdown, people_log, render_events, touches_region
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import (
     Event,
@@ -644,18 +644,24 @@ def create_app(
     def list_events(
         slug: Slug,
         people: str | None = None,
-        kind: EventKind | None = None,
+        kind: Annotated[list[EventKind] | None, Query(max_length=len(EventKind))] = None,
+        region: Annotated[int | None, Query(ge=0, le=10**9)] = None,
         start: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         end: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         offset: Annotated[int, Query(ge=0, le=10**9)] = 0,
         limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     ) -> dict[str, Any]:
         project = store.load(slug)
+        if region is not None and project.layout_status() == "changed":
+            # region numbers in the history no longer point at the same places
+            msg = "the map changed since this history was written, so regions cannot be matched"
+            raise ProjectError(msg)
         chosen = [
             e
             for e in project.ordered_events()
             if (people is None or people in e.actors)
-            and (kind is None or e.kind == kind)
+            and (not kind or e.kind in kind)
+            and (region is None or touches_region(e, region))
             and (start is None or e.time >= start)
             and (end is None or e.time <= end)
         ]

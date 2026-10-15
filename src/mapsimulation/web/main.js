@@ -1,8 +1,8 @@
 // mapSimulation front end: no build step, no dependencies. All user-supplied text is inserted
 // with textContent (never innerHTML).
 import {
-  TERRAIN_COLORS, borderMasks, cellAt, debounce, decodeRle, describeWarning, formatYear,
-  hexToRgb, mix, slugify,
+  EVENT_CATEGORIES, TERRAIN_COLORS, borderMasks, cellAt, debounce, decodeRle, describeWarning, formatYear,
+  hexToRgb, kindsFor, mix, slugify,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -73,7 +73,10 @@ const S = {
   slug: null, summary: null, terrain: null, regions: null, labels: null, masks: null,
   world: null, time: 0, selected: null, mode: null, homelandFor: null,
   paint: new Map(), brush: "water", radius: 0,
-  log: { events: [], total: 0, people: "", kind: "" },
+  log: { events: [], total: 0, people: "", categories: new Set() },
+  story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
+  generation: 0, // bumped whenever the project changes, so late responses about the old one are dropped
+  logToken: 0, logMore: false,
   playing: null, scale: 1, hover: null,
 };
 
@@ -135,6 +138,8 @@ async function loadProject(slug) {
   S.slug = slug;
   remember(slug);
   S.selected = null;
+  S.story = null;
+  S.generation += 1;
   S.paint.clear();
   S.mode = null;
   S.homelandFor = null;
@@ -190,6 +195,8 @@ async function applyChange(summary, { regions = true, log = true } = {}) {
   S.summary = summary;
   if (S.time > summary.config.end_year) S.time = summary.config.end_year;
   configureTimeline();
+  S.story = null;
+  S.generation += 1;
   if (regions) await loadRegions();
   await loadWorld();
   renderAll();
@@ -475,6 +482,14 @@ function slider(label, name, value, onchange) {
   return [h("label", { for: `s-${name}` }, label), Object.assign(input, { id: `s-${name}` })];
 }
 
+// Open the History tab filtered to one people (all kinds of event until a category is picked).
+async function showPeopleHistory(peopleId) {
+  S.log.people = peopleId;
+  S.log.categories = new Set();
+  selectTab("log");
+  await loadLog(true);
+}
+
 function renderPeoples() {
   const panel = $("#panel-peoples");
   const world = S.world;
@@ -485,6 +500,8 @@ function renderPeoples() {
       h("span", { className: "swatch", style: `background:${p.color}` }),
       h("strong", { className: live && !live.alive ? "dead" : "" }, p.name),
       h("span", {},
+        h("button", { className: "small", type: "button", onclick: () => showPeopleHistory(p.id) }, "History"),
+        " ",
         h("button", { className: "small", type: "button", onclick: () => editPeople(p.id) }, "Edit"),
         " ",
         h("button", { className: "small", type: "button", onclick: () => beginHomeland(p.id) }, "Homeland"),
@@ -586,20 +603,43 @@ function editPeople(id) {
 
 // ---- history ------------------------------------------------------------------------------------------------------------
 
-const KINDS = ["founding", "expansion", "war_declared", "war_ended", "alliance", "treaty_broken", "trade", "disaster", "extinction", "note"];
-
 async function loadLog(reset = false) {
   if (!S.slug) return;
+  if (!reset && S.logMore) return; // a "load more" is already on its way
   if (reset) S.log.events = [];
+  const token = reset ? ++S.logToken : S.logToken; // a newer reset makes this response stale
   const params = new URLSearchParams({ limit: "100", offset: String(S.log.events.length) });
   if (S.log.people) params.set("people", S.log.people);
-  if (S.log.kind) params.set("kind", S.log.kind);
-  await guard(async () => {
-    const page = await api(`/projects/${S.slug}/events?${params}`);
-    S.log.events = [...S.log.events, ...page.events];
-    S.log.total = page.total;
-    renderLogPanel();
-  });
+  for (const kind of kindsFor(S.log.categories)) params.append("kind", kind);
+  if (!reset) S.logMore = true;
+  try {
+    await guard(async () => {
+      const page = await api(`/projects/${S.slug}/events?${params}`);
+      if (token !== S.logToken) return;
+      S.log.events = [...S.log.events, ...page.events];
+      S.log.total = page.total;
+      renderLogPanel();
+    });
+  } finally {
+    if (!reset) S.logMore = false;
+  }
+}
+
+function eventCard(e) {
+  const isWarning = e.kind === "note" && e.payload && e.payload.warning === "skipped_pinned_event";
+  return h("div", { className: `event${isWarning ? " note-warning" : ""}`, "data-id": e.id },
+    h("div", { className: "meta" },
+      h("span", {}, formatYear(e.time)),
+      h("span", {}, e.kind.replace(/_/g, " ")),
+      e.pinned ? h("span", { className: "badge" }, "pinned") : null,
+      e.source === "dm" ? h("span", { className: "badge" }, "yours") : null,
+    ),
+    h("div", {}, e.rendered),
+    h("div", { className: "actions" },
+      h("button", { className: "small", type: "button", onclick: () => editEvent(e) }, "Edit…"),
+      h("button", { className: "small", type: "button", onclick: () => jumpTo(e.time) }, "Show on map"),
+    ),
+  );
 }
 
 function renderLogPanel() {
@@ -608,25 +648,14 @@ function renderLogPanel() {
   const peopleSelect = h("select", { "aria-label": "Filter by people", onchange: (e) => { S.log.people = e.target.value; loadLog(true); } },
     h("option", { value: "" }, "All peoples"),
     S.summary.peoples.map((p) => h("option", { value: p.id, selected: p.id === S.log.people }, p.name)));
-  const kindSelect = h("select", { "aria-label": "Filter by kind", onchange: (e) => { S.log.kind = e.target.value; loadLog(true); } },
-    h("option", { value: "" }, "All events"),
-    KINDS.map((k) => h("option", { value: k, selected: k === S.log.kind }, k.replace(/_/g, " "))));
-  const events = S.log.events.map((e) => {
-    const isWarning = e.kind === "note" && e.payload && e.payload.warning === "skipped_pinned_event";
-    return h("div", { className: `event${isWarning ? " note-warning" : ""}`, "data-id": e.id },
-      h("div", { className: "meta" },
-        h("span", {}, formatYear(e.time)),
-        h("span", {}, e.kind.replace(/_/g, " ")),
-        e.pinned ? h("span", { className: "badge" }, "pinned") : null,
-        e.source === "dm" ? h("span", { className: "badge" }, "yours") : null,
-      ),
-      h("div", {}, e.rendered),
-      h("div", { className: "actions" },
-        h("button", { className: "small", type: "button", onclick: () => editEvent(e) }, "Edit…"),
-        h("button", { className: "small", type: "button", onclick: () => jumpTo(e.time) }, "Show on map"),
-      ),
-    );
+  const categoryChips = EVENT_CATEGORIES.map((c) => {
+    const on = S.log.categories.has(c.id);
+    return h("button", {
+      type: "button", className: `chip${on ? " on" : ""}`, "aria-pressed": String(on),
+      onclick: () => { if (on) S.log.categories.delete(c.id); else S.log.categories.add(c.id); loadLog(true); },
+    }, c.label);
   });
+  const events = S.log.events.map(eventCard);
   const more = S.log.events.length < S.log.total
     ? h("button", { type: "button", onclick: () => loadLog(false) }, `Load more (${S.log.total - S.log.events.length} left)`)
     : null;
@@ -637,7 +666,8 @@ function renderLogPanel() {
     h("button", { type: "submit" }, "Add to history"),
   );
   panel.replaceChildren(
-    h("div", { className: "filters" }, peopleSelect, kindSelect),
+    h("div", { className: "filters" }, peopleSelect),
+    h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips),
     h("p", { className: "muted" }, `${S.log.total} event${S.log.total === 1 ? "" : "s"}`),
     ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
     more,
@@ -721,6 +751,45 @@ function anchorCell(region) {
   return best;
 }
 
+// Everything that happened in the selected region, fetched once per selection (and after any change).
+async function loadStory(regionId) {
+  if (!S.slug || (S.story && S.story.region === regionId) || S.storyLoading === regionId) return;
+  const generation = S.generation;
+  S.storyLoading = regionId;
+  try {
+    const page = await api(`/projects/${S.slug}/events?region=${regionId}&limit=500`);
+    if (generation === S.generation && S.selected === regionId) {
+      S.story = { region: regionId, events: page.events, total: page.total };
+    }
+  } catch (error) {
+    // remember the failure so the panel does not ask again by itself (a retry button does)
+    if (generation === S.generation && S.selected === regionId) {
+      S.story = { region: regionId, events: [], total: 0, failed: true };
+    }
+    toast(error.message || String(error), "error");
+  } finally {
+    if (S.storyLoading === regionId) S.storyLoading = null;
+  }
+  if (S.selected === regionId) renderRegion();
+}
+
+function storySection(regionId) {
+  if (!S.story || S.story.region !== regionId) {
+    S.story = null;
+    loadStory(regionId);
+    return h("p", { className: "muted" }, "Loading its history…");
+  }
+  if (S.story.failed) {
+    return h("p", { className: "muted" }, "Could not load its history. ",
+      h("button", { className: "small", type: "button", onclick: () => { S.story = null; renderRegion(); } }, "Try again"));
+  }
+  const { events, total } = S.story;
+  if (!events.length) return h("p", { className: "muted" }, "Nothing has happened here yet.");
+  return h("div", {},
+    h("p", { className: "muted" }, `${total} event${total === 1 ? "" : "s"}${total > events.length ? `, showing the first ${events.length}` : ""}`),
+    events.map(eventCard));
+}
+
 function renderRegion() {
   const panel = $("#panel-region");
   if (!S.regions) return;
@@ -751,6 +820,8 @@ function renderRegion() {
     S.regions.orphaned_names.length
       ? h("p", { className: "muted" }, `${S.regions.orphaned_names.length} of your region names no longer point at land.`)
       : null,
+    h("h3", {}, "History here"),
+    storySection(region.id),
   );
 }
 

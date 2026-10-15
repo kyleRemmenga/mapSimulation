@@ -107,6 +107,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 26rem; gap: .9rem; p
 .badge { font-size: .72rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem; }
 .filters { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: .5rem; }
 .filters select, .filters input { width: auto; }
+.chip { width: auto; padding: .15rem .6rem; border-radius: 999px; font-size: .85rem; }
+.chip.on { background: var(--accent); color: var(--accent-text, #fff); border-color: var(--accent); }
 
 .warnings { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: .5rem .7rem; margin-bottom: .6rem; }
 .warnings ul { margin: .3rem 0 0 1.1rem; padding: 0; }
