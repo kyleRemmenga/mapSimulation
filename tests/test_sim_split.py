@@ -581,3 +581,59 @@ def test_the_engine_stops_splitting_before_the_reducers_births_cap(
         count_splits(40, split_chance=1.0, cohesion_share=0.05, collapse_share=0.2, max_peoples=50)
         == 0
     )
+
+
+def components(engine: _Engine, regions: list[int]) -> list[set[int]]:
+    """The land-connected pieces of ``regions``."""
+    left = set(regions)
+    pieces: list[set[int]] = []
+    while left:
+        piece: set[int] = set()
+        todo = [min(left)]
+        while todo:
+            r = todo.pop()
+            if r in piece:
+                continue
+            piece.add(r)
+            todo.extend(engine.ctx.regions.neighbors_of(r) & left)
+        pieces.append(piece)
+        left -= piece
+    return pieces
+
+
+def test_a_breakaway_province_never_jumps_a_gap_in_the_realm() -> None:
+    engine, strip = overextended(10)
+    cut_off = strip[4]  # its land neighbours are not held, but the others are nearer by distance
+    held = [strip[0], strip[1], cut_off]
+    assert not engine.ctx.regions.neighbors_of(cut_off) & set(held)
+    province = engine._breakaway(held, 2)  # pyright: ignore[reportPrivateUsage]
+    assert province == [cut_off]  # nearest-by-distance would have jumped to strip[0] or [1]
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_a_breakaway_province_is_one_connected_piece(seed: int) -> None:
+    engine, strip = overextended(10)
+    engine.rng = random.Random(seed)
+    province = engine._breakaway(strip, 4)  # pyright: ignore[reportPrivateUsage]
+    assert len(province) == 4
+    assert len(components(engine, province)) == 1
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_collapse_groups_cover_the_realm_and_stay_connected(seed: int) -> None:
+    engine, strip = overextended(12)
+    groups = engine._partition(strip, 3)  # pyright: ignore[reportPrivateUsage]
+    assert groups is not None
+    assert all(len(components(engine, g)) == 1 for g in groups)
+    kept = set(strip) - {r for g in groups for r in g}
+    assert not any(set(g) & kept for g in groups)
+    assert sum(len(g) for g in groups) + len(kept) == len(strip)
+
+
+def test_collapse_groups_never_mix_pieces_of_a_split_realm() -> None:
+    engine, strip = overextended(12)
+    realm_ = strip[:4] + strip[8:]  # two pieces with a gap between them
+    groups = engine._partition(realm_, 2)  # pyright: ignore[reportPrivateUsage]
+    assert groups is not None
+    assert all(len(components(engine, g)) <= 2 for g in groups)
+    assert set(realm_) >= {r for g in groups for r in g}

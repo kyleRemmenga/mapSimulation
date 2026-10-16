@@ -53,7 +53,7 @@ def reference_run() -> SimResult:
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "97d3a6b2d3c473256428b30884f8ce0b0e000de5aca9e94dc27bde9b309bf9a0"
+GOLDEN = "61a4a1ae18dc0dca192c07e787a36761ae7c3da933e9a61c3ca70df4c964009f"
 
 
 def test_reference_history_is_pinned() -> None:

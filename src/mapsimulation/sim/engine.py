@@ -14,7 +14,9 @@ would reject, and the live state always equals the fold of the emitted events.
 All randomness comes from the ``random.Random`` passed in; the same context, seed and
 time span always yield the identical event list.
 
-A war still open at ``end`` leaves a ``war_declared`` event with no matching ``war_ended``.
+A war still open at ``end`` leaves a ``war_declared`` event with no matching ``war_ended``. A civil
+war is the exception: it opens with a ``split`` event (``cause="civil_war"``), not a
+``war_declared``, and is ended by the ordinary ``war_ended``.
 Engine event ids are ``e000001``, ``e000002``, ... in emission order.
 """
 
@@ -707,7 +709,7 @@ class _Engine:
         return True
 
     def _breakaway(self, owned: list[int], count: int) -> list[int]:
-        """A compact set of ``count`` regions around a remote one (far from the centre)."""
+        """A connected set of up to ``count`` regions around a remote one (far from the centre)."""
         centroids = {r: self.ctx.regions.regions[r].centroid for r in owned}
         cx = sum(c[0] for c in centroids.values()) / len(owned)
         cy = sum(c[1] for c in centroids.values()) / len(owned)
@@ -722,7 +724,17 @@ class _Engine:
             x, y = centroids[r]
             return (math.hypot(x - centroids[seed][0], y - centroids[seed][1]), r)
 
-        return sorted(owned, key=near_seed)[:count]
+        # Grow outward over land borders, nearest first, so the breakaway is one connected piece;
+        # if the seed's piece of the realm is smaller than ``count`` the province is just that.
+        held = set(owned)
+        taken = [seed]
+        frontier = set(self.ctx.regions.neighbors_of(seed)) & held
+        while len(taken) < count and frontier:
+            nxt = min(frontier, key=near_seed)
+            taken.append(nxt)
+            frontier.discard(nxt)
+            frontier |= (set(self.ctx.regions.neighbors_of(nxt)) & held) - set(taken)
+        return sorted(taken)
 
     def _partition(self, owned: list[int], parts: int) -> list[list[int]] | None:
         """Cut ``owned`` into ``parts`` compact groups around spread-out seeds.
@@ -752,10 +764,27 @@ class _Engine:
                     ),
                 )
             )
+        held = set(owned)
         buckets: dict[int, list[int]] = {sd: [] for sd in seeds}
-        for r in owned:
-            nearest = min(seeds, key=lambda sd: (math.dist(centroids[r], centroids[sd]), sd))
-            buckets[nearest].append(r)
+        claimed: set[int] = set()
+        # Each seed grows over land borders, nearest first, so groups stay connected.
+        queue = [(0.0, sd, sd) for sd in seeds]  # (distance to the group's seed, region, seed)
+        while queue:
+            queue.sort()
+            _, r, sd = queue.pop(0)
+            if r in claimed:
+                continue
+            claimed.add(r)
+            buckets[sd].append(r)
+            queue.extend(
+                (math.dist(centroids[n], centroids[sd]), n, sd)
+                for n in sorted(self.ctx.regions.neighbors_of(r) & held)
+                if n not in claimed
+            )
+        for r in owned:  # holdings cut off from every seed (across water) go to the nearest one
+            if r not in claimed:
+                nearest = min(seeds, key=lambda sd: (math.dist(centroids[r], centroids[sd]), sd))
+                buckets[nearest].append(r)
         return [sorted(buckets[sd]) for sd in seeds[1:]]
 
     def _capacity_share(
