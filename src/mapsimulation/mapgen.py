@@ -183,9 +183,9 @@ def _add_rivers(
     base_masses = len(_components(out)[1])
     spacing = max(4, min(land.shape) // 4)
     sources: list[tuple[int, int]] = []
-    flat = np.where(land, elevation, -1.0).ravel()
+    flat = np.where(land, elevation, -np.inf).ravel()
     for index in np.argsort(-flat, kind="stable").tolist():
-        if len(sources) >= count or flat[index] < 0:
+        if len(sources) >= count or not np.isfinite(flat[index]):
             break
         y, x = divmod(index, land.shape[1])
         if all(abs(x - sx) + abs(y - sy) >= spacing for sx, sy in sources):

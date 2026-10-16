@@ -36,6 +36,7 @@ from mapsimulation.project import SimulationTooLargeError
 from mapsimulation.sim.setup import make_name
 from mapsimulation.sim.state import (
     MAX_POPULATION,
+    MAX_TOTAL_PEOPLES,
     TRADE_ROUTE_CAP,
     InvalidEventError,
     SimContext,
@@ -581,6 +582,10 @@ class _Engine:
 
     # ---- splitting ---------------------------------------------------------------------
 
+    def _ever_born(self) -> int:
+        """Peoples this history holds so far, dead ones included (the reducer's cap counts them)."""
+        return len(self.ctx.peoples) + len(self.state.extra_peoples)
+
     def _try_split(self, pid: str, time: float) -> bool:
         """An overextended people may fracture: a province secedes, rebels rise, or it collapses.
 
@@ -589,7 +594,11 @@ class _Engine:
         well-bound peoples leave the random stream alone.
         """
         params = self.ctx.params
-        if params.split_chance <= 0.0 or len(self.state.living()) >= params.max_peoples:
+        if (
+            params.split_chance <= 0.0
+            or len(self.state.living()) >= params.max_peoples
+            or self._ever_born() + 1 > MAX_TOTAL_PEOPLES
+        ):
             return False
         if frozenset((pid,)) in self.pending["extinct"]:
             return False  # a pinned extinction is waiting for this people
@@ -661,7 +670,10 @@ class _Engine:
     def _collapse(self, pid: str, parent: People, owned: list[int], time: float) -> bool:
         params = self.ctx.params
         successors = self.rng.randint(2, max(2, min(4, len(owned) // 3)))
-        if len(self.state.living()) + successors > params.max_peoples:
+        if (
+            len(self.state.living()) + successors > params.max_peoples
+            or self._ever_born() + successors > MAX_TOTAL_PEOPLES
+        ):
             return False  # (max_peoples is a hard limit: a collapse must fit under it)
         groups = self._partition(owned, successors + 1)
         if groups is None or any(not g for g in groups):

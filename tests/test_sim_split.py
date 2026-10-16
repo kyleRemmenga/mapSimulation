@@ -569,3 +569,15 @@ def test_the_reducer_refuses_two_successors_with_the_same_name() -> None:
     entries[1] = {**entries[1], "child": twin}
     with pytest.raises(InvalidEventError, match="distinct ids and names"):
         state.apply(replace(event, payload={"children": entries}))
+
+
+def test_the_engine_stops_splitting_before_the_reducers_births_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mapsimulation.sim.engine as engine_module
+
+    monkeypatch.setattr(engine_module, "MAX_TOTAL_PEOPLES", 2)  # a and b already fill it
+    assert (
+        count_splits(40, split_chance=1.0, cohesion_share=0.05, collapse_share=0.2, max_peoples=50)
+        == 0
+    )
