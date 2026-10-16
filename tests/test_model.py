@@ -1,16 +1,25 @@
+import dataclasses
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import Event, EventKind, People, ProjectConfig, TerrainOverride
+from mapsimulation.model import (
+    TRAIT_FIELDS,
+    Event,
+    EventKind,
+    People,
+    ProjectConfig,
+    TerrainOverride,
+)
 
 
 def test_people_defaults_and_validation() -> None:
     p = People(id="ash-clans", name="  Ash Clans ")
     assert p.name == "Ash Clans"
-    assert (p.aggression, p.expansionism, p.diplomacy) == (0.5, 0.5, 0.5)
+    assert [getattr(p, f) for f in TRAIT_FIELDS] == [0.5] * len(TRAIT_FIELDS)
     assert p.origin == "dm"
     assert p.home_region is None
 
@@ -22,8 +31,9 @@ def test_people_defaults_and_validation() -> None:
         {"id": "", "name": "x"},
         {"id": "a", "name": ""},
         {"id": "a", "name": "x", "color": "red"},
-        {"id": "a", "name": "x", "aggression": 1.5},
-        {"id": "a", "name": "x", "diplomacy": float("nan")},
+        {"id": "a", "name": "x", "belligerence": 1.5},
+        {"id": "a", "name": "x", "honor": float("nan")},
+        {"id": "a", "name": "x", "aggression": 0.5},
         {"id": "a", "name": "x", "home_region": -1},
         {"id": "a", "name": "x", "origin": "bot"},
         {"id": "a", "name": "x", "surprise": 1},
@@ -118,13 +128,14 @@ def test_event_json_round_trip(
 
 @given(
     name=clean_text.filter(lambda s: s.strip() != ""),
-    a=traits,
-    e=traits,
-    d=traits,
+    values=st.lists(traits, min_size=len(TRAIT_FIELDS), max_size=len(TRAIT_FIELDS)),
     home=st.none() | st.integers(0, 10**6),
 )
-def test_people_json_round_trip(name: str, a: float, e: float, d: float, home: int | None) -> None:
-    people = People(id="p1", name=name, aggression=a, expansionism=e, diplomacy=d, home_region=home)
+def test_people_json_round_trip(name: str, values: list[float], home: int | None) -> None:
+    people = dataclasses.replace(
+        People(id="p1", name=name, home_region=home),
+        **dict(zip(TRAIT_FIELDS, values, strict=True)),
+    )
     adapter = TypeAdapter(People)
     assert adapter.validate_json(adapter.dump_json(people)) == people
 

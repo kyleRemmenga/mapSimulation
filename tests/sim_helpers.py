@@ -23,16 +23,20 @@ def make_ctx(
     params: SimParams | None = None,
     map_seed: int = 0,
     disasters: bool = False,
+    splits: bool = False,
 ) -> SimContext:
     """Build a simulation context. Disasters are off unless ``disasters=True`` so tests of other
     rules are not disturbed by volcanoes; the pinned reference run and the invariant checks
-    over whole histories switch them on."""
+    over whole histories switch them on. Splitting (secession, civil war, collapse) is off the
+    same way, so peoples stay the ones a test set up, unless ``splits=True``."""
     if cells is None:
         cells = np.full((height, width), int(Terrain.PLAINS), dtype=np.uint8)
     regions = build_regions(TerrainGrid(cells), seed=map_seed, target_cells_per_region=target)
     chosen = params or SimParams()
     if not disasters:
         chosen = replace(chosen, disaster_rate=0.0)
+    if not splits:
+        chosen = replace(chosen, split_chance=0.0)
     return SimContext(regions, {p.id: p for p in peoples}, chosen)
 
 

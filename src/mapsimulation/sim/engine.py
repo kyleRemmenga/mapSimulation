@@ -14,26 +14,31 @@ would reject, and the live state always equals the fold of the emitted events.
 All randomness comes from the ``random.Random`` passed in; the same context, seed and
 time span always yield the identical event list.
 
-A war still open at ``end`` leaves a ``war_declared`` event with no matching ``war_ended``.
+A war still open at ``end`` leaves a ``war_declared`` event with no matching ``war_ended``. A civil
+war is the exception: it opens with a ``split`` event (``cause="civil_war"``), not a
+``war_declared``, and is ended by the ordinary ``war_ended``.
 Engine event ids are ``e000001``, ``e000002``, ... in emission order.
 """
 
+import colorsys
 import heapq
 import math
 import random
 import re
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from pydantic import JsonValue, TypeAdapter
 
 from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import MAX_ACTORS, Event, EventKind, People
+from mapsimulation.model import MAX_ACTORS, TRAIT_FIELDS, Event, EventKind, People, children_of
 from mapsimulation.project import SimulationTooLargeError
+from mapsimulation.sim.setup import make_name
 from mapsimulation.sim.state import (
     MAX_POPULATION,
+    MAX_TOTAL_PEOPLES,
     TRADE_ROUTE_CAP,
     InvalidEventError,
     SimContext,
@@ -44,6 +49,12 @@ from mapsimulation.sim.state import (
 
 def _p(pid: str) -> str:
     return "{people:" + pid + "}"
+
+
+def _person_json(person: People) -> JsonValue:
+    """A People as the plain JSON object stored in a split or collapse event's payload."""
+    data: JsonValue = TypeAdapter(People).dump_python(person, mode="json")
+    return data
 
 
 def _r(region: int) -> str:
@@ -103,8 +114,19 @@ _DISASTER_PHRASES = {
 MAX_STEPS = 500_000  # scheduled occurrences one run may process (a typical 1,000-year world: ~3k)
 DEFAULT_TIME_BUDGET = 30.0  # seconds one run may take before it is refused
 _MAX_ALLIES = 3  # no people holds more alliances than this, which keeps blocs from swallowing all
-_SEA_SETTLER_BASE = 0.3  # even a non-expansionist people sails at this share of the chance
-_DIPLOMACY_DAMPING = 0.8  # max share of war chance a perfectly diplomatic people forgoes
+_SEA_SETTLER_BASE = (
+    0.3  # even a landlocked-minded (seafaring 0) people sails at this share of the chance
+)
+# Trait scales: a middling people (every trait 0.5) behaves like the old three-trait average.
+_WAR_SCALE = 0.5  # belligerence -> share of SimParams.war_chance
+_BETRAYAL_SCALE = 0.5  # (1 - honor) -> share of SimParams.betrayal_chance
+# Splitting (SimParams has the main knobs): fraction of a split's regions, who breaks away how.
+_MIN_SPLIT_REGIONS = 3  # a people needs at least this many regions to fracture
+_SECESSION_SHARE = (0.15, 0.30)  # of its regions a seceding province takes
+_COLLAPSE_ODDS = 0.35  # chance an over-large realm shatters instead of losing one province
+_CIVIL_WAR_BASE = 0.25  # base chance a split is a civil war rather than a peaceful secession
+_CIVIL_WAR_BELLIGERENCE = 0.5  # ...plus this times the parent's belligerence
+_CHILD_TRAIT_DRIFT = 0.15  # spread of a new people's traits around its parent's
 _OVERWHELMING = 0.99  # win probability above which a victor may annihilate a people's last land
 _WAR_LOSER_CASUALTIES = (0.2, 0.5)
 _WAR_WINNER_CASUALTIES = (0.05, 0.25)
@@ -184,6 +206,9 @@ class _Engine:
         self.seq = 0
         self.steps = 0  # scheduled occurrences processed so far (bounded by MAX_STEPS)
         self.used_ids: set[str] = set()  # ids that must not be reused (when resuming a history)
+        # Peoples that pinned split/collapse events still to come will bring into being: a
+        # people born sooner must not take their names or ids.
+        self.reserved_peoples: list[People] = []
         self.id_counter = 0
         # Pinned (forced) events still waiting to happen. The engine steers around them so it does
         # not pre-empt a fact the DM has fixed: it forms no rival alliance/route/war for a pair
@@ -240,6 +265,7 @@ class _Engine:
         for event in forced:  # first, so they win ties on time
             self._push(event.time, "forced", event=event)
             self._reserve(event, add=True)
+            self.reserved_peoples.extend(children_of(event))
         for pid in state.living():
             self._schedule_action(pid, from_time)
         # (a regenerated ending is not scheduled where a pinned one is waiting: it could fire first)
@@ -397,6 +423,13 @@ class _Engine:
                 self._push(
                     time + span, "trade_lapse", war=pair_key(*event.actors), war_started=time
                 )
+        elif event.kind in (EventKind.SPLIT, EventKind.COLLAPSE):
+            for child in event.actors[1:]:
+                self._schedule_action(child, time)
+            if event.kind == EventKind.SPLIT and event.payload.get("cause") == "civil_war":
+                key = pair_key(event.actors[0], event.actors[1])
+                if key not in self.pending["war_end"]:
+                    self._schedule_war_end(key, time)
         elif event.kind in (EventKind.DISASTER, EventKind.WAR_ENDED):
             for pid in event.actors:
                 if self.state.is_alive(pid):
@@ -431,13 +464,19 @@ class _Engine:
             "skipped_event": original,
         }
         shown = event.text[:400]
+        hint = ""
+        if any(not self.state.knows(a) for a in event.actors):
+            hint = (
+                " A people it names does not exist in this re-simulated history (peoples born by a"
+                " split are regenerated with new names), so it will keep being skipped."
+            )
         self._end_anyway(event)
         self._emit(
             max(event.time, self.state.now),
             EventKind.NOTE,
-            event.actors,
+            tuple(a for a in event.actors if self.state.knows(a)),  # (a lost split's child is gone)
             f"WARNING: pinned {event.kind.value} {event.id} could not happen ({reason[:200]}). "
-            f"It said: {shown}",
+            f"It said: {shown}{hint}",
             region=event.region,
             payload=payload,
         )
@@ -499,8 +538,8 @@ class _Engine:
         )
 
     def _schedule_action(self, pid: str, now: float) -> None:
-        people = self.ctx.peoples[pid]
-        pace = _MIN_ACTION_RATE + 0.5 * (people.expansionism + people.aggression)
+        people = self.state.person(pid)
+        pace = _MIN_ACTION_RATE + people.ambition
         wait = self.rng.expovariate(pace / self.ctx.params.action_interval)
         self._push(now + wait, "act", people=pid)
 
@@ -513,7 +552,7 @@ class _Engine:
         if self.state.at_war(pid):
             return
         params = self.ctx.params
-        people = self.ctx.peoples[pid]
+        people = self.state.person(pid)
         capacity = self.state.capacity_of(pid)
         if capacity <= 0.0:
             return  # landless but alive: only a pinned extinction is pending, so nothing to decide
@@ -521,7 +560,10 @@ class _Engine:
         crowded = pressure >= params.expansion_threshold
         free = self._free_neighbors(pid, time)
 
-        if free and crowded and self.rng.random() < 0.2 + 0.7 * people.expansionism:
+        if self._try_split(pid, time):
+            return
+
+        if free and crowded and self.rng.random() < 0.2 + 0.7 * people.ambition:
             region = self.rng.choices(free, weights=[self.ctx.capacity[r] for r in free])[0]
             self._emit(
                 time,
@@ -542,11 +584,285 @@ class _Engine:
         ):
             return
 
-        war_odds = (
-            params.war_chance * people.aggression * (1.0 - _DIPLOMACY_DAMPING * people.diplomacy)
-        )
+        war_odds = params.war_chance * _WAR_SCALE * people.belligerence
         if (crowded or not free) and self.rng.random() < war_odds:
             self._maybe_declare_war(pid, time)
+
+    # ---- splitting ---------------------------------------------------------------------
+
+    def _ever_born(self) -> int:
+        """Peoples this history holds so far, dead ones included (the reducer's cap counts them)."""
+        return len(self.ctx.peoples) + len(self.state.extra_peoples)
+
+    def _try_split(self, pid: str, time: float) -> bool:
+        """An overextended people may fracture: a province secedes, rebels rise, or it collapses.
+
+        Overextension is the share of the map held against what its cohesion can bind
+        (``cohesion_share * (0.5 + cohesion)``); a draw is only taken once it is exceeded, so
+        well-bound peoples leave the random stream alone.
+        """
+        params = self.ctx.params
+        if (
+            params.split_chance <= 0.0
+            or len(self.state.living()) >= params.max_peoples
+            or self._ever_born() + 1 > MAX_TOTAL_PEOPLES
+        ):
+            return False
+        if frozenset((pid,)) in self.pending["extinct"]:
+            return False  # a pinned extinction is waiting for this people
+        owned = sorted(self.state.regions_of.get(pid, ()))
+        if len(owned) < _MIN_SPLIT_REGIONS:
+            return False
+        parent = self.state.person(pid)
+        held = len(owned) / len(self.ctx.regions.regions)
+        overextension = held / (params.cohesion_share * (0.5 + parent.cohesion))
+        if overextension <= 1.0:
+            return False
+        if self.rng.random() >= min(1.0, params.split_chance * (overextension - 1.0)):
+            return False
+        if (
+            held >= params.collapse_share
+            and self.rng.random() < _COLLAPSE_ODDS
+            and self._collapse(pid, parent, owned, time)
+        ):
+            return True
+        civil_war = (
+            self.rng.random() < _CIVIL_WAR_BASE + _CIVIL_WAR_BELLIGERENCE * parent.belligerence
+        )
+        return self._split(pid, parent, owned, time, civil_war=civil_war)
+
+    def _split(
+        self, pid: str, parent: People, owned: list[int], time: float, *, civil_war: bool
+    ) -> bool:
+        if civil_war:
+            low, high = (self.ctx.params.civil_war_share * f for f in (0.75, 1.25))
+        else:
+            low, high = _SECESSION_SHARE
+        wanted = max(1, min(len(owned) - 1, round(len(owned) * self.rng.uniform(low, high))))
+        regions = self._breakaway(owned, wanted)
+        share = self._capacity_share(regions, owned)
+        floor = 2.0 * self.ctx.params.min_viable_population
+        population = self.state.population_at(pid, time)
+        if population * share < floor or population * (1.0 - share) < floor:
+            return False  # neither side would survive
+        child = self._new_people(parent)
+        if civil_war:
+            text = (
+                f"Rebels rise against the {_p(pid)}: the {_p(child.id)} seize "
+                f"{_r(regions[0])} and civil war begins{_taking(regions[1:])}."
+            )
+        else:
+            text = (
+                f"Discontent splits the {_p(pid)}: {_r(regions[0])} breaks away as the "
+                f"{_p(child.id)}{_taking(regions[1:])}."
+            )
+        payload: dict[str, JsonValue] = {
+            "child": _person_json(child),
+            "cause": "civil_war" if civil_war else "secession",
+            "regions": list(regions),
+            "population_share": share,
+        }
+        self._emit(
+            time,
+            EventKind.SPLIT,
+            (pid, child.id),
+            text,
+            region=regions[0],
+            payload=payload,
+        )
+        self._schedule_action(child.id, time)
+        if civil_war:
+            self._schedule_war_end(pair_key(child.id, pid), time)
+        return True
+
+    def _collapse(self, pid: str, parent: People, owned: list[int], time: float) -> bool:
+        params = self.ctx.params
+        successors = self.rng.randint(2, max(2, min(4, len(owned) // 3)))
+        if (
+            len(self.state.living()) + successors > params.max_peoples
+            or self._ever_born() + successors > MAX_TOTAL_PEOPLES
+        ):
+            return False  # (max_peoples is a hard limit: a collapse must fit under it)
+        groups = self._partition(owned, successors + 1)
+        if groups is None or any(not g for g in groups):
+            return False
+        capacity = sum(self.ctx.capacity[r] for r in owned)
+        population = self.state.population_at(pid, time)
+        shares = [self._capacity_share(g, owned, total=capacity) for g in groups]
+        floor = 2.0 * params.min_viable_population
+        if any(population * s < floor for s in shares):
+            return False
+        if population * (1.0 - sum(shares)) < floor:
+            return False  # the rump state would not survive
+        children: list[People] = []
+        for _ in groups:  # (one at a time, so siblings never share a name or id)
+            children.append(self._new_people(parent, children))
+        entries: list[JsonValue] = [
+            {"child": _person_json(c), "regions": list(g), "population_share": share}
+            for c, g, share in zip(children, groups, shares, strict=True)
+        ]
+        names = ", ".join(_p(c.id) for c in children)
+        self._emit(
+            time,
+            EventKind.COLLAPSE,
+            (pid, *(c.id for c in children)),
+            f"The realm of the {_p(pid)} shatters; {names} rise from its provinces.",
+            region=groups[0][0],
+            payload={"children": entries},
+        )
+        for child in children:
+            self._schedule_action(child.id, time)
+        return True
+
+    def _breakaway(self, owned: list[int], count: int) -> list[int]:
+        """A connected set of up to ``count`` regions around a remote one (far from the centre)."""
+        centroids = {r: self.ctx.regions.regions[r].centroid for r in owned}
+        cx = sum(c[0] for c in centroids.values()) / len(owned)
+        cy = sum(c[1] for c in centroids.values()) / len(owned)
+
+        def far(r: int) -> tuple[float, int]:
+            return (-math.hypot(centroids[r][0] - cx, centroids[r][1] - cy), r)
+
+        remote = sorted(owned, key=far)[: max(1, len(owned) // 4)]
+        seed = self.rng.choice(remote)
+
+        def near_seed(r: int) -> tuple[float, int]:
+            x, y = centroids[r]
+            return (math.hypot(x - centroids[seed][0], y - centroids[seed][1]), r)
+
+        # Grow outward over land borders, nearest first, so the breakaway is one connected piece;
+        # if the seed's piece of the realm is smaller than ``count`` the province is just that.
+        held = set(owned)
+        taken = [seed]
+        frontier = set(self.ctx.regions.neighbors_of(seed)) & held
+        while len(taken) < count and frontier:
+            nxt = min(frontier, key=near_seed)
+            taken.append(nxt)
+            frontier.discard(nxt)
+            frontier |= (set(self.ctx.regions.neighbors_of(nxt)) & held) - set(taken)
+        return sorted(taken)
+
+    def _partition(self, owned: list[int], parts: int) -> list[list[int]] | None:
+        """Cut ``owned`` into ``parts`` compact groups around spread-out seeds.
+
+        Returns the ``parts - 1`` breakaway groups; the parent keeps the group around the centre.
+        Groups follow land borders only (sea links are ignored), so a sea-settled holding stays a
+        piece of its own.
+        """
+        if len(owned) < parts + 1:
+            return None
+        centroids = {r: self.ctx.regions.regions[r].centroid for r in owned}
+        cx = sum(c[0] for c in centroids.values()) / len(owned)
+        cy = sum(c[1] for c in centroids.values()) / len(owned)
+        core = min(
+            owned,
+            key=lambda r: (
+                math.hypot(*(a - b for a, b in zip(centroids[r], (cx, cy), strict=True))),
+                r,
+            ),
+        )
+        seeds = [core]
+        while len(seeds) < parts:  # farthest-point sampling keeps the groups spread out
+            seeds.append(
+                min(
+                    (r for r in owned if r not in seeds),
+                    key=lambda r: (
+                        -min(math.dist(centroids[r], centroids[sd]) for sd in seeds),
+                        r,
+                    ),
+                )
+            )
+        held = set(owned)
+        buckets: dict[int, list[int]] = {sd: [] for sd in seeds}
+        claimed: set[int] = set()
+        # Each seed grows over land borders, nearest first, so groups stay connected.
+        queue = [(0.0, sd, sd) for sd in seeds]  # (distance to the group's seed, region, seed)
+        heapq.heapify(queue)
+        while queue:
+            _, r, sd = heapq.heappop(queue)
+            if r in claimed:
+                continue
+            claimed.add(r)
+            buckets[sd].append(r)
+            for n in sorted(self.ctx.regions.neighbors_of(r) & held):
+                if n not in claimed:
+                    heapq.heappush(queue, (math.dist(centroids[n], centroids[sd]), n, sd))
+        # A piece of the realm with no seed (across water) goes whole to the nearest seed.
+        for r in owned:
+            if r in claimed:
+                continue
+            piece: set[int] = set()
+            todo = [r]
+            while todo:
+                x = todo.pop()
+                if x not in piece:
+                    piece.add(x)
+                    todo.extend(self.ctx.regions.neighbors_of(x) & held - claimed - piece)
+            claimed |= piece
+            nearest = min(
+                seeds,
+                key=lambda sd: (min(math.dist(centroids[x], centroids[sd]) for x in piece), sd),
+            )
+            buckets[nearest].extend(piece)
+        return [sorted(buckets[sd]) for sd in seeds[1:]]
+
+    def _capacity_share(
+        self, regions: list[int], owned: list[int], *, total: float | None = None
+    ) -> float:
+        whole = total if total is not None else sum(self.ctx.capacity[r] for r in owned)
+        part = sum(self.ctx.capacity[r] for r in regions)
+        return min(0.95, max(0.02, part / whole)) if whole > 0 else 0.5
+
+    def _new_people(self, parent: People, siblings: Sequence[People] = ()) -> People:
+        """A fresh people descended from ``parent``: a unique name, drifted traits, a nearby hue.
+
+        Names and ids must be free in the world now, among ``siblings`` created in the same
+        collapse, and among peoples that pinned events later in the history will bring into being.
+        """
+        taken_ids = {
+            *self.ctx.peoples,
+            *self.state.extra_peoples,
+            *self.state.peoples,
+            *(r.id for r in self.reserved_peoples),
+            *(s.id for s in siblings),
+        }
+        taken_names = {
+            p.name.casefold()
+            for p in (
+                *self.ctx.peoples.values(),
+                *self.state.extra_peoples.values(),
+                *self.reserved_peoples,
+                *siblings,
+            )
+        }
+        for _ in range(1000):
+            name = make_name(self.rng)
+            if name.casefold() not in taken_names and name.lower() not in taken_ids:
+                break
+        else:  # (a map this crowded with names is not realistic; fall back to a numbered name)
+            name = f"{parent.name} {len(taken_ids) + 1}"
+        base = re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")[:28] or "people"
+        slug, number = base, 1
+        while slug in taken_ids:
+            number += 1
+            slug = f"{base}-{number}"
+        traits: dict[str, float] = {}
+        for field_name in TRAIT_FIELDS:
+            centre = getattr(parent, field_name)
+            if field_name == "cohesion":
+                centre = 0.5 * centre + 0.25  # a young people holds together near the middle
+            value = self.rng.normalvariate(centre, _CHILD_TRAIT_DRIFT)
+            traits[field_name] = round(min(0.95, max(0.05, value)), 2)
+        r, g, b = (int(parent.color[i : i + 2], 16) / 255 for i in (1, 3, 5))
+        hue, sat, val = colorsys.rgb_to_hsv(r, g, b)
+        hue = (hue + self.rng.uniform(0.06, 0.14)) % 1.0
+        cr, cg, cb = colorsys.hsv_to_rgb(hue, min(1.0, max(0.35, sat)), min(1.0, max(0.6, val)))
+        color = f"#{round(cr * 255):02x}{round(cg * 255):02x}{round(cb * 255):02x}"
+        return replace(People(id=slug, name=name, color=color, origin="split"), **traits)
+
+    def _schedule_war_end(self, key: frozenset[str], time: float) -> None:
+        duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
+        self._push(time + duration, "resolve", war=key, war_started=time)
 
     def _try_sea_settlement(self, pid: str, time: float) -> bool:
         """A crowded people with no free land may sail to an unclaimed coast across the water."""
@@ -557,9 +873,9 @@ class _Engine:
                     targets.setdefault(target, origin)
         if not targets:
             return False
-        people = self.ctx.peoples[pid]
+        people = self.state.person(pid)
         chance = self.ctx.params.sea_settlement_chance * (
-            _SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.expansionism
+            _SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.seafaring
         )
         if self.rng.random() >= chance:
             return False
@@ -655,9 +971,9 @@ class _Engine:
             weights.append(3.0 if fights_a_neighbour else 1.0)
         if not options:
             return False
-        mine = self.ctx.peoples[pid].diplomacy
+        mine = self.state.person(pid).sociability
         target = self.rng.choices(options, weights=weights)[0]
-        theirs = self.ctx.peoples[target].diplomacy
+        theirs = self.state.person(target).sociability
         if self.rng.random() >= params.alliance_chance * (mine + theirs) / 2.0:
             return False
         self._emit(
@@ -702,8 +1018,8 @@ class _Engine:
         if not options:
             return False
         target = self.rng.choices(options, weights=weights)[0]
-        mine = self.ctx.peoples[pid].diplomacy
-        theirs = self.ctx.peoples[target].diplomacy
+        mine = self.state.person(pid).mercantilism
+        theirs = self.state.person(target).mercantilism
         if self.rng.random() >= params.trade_chance * (mine + theirs) / 2.0:
             return False
         self._emit(
@@ -739,8 +1055,8 @@ class _Engine:
         """
         if not crowded or has_free_land:
             return False
-        people = self.ctx.peoples[pid]
-        odds = self.ctx.params.betrayal_chance * people.aggression * (1.0 - people.diplomacy)
+        people = self.state.person(pid)
+        odds = self.ctx.params.betrayal_chance * _BETRAYAL_SCALE * (1.0 - people.honor)
         by_land, by_sea = self._contacts(pid)
         victims = [a for a in self.state.allies_of(pid) if a in by_land | by_sea]
         if not victims or self.rng.random() >= odds:
@@ -766,7 +1082,8 @@ class _Engine:
                     or key in self.state.alliances  # allied to both sides: stays neutral
                 ):
                     continue
-                if self.rng.random() < chance:
+                # a dishonourable ally is a poor friend: honor scales the call by 0.5x to 1.5x
+                if self.rng.random() < min(1.0, chance * (0.5 + self.state.person(ally).honor)):
                     self._declare(
                         ally,
                         enemy,
@@ -823,8 +1140,8 @@ class _Engine:
             self._call_allies(aggressor, defender, time)
 
     def _strength(self, pid: str, time: float, *, defending: bool) -> float:
-        people: People = self.ctx.peoples[pid]
-        base = self.state.population_at(pid, time) * (0.6 + 0.8 * people.aggression)
+        people: People = self.state.person(pid)
+        base = self.state.population_at(pid, time) * (0.6 + 0.8 * people.martial)
         bonus = self.ctx.params.defender_bonus if defending else 1.0
         return max(base * bonus, 1e-9)
 

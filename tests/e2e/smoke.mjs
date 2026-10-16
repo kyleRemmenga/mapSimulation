@@ -117,6 +117,56 @@ await page.waitForSelector("#mode-hint:not([hidden])");
 await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.4);
 await page.waitForSelector(".toast:has-text('Homeland set')");
 
+// a people's history from the Peoples tab, narrowed by category chips
+await page.click("#tab-log");
+await page.selectOption('#panel-log select[aria-label="Filter by people"] >> nth=0', { value: "" }); // clear the earlier filter
+await page.click("#tab-peoples");
+const secondName = await page.locator("#panel-peoples .people strong >> nth=1").innerText();
+await page.click("#panel-peoples .people >> nth=1 >> text=History");
+await page.waitForSelector("#panel-log:not([hidden])");
+await page.waitForFunction((n) => {
+  const select = document.querySelector('#panel-log select[aria-label="Filter by people"]');
+  return select && select.selectedOptions[0] && select.selectedOptions[0].textContent === n
+    && document.querySelectorAll("#panel-log .event").length > 0;
+}, secondName).catch(() => {}); // (the assertion below reports a miss)
+const chosenName = await page.locator('#panel-log select[aria-label="Filter by people"] >> nth=0 >> option:checked').innerText();
+assert.equal(chosenName, secondName, "the History button must filter the log to that people");
+const allRows = await page.locator("#panel-log .event").count();
+await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Expansion');
+await page.waitForFunction((n) => {
+  const kinds = [...document.querySelectorAll("#panel-log .event .meta span:nth-child(2)")].map((e) => e.textContent);
+  return kinds.length > 0 && kinds.length <= n && kinds.every((k) => k === "founding" || k === "expansion");
+}, allRows);
+assert.equal(await page.locator('#panel-log .chip[aria-pressed="true"]').count(), 1);
+await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Expansion'); // off again
+await page.waitForFunction((n) => document.querySelectorAll("#panel-log .event").length === n, allRows);
+
+// a region's history: find a region with something in it
+await page.click("#tab-region");
+const regionOptions = await page.locator("#panel-region select option").count();
+let storyRows = 0;
+let shownIndex = 1;
+for (let i = 1; i < Math.min(regionOptions, 60) && storyRows === 0; i++) {
+  shownIndex = i;
+  await page.selectOption("#panel-region select", { index: i });
+  await page.waitForFunction(() => !document.querySelector("#panel-region").textContent.includes("Loading its history"));
+  storyRows = await page.locator("#panel-region .event").count();
+}
+assert.ok(storyRows > 0, "some region must have a history");
+await page.waitForSelector("#panel-region h3:has-text('History here')");
+
+// a failing history fetch shows an error once and does not loop; "Try again" recovers
+let failedCalls = 0;
+const failing = (route) => { failedCalls += 1; route.fulfill({ status: 400, contentType: "application/json", body: '{"detail":"boom"}' }); };
+await page.route("**/api/projects/*/events?region=*", failing);
+await page.selectOption("#panel-region select", { index: shownIndex === 1 ? 2 : 1 }); // not the cached one
+await page.waitForSelector("#panel-region :text('Could not load its history')");
+await page.waitForTimeout(1500);
+assert.equal(failedCalls, 1, "a failed history fetch must not be retried by itself");
+await page.unroute("**/api/projects/*/events?region=*", failing);
+await page.click("#panel-region >> text=Try again");
+await page.waitForFunction(() => !document.querySelector("#panel-region").textContent.includes("Could not load"));
+
 // play / pause
 await page.evaluate(() => { const t = document.querySelector("#time"); t.value = "0"; t.dispatchEvent(new Event("input", { bubbles: true })); });
 await page.waitForFunction(() => document.querySelector("#time-label").textContent === "Year 0");
@@ -146,6 +196,30 @@ await page.click("#delete-project");
 await page.waitForSelector("#confirm-dialog[open]");
 await page.click("#confirm-ok");
 await page.waitForSelector("#welcome:not([hidden])");
+
+// generate a map from a template, preview it, create the project, then stamp a lake on it
+await page.click("#welcome-new");
+await page.check('#new-form input[name="source"][value="generate"]');
+await page.selectOption('#new-form select[name="template"]', "continent");
+await page.click("#gen-reroll");
+await page.waitForSelector("#gen-canvas:not([hidden])");
+await page.fill('#new-form input[name="name"]', "Generated World");
+await page.click('#new-form button[type="submit"]');
+await page.waitForSelector("#workspace:not([hidden])");
+assert.equal(await page.inputValue("#project-select"), "generated-world");
+await page.click("#tab-settings");
+await page.selectOption('select[aria-label="Feature to place"]', "lake");
+await page.click("text=Place features");
+await page.waitForSelector("#mode-hint:not([hidden])");
+const gbox = await page.locator("#map").boundingBox();
+await page.mouse.click(gbox.x + gbox.width * 0.5, gbox.y + gbox.height * 0.5);
+await page.waitForFunction(() => /Apply [1-9]\d* correction/.test(document.querySelector("#panel-settings").textContent));
+await page.click("text=Undo last feature");
+await page.waitForFunction(() => /Apply 0 correction/.test(document.querySelector("#panel-settings").textContent));
+await page.mouse.click(gbox.x + gbox.width * 0.5, gbox.y + gbox.height * 0.5);
+await page.waitForFunction(() => /Apply [1-9]\d* correction/.test(document.querySelector("#panel-settings").textContent));
+await page.click("#panel-settings button:has-text('Apply')");
+await page.waitForSelector(".toast:has-text('Terrain corrected')");
 
 await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
 await browser.close();

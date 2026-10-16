@@ -68,10 +68,38 @@
     <form method="dialog" id="new-form">
       <h2>New project</h2>
       <label>Name <input name="name" required maxlength="100" autocomplete="off"></label>
-      <label>Map image <input name="map" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" required></label>
+      <fieldset class="source">
+        <legend>Map</legend>
+        <label class="inline"><input type="radio" name="source" value="upload" checked> Upload a picture</label>
+        <label class="inline"><input type="radio" name="source" value="generate"> Generate one</label>
+      </fieldset>
+      <div id="source-upload">
+        <label>Map image <input name="map" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" required></label>
+        <p class="muted">Land and water are detected from the picture's colours; you can correct the terrain afterwards.</p>
+      </div>
+      <div id="source-generate" hidden>
+        <label>Template
+          <select name="template">
+            <option value="continent">Continent</option>
+            <option value="islands">Islands</option>
+            <option value="mountainous">Mountainous</option>
+            <option value="river_valley">River valley</option>
+          </select>
+        </label>
+        <div class="settings-grid">
+          <label>Width <input name="width" type="number" min="16" max="512" value="128"></label>
+          <label>Height <input name="height" type="number" min="16" max="512" value="96"></label>
+        </div>
+        <label>Map seed <input name="map_seed" type="number" min="0" placeholder="same as seed"></label>
+        <div class="buttons left">
+          <button type="button" id="gen-preview">Preview</button>
+          <button type="button" id="gen-reroll">Re-roll</button>
+        </div>
+        <canvas id="gen-canvas" width="1" height="1" aria-label="Generated map preview" hidden></canvas>
+        <p class="muted">You can add mountains, lakes, rivers and more afterwards in Settings.</p>
+      </div>
       <label>Seed <input name="seed" type="number" min="0" value="0"></label>
       <label>Region size (cells) <input name="target" type="number" min="4" max="1000" value="64"></label>
-      <p class="muted">Land and water are detected from the picture's colours; you can correct the terrain afterwards.</p>
       <div class="buttons">
         <button type="button" data-close>Cancel</button>
         <button type="submit" class="primary">Create</button>

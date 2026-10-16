@@ -30,7 +30,12 @@ from test_sim_setup_run import project
 
 K = EventKind
 QUIET = SimParams(
-    alliance_chance=0.0, trade_chance=0.0, war_chance=0.0, betrayal_chance=0.0, disaster_rate=0.0
+    alliance_chance=0.0,
+    trade_chance=0.0,
+    war_chance=0.0,
+    betrayal_chance=0.0,
+    disaster_rate=0.0,
+    split_chance=0.0,
 )
 
 

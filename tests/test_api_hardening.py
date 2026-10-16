@@ -258,7 +258,7 @@ HOSTILE = [
     b'{"corrections": [{"x": "ZZMARKERZZ"}]}',
     b'{"id": "a b", "name": "n"}',
     b'{"id": "ok", "name": "n", "home_region": "ZZMARKERZZ"}',
-    b'{"id": "ok", "name": "n", "aggression": NaN}',
+    b'{"id": "ok", "name": "n", "belligerence": NaN}',
     b'{"name": "x\\u0000y"}',
     b'{"payload": {"a": [' + b"1," * 120_000 + b'1]}, "time": 1, "kind": "note"}',
 ]
@@ -651,7 +651,8 @@ def test_removing_an_unknown_people_and_asking_for_an_unknown_log_are_clean(
     assert client.delete("/api/projects/aldoria/peoples/ghost").status_code == 400
     missing = client.get("/api/projects/aldoria/peoples/ghost/log")
     assert missing.status_code == 404
-    assert "people 'ghost'" in missing.json()["detail"]
+    assert missing.json()["detail"].startswith("not found: people")
+    assert "ghost" not in missing.json()["detail"]  # (the id is the client's input: not echoed)
     assert (
         client.patch("/api/projects/aldoria/events/nope", json={"patch": {"text": "x"}}).status_code
         == 404

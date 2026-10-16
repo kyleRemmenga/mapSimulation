@@ -1,6 +1,6 @@
 # mapSimulation
 
-Upload a map, add peoples, and simulate history on it: expansion, wars, alliances, trade,
+Upload (or generate) a map, add peoples, and simulate history on it: expansion, wars, alliances, trade,
 disasters and cataclysms, all logged per people. Every part of the history is editable.
 
 ## Run
@@ -14,14 +14,27 @@ Projects are stored as plain folders under `worlds/` (`project.json` plus the ma
 
 Open http://127.0.0.1:8000/ for the browser UI: upload a map, add peoples (or random ones),
 press **Simulate history**, drag the timeline, click regions to rename them, and edit any event
-from the **History** tab. The UI is plain HTML/JS served by the same server (no build step).
+from the **History** tab. Click a region to see everything that happened there, or press
+**History** on a people to see theirs; narrow either by Expansion, Military, Diplomacy, Upheaval, Disasters
+or Notes. Overextended peoples fracture: provinces secede, rebels start civil wars and great
+realms shatter into successor peoples (listed under "Born in the history"), so long runs
+keep several peoples instead of one empire. Each people has eight personality sliders, from
+belligerence and martial skill to cohesion (how large a realm it can hold together). No map handy? Choose **Generate one** when creating a project (continent, islands,
+mountainous or river valley; preview and re-roll before you commit), then use **Settings → Add
+features** to stamp mountain ranges, lakes, rivers, forests, deserts or islands wherever you
+want them. Features are previewed, can be undone, and are saved as ordinary terrain corrections.
+The UI is plain HTML/JS served by the same server (no build step).
 
 ## Typical flow (HTTP)
 
-1. `POST /api/projects` (multipart: `slug`, `name`, `map` image, optional `seed`)
+1. `POST /api/projects` (multipart: `slug`, `name`, then either a `map` image or a `template`
+   (`continent`, `islands`, `mountainous`, `river_valley`) with optional `width`, `height`,
+   `map_seed`; optional `seed`). `POST /api/map-templates/preview` shows a template without saving;
+   `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
 3. `POST /api/projects/{slug}/simulate`
-4. `GET /api/projects/{slug}/events`, `GET .../peoples/{id}/log`
+4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `start`, `end`),
+   `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
    Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
    kept, and any that can no longer happen come back as visible warnings).

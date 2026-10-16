@@ -3,6 +3,7 @@
 import itertools
 import random
 from collections import Counter
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -28,13 +29,13 @@ K = EventKind
 def ctx_for(
     ids: str = "abc", *, width: int = 40, height: int = 10, target: int = 40, **params: float
 ) -> SimContext:
-    peoples = tuple(make_people(pid, diplomacy=0.5) for pid in ids)
+    peoples = tuple(make_people(pid, sociability=0.5, mercantilism=0.5, honor=0.5) for pid in ids)
     return make_ctx(
         width=width,
         height=height,
         target=target,
         peoples=peoples,
-        params=SimParams(**params),
+        params=SimParams(**cast("dict[str, Any]", params)),
         disasters=True,
     )
 
@@ -487,7 +488,12 @@ def test_disasters_use_their_own_random_stream() -> None:
 
 
 def test_a_rate_too_low_to_fire_does_not_change_the_rest_of_the_history() -> None:
-    peoples = tuple(make_people(f"p{i}", diplomacy=0.6, aggression=0.6) for i in range(6))
+    peoples = tuple(
+        make_people(
+            f"p{i}", sociability=0.6, mercantilism=0.6, honor=0.6, belligerence=0.6, martial=0.6
+        )
+        for i in range(6)
+    )
 
     def events(rate: float) -> tuple[Event, ...]:
         ctx = make_ctx(
@@ -654,8 +660,10 @@ def test_a_plague_in_an_empty_world_does_nothing() -> None:
 
 
 def test_disasters_appear_in_histories_and_in_each_affected_peoples_log() -> None:
-    peoples = tuple(make_people(f"p{i}", diplomacy=0.6) for i in range(6))
-    ctx = make_ctx(width=60, height=40, target=60, peoples=peoples, disasters=True)
+    peoples = tuple(
+        make_people(f"p{i}", sociability=0.6, mercantilism=0.6, honor=0.6) for i in range(6)
+    )
+    ctx = make_ctx(width=60, height=40, target=60, peoples=peoples, disasters=True, splits=True)
     seen: Counter[str] = Counter()
     for seed in range(5):
         homes = assign_homes(peoples, ctx, random.Random(seed))
@@ -697,7 +705,7 @@ def test_disasters_can_be_switched_off_in_a_whole_history() -> None:
 )
 def test_disaster_parameters_are_bounded(bad: dict[str, float]) -> None:
     with pytest.raises(ValueError, match=r"should be|Input"):
-        SimParams(**bad)
+        SimParams(**cast("dict[str, Any]", bad))
 
 
 # ---- ruins: a scar that heals ------------------------------------------------------------
@@ -814,7 +822,7 @@ def test_disaster_text_mentions_the_ruins() -> None:
 
 
 def test_nobody_settles_ruined_land_in_whole_histories() -> None:
-    peoples = tuple(make_people(f"p{i}", expansionism=0.9) for i in range(6))
+    peoples = tuple(make_people(f"p{i}", ambition=0.9, seafaring=0.9) for i in range(6))
     ctx = make_ctx(
         width=60,
         height=40,
@@ -822,6 +830,7 @@ def test_nobody_settles_ruined_land_in_whole_histories() -> None:
         peoples=peoples,
         params=SimParams(disaster_rate=30.0, ruin_years=80.0),
         disasters=True,
+        splits=True,
     )
     ruins_seen = 0
     for seed in range(4):

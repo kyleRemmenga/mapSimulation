@@ -17,7 +17,14 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from mapsimulation.mapgrid import MapImageError, TerrainGrid, grid_from_image_bytes
-from mapsimulation.model import Event, EventKind, People, ProjectConfig, RegionName
+from mapsimulation.model import (
+    Event,
+    EventKind,
+    People,
+    ProjectConfig,
+    RegionName,
+    born_in,
+)
 from mapsimulation.names import anchor_for, orphaned, resolve_names, resolve_region
 from mapsimulation.regions import RegionMap, build_regions
 
@@ -66,13 +73,28 @@ class Project:
         if len(set(event_ids)) != len(event_ids):
             msg = "duplicate event ids"
             raise ProjectError(msg)
-        known = set(people_ids)
+        born = tuple(person for person, _, _ in self.born_peoples().values())
+        if clash := {p.id for p in born} & set(people_ids):
+            msg = f"a people born in the history reuses an existing id: {sorted(clash)[0]}"
+            raise ProjectError(msg)
+        known = set(people_ids) | {p.id for p in born}
         for event in self.events:
             unknown = [a for a in event.actors if a not in known]
             if unknown:
                 shown = ", ".join(unknown[:5]) + (" ..." if len(unknown) > 5 else "")
                 msg = f"event {event.id} references unknown peoples: {shown}"
                 raise ProjectError(msg)
+
+    def born_peoples(self) -> dict[str, tuple[People, str, float]]:
+        """Peoples born in the history: id -> (definition, parent id, year). Computed once."""
+        if "born" not in self._derived:
+            self._derived["born"] = born_in(self.events)
+        born: dict[str, tuple[People, str, float]] = self._derived["born"]
+        return born
+
+    def all_peoples(self) -> tuple[People, ...]:
+        """The DM's peoples plus those born in the history (splits), which exist only in events."""
+        return (*self.peoples, *(person for person, _, _ in self.born_peoples().values()))
 
     def ordered_events(self) -> tuple[Event, ...]:
         """Events in chronological order (stable for equal times).
@@ -373,4 +395,10 @@ def _region_ids(event: Event) -> list[int]:
     origin = event.payload.get("from_region")
     if isinstance(origin, int) and not isinstance(origin, bool):
         found.append(origin)
+    successors = event.payload.get("children")  # a collapse lists each successor's regions
+    if isinstance(successors, list):
+        for entry in successors:
+            listed = entry.get("regions") if isinstance(entry, dict) else None
+            if isinstance(listed, list):
+                found.extend(v for v in listed if isinstance(v, int) and not isinstance(v, bool))
     return found

@@ -46,9 +46,18 @@ from mapsimulation.edit import (
     reroll,
     warnings_in,
 )
-from mapsimulation.history import export_markdown, people_log, render_events
-from mapsimulation.mapgrid import Terrain
+from mapsimulation.history import export_markdown, people_log, render_events, touches_region
+from mapsimulation.mapgen import (
+    DEFAULT_DIMENSION,
+    MAX_DIMENSION,
+    MIN_DIMENSION,
+    Template,
+    generate_terrain,
+    grid_to_png,
+)
+from mapsimulation.mapgrid import DEFAULT_MAX_DIMENSION, Terrain, TerrainGrid
 from mapsimulation.model import (
+    TRAIT_FIELDS,
     Event,
     EventKind,
     People,
@@ -59,7 +68,9 @@ from mapsimulation.model import (
 from mapsimulation.project import EventNotFoundError, Project, ProjectError, short_error
 from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
 from mapsimulation.sim.state import InvalidEventError, SimContext, replay
+from mapsimulation.stamps import MAX_POINTS, MAX_SIZE, MIN_SIZE, StampError, StampKind, stamp_cells
 from mapsimulation.storage import MAX_MAP_BYTES
+from mapsimulation.traits import temperament
 
 Slug = Annotated[str, PathParam(pattern=SLUG_PATTERN)]
 Mode = Literal["record", "resimulate"]
@@ -90,6 +101,24 @@ MEDIA_TYPES = {
 class Corrections(BaseModel):
     corrections: list[dict[str, Any]]
     discard_history: bool = False
+
+
+Seed = Annotated[int, Field(ge=0, lt=2**63)]
+Dimension = Annotated[int, Field(ge=MIN_DIMENSION, le=MAX_DIMENSION)]
+
+
+class TemplateBody(BaseModel):
+    template: Template
+    width: Dimension = DEFAULT_DIMENSION
+    height: Dimension = DEFAULT_DIMENSION
+    seed: Seed = 0
+
+
+class StampBody(BaseModel):
+    kind: StampKind
+    points: Annotated[list[tuple[int, int]], Field(min_length=1, max_length=MAX_POINTS)]
+    size: Annotated[int, Field(ge=MIN_SIZE, le=MAX_SIZE)]
+    seed: Seed = 0
 
 
 class ConfigBody(BaseModel):
@@ -146,13 +175,39 @@ def _short(exc: ValidationError) -> str:
     return "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in errors[:4])
 
 
+def terrain_payload(grid: TerrainGrid) -> dict[str, Any]:
+    rows = ["".join(TERRAIN_CHARS[Terrain(int(v))] for v in row) for row in grid.cells]
+    return {
+        "width": grid.width,
+        "height": grid.height,
+        "legend": {c: t.name.lower() for t, c in TERRAIN_CHARS.items()},
+        "rows": rows,
+    }
+
+
+def people_json(people: People) -> dict[str, Any]:
+    """A people as the UI sees it: its fields plus the derived temperament label."""
+    data: dict[str, Any] = dump(people, People)
+    data["temperament"] = temperament({f: data[f] for f in TRAIT_FIELDS})
+    return data
+
+
+def derived_json(project: Project) -> list[dict[str, Any]]:
+    """Peoples born in the history (splits): their fields, plus who they split from and when."""
+    return [
+        {**people_json(person), "parent": parent, "born": year}
+        for person, parent, year in project.born_peoples().values()
+    ]
+
+
 def summary(slug: str, project: Project) -> dict[str, Any]:
     regions = project.region_map()
     return {
         "slug": slug,
         "name": project.config.name,
         "config": dump(project.config, ProjectConfig),
-        "peoples": [dump(p, People) for p in project.peoples],
+        "peoples": [people_json(p) for p in project.peoples],
+        "derived_peoples": derived_json(project),
         "event_count": len(project.events),
         "width": regions.width,
         "height": regions.height,
@@ -305,7 +360,7 @@ def _same_origin(origin: bytes, host: bytes | None) -> bool:
 def _require_unused_name(project: Project, name: str, own_id: str | None) -> None:
     """Refuse a name another people already has (case-insensitive); logs would be ambiguous."""
     wanted = name.strip().casefold()
-    if any(x.id != own_id and x.name.strip().casefold() == wanted for x in project.peoples):
+    if any(x.id != own_id and x.name.strip().casefold() == wanted for x in project.all_peoples()):
         msg = "another people already has that name"
         raise ProjectError(msg)
 
@@ -374,7 +429,7 @@ def create_app(
         # other ValueError might contain anything, so it gets a generic message.
         if isinstance(exc, ValidationError):
             return reply(400, _short(exc))
-        if isinstance(exc, InvalidEventError):
+        if isinstance(exc, InvalidEventError | StampError):
             return reply(400, str(exc))
         return reply(400, "the request could not be processed")
 
@@ -421,21 +476,42 @@ def create_app(
     def create_project(
         slug: Annotated[str, Form(pattern=SLUG_PATTERN)],
         name: Annotated[str, Form()],
-        map: Annotated[UploadFile, File()],
-        seed: Annotated[int, Form()] = 0,
+        map: Annotated[UploadFile | None, File()] = None,
+        template: Annotated[Template | None, Form()] = None,
+        width: Annotated[Dimension, Form()] = DEFAULT_DIMENSION,
+        height: Annotated[Dimension, Form()] = DEFAULT_DIMENSION,
+        map_seed: Annotated[Seed | None, Form()] = None,
+        seed: Annotated[Seed, Form()] = 0,
         target_cells_per_region: Annotated[int, Form()] = 64,
     ) -> dict[str, Any]:
+        if (map is None) == (template is None):
+            msg = "give either a map image or a template, not both and not neither"
+            raise ProjectError(msg)
         if store.exists(slug):  # cheap check first: a duplicate must not cost an image decode
             msg = f"a project named {slug!r} already exists"
             raise ExistsError(msg)
-        data = map.file.read(MAX_MAP_BYTES + 1)
-        if len(data) > MAX_MAP_BYTES:
-            # a JSONResponse is a valid reply; the annotation only describes the success body
-            return reply(413, "map image is too large")  # type: ignore[return-value]
-        config = parse(
-            ProjectConfig,
-            {"name": name, "seed": seed, "target_cells_per_region": target_cells_per_region},
-        )
+        fields: dict[str, Any] = {
+            "name": name,
+            "seed": seed,
+            "target_cells_per_region": target_cells_per_region,
+        }
+        config = parse(ProjectConfig, fields)  # (validates the seed etc. before any real work)
+        if map is not None:
+            data = map.file.read(MAX_MAP_BYTES + 1)
+            if len(data) > MAX_MAP_BYTES:
+                # a JSONResponse is a valid reply; the annotation only describes the success body
+                return reply(413, "map image is too large")  # type: ignore[return-value]
+        elif template is not None:
+            with store.heavy():
+                data = grid_to_png(
+                    generate_terrain(
+                        template, width, height, seed if map_seed is None else map_seed
+                    )
+                )
+            # the generated grid is one cell per pixel; keep it from being downscaled
+            config = replace(config, max_dimension=max(DEFAULT_MAX_DIMENSION, width, height))
+        else:
+            raise AssertionError  # unreachable: exactly one source was checked above
         project = Project(config=config, map_bytes=data)
         with store.heavy():
             project.terrain_grid()  # decodes and validates the image (ProjectError -> 400)
@@ -466,13 +542,25 @@ def create_app(
 
     @router.get("/projects/{slug}/terrain")
     def get_terrain(slug: Slug) -> dict[str, Any]:
-        grid = store.load(slug).terrain_grid()
-        rows = ["".join(TERRAIN_CHARS[Terrain(int(v))] for v in row) for row in grid.cells]
+        return terrain_payload(store.load(slug).terrain_grid())
+
+    @router.post("/map-templates/preview")
+    def preview_template(body: TemplateBody) -> dict[str, Any]:
+        with store.heavy():
+            return terrain_payload(
+                generate_terrain(body.template, body.width, body.height, body.seed)
+            )
+
+    @router.post("/projects/{slug}/terrain-stamp")
+    def preview_stamp(slug: Slug, body: StampBody) -> dict[str, Any]:
+        """Cells a stamp would change; read-only, nothing is saved until corrections are applied."""
+        grid = store.load(slug).terrain_grid()  # (takes its own slot on a cache miss: never nest)
+        with store.heavy():
+            cells = stamp_cells(grid, body.kind, body.points, body.size, body.seed)
         return {
-            "width": grid.width,
-            "height": grid.height,
-            "legend": {c: t.name.lower() for t, c in TERRAIN_CHARS.items()},
-            "rows": rows,
+            "cells": [
+                {"x": x, "y": y, "terrain": t.name.lower()} for (x, y), t in sorted(cells.items())
+            ]
         }
 
     @router.put("/projects/{slug}/terrain-corrections")
@@ -538,7 +626,7 @@ def create_app(
 
         def change(p: Project) -> Project:
             _require_unused_name(p, people.name, None)
-            added = p.evolve(peoples=(*p.peoples, replace(people, home_region=None)))
+            added = p.evolve(peoples=(*p.peoples, replace(people, home_region=None, origin="dm")))
             return added if home is None else added.choose_homeland(people.id, home)
 
         return mutate(slug, change)
@@ -549,7 +637,7 @@ def create_app(
 
     @router.patch("/projects/{slug}/peoples/{people_id}")
     def patch_people(slug: Slug, people_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        allowed = {"name", "color", "aggression", "expansionism", "diplomacy"}
+        allowed = {"name", "color", *TRAIT_FIELDS}
         if set(body) - allowed:
             msg = f"editable fields: {sorted(allowed)}"
             raise ProjectError(msg)
@@ -644,18 +732,24 @@ def create_app(
     def list_events(
         slug: Slug,
         people: str | None = None,
-        kind: EventKind | None = None,
+        kind: Annotated[list[EventKind] | None, Query(max_length=len(EventKind))] = None,
+        region: Annotated[int | None, Query(ge=0, le=10**9)] = None,
         start: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         end: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         offset: Annotated[int, Query(ge=0, le=10**9)] = 0,
         limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     ) -> dict[str, Any]:
         project = store.load(slug)
+        if region is not None and project.layout_status() == "changed":
+            # region numbers in the history no longer point at the same places
+            msg = "the map changed since this history was written, so regions cannot be matched"
+            raise ProjectError(msg)
         chosen = [
             e
             for e in project.ordered_events()
             if (people is None or people in e.actors)
-            and (kind is None or e.kind == kind)
+            and (not kind or e.kind in kind)
+            and (region is None or touches_region(e, region))
             and (start is None or e.time >= start)
             and (end is None or e.time <= end)
         ]
@@ -670,8 +764,8 @@ def create_app(
     @router.get("/projects/{slug}/peoples/{people_id}/log")
     def people_history(slug: Slug, people_id: str) -> dict[str, Any]:
         project = store.load(slug)
-        if people_id not in {p.id for p in project.peoples}:
-            raise NotFoundError(f"people {people_id!r}")
+        if people_id not in {p.id for p in project.all_peoples()}:
+            raise NotFoundError("people")
         log = people_log(project.events, people_id)
         texts = render_events(project, log)
         return {

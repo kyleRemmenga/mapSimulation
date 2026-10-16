@@ -107,6 +107,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 26rem; gap: .9rem; p
 .badge { font-size: .72rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem; }
 .filters { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: .5rem; }
 .filters select, .filters input { width: auto; }
+.chip { width: auto; padding: .15rem .6rem; border-radius: 999px; font-size: .85rem; }
+.chip.on { background: var(--accent); color: var(--accent-text, #fff); border-color: var(--accent); }
 
 .warnings { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: .5rem .7rem; margin-bottom: .6rem; }
 .warnings ul { margin: .3rem 0 0 1.1rem; padding: 0; }
@@ -131,3 +133,15 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   #project-select { min-width: 0; flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+fieldset.source { border: 0; padding: 0; margin: .5rem 0; display: flex; gap: 1rem; flex-wrap: wrap; }
+fieldset.source legend { padding: 0; font-size: .9rem; }
+label.inline { display: inline-flex; align-items: center; gap: .35rem; }
+label.inline input { width: auto; }
+#gen-canvas { display: block; width: 100%; max-height: 16rem; object-fit: contain; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 6px; margin: .4rem 0; }
+
+.trait-group { border: 0; padding: 0; margin: .4rem 0; }
+.trait-group legend { padding: 0; font-size: .8rem; color: var(--muted, inherit); text-transform: uppercase; letter-spacing: .04em; }
+.trait-row { display: grid; grid-template-columns: 7.5rem 1fr 2.2rem; gap: .5rem; align-items: center; }
+.trait-row label { margin: 0; font-size: .9rem; }
+.trait-value { font-variant-numeric: tabular-nums; font-size: .8rem; text-align: right; }

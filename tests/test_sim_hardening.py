@@ -43,15 +43,17 @@ def digest(events: tuple[Event, ...]) -> str:
 
 
 def reference_run() -> SimResult:
-    peoples = tuple(make_people(f"p{i}", aggression=0.3 + 0.1 * i) for i in range(5))
-    ctx = make_ctx(width=40, height=30, target=40, peoples=peoples, disasters=True)
+    peoples = tuple(
+        make_people(f"p{i}", belligerence=0.3 + 0.1 * i, martial=0.3 + 0.1 * i) for i in range(5)
+    )
+    ctx = make_ctx(width=40, height=30, target=40, peoples=peoples, disasters=True, splits=True)
     homes = assign_homes(peoples, ctx, random.Random(11))
     return simulate(ctx, homes, rng=random.Random(11), start=0.0, end=1000.0)
 
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "8c86d93979d57c50f3feaf9d135c4e4a13e94967528da394bd8ea9960792777b"
+GOLDEN = "61a4a1ae18dc0dca192c07e787a36761ae7c3da933e9a61c3ca70df4c964009f"
 
 
 def test_reference_history_is_pinned() -> None:
@@ -156,7 +158,10 @@ def test_simulate_validates_its_inputs() -> None:
 
 def test_a_people_dying_mid_war_ends_the_war_and_the_stale_resolution_is_ignored() -> None:
     params = SimParams(min_viable_population=1000.0)
-    a, b = make_people("a", aggression=1.0), make_people("b", aggression=1.0)
+    a, b = (
+        make_people("a", belligerence=1.0, martial=1.0),
+        make_people("b", belligerence=1.0, martial=1.0),
+    )
     ctx = make_ctx(width=24, height=12, target=24, peoples=(a, b), params=params)
     engine = _Engine(ctx, random.Random(0), 0.0, 500.0)
     engine.state.apply(make_event(K.FOUNDING, ("a",), region=0, population=2000))
@@ -191,8 +196,8 @@ def test_conquered_regions_really_change_hands() -> None:
         width=24,
         height=12,
         peoples=(
-            make_people("a", aggression=1.0, expansionism=0.0),
-            make_people("b", aggression=1.0, expansionism=0.0),
+            make_people("a", belligerence=1.0, martial=1.0, ambition=0.0, seafaring=0.0),
+            make_people("b", belligerence=1.0, martial=1.0, ambition=0.0, seafaring=0.0),
         ),
     )
     checked = 0
@@ -370,8 +375,10 @@ def test_invariants_on_worlds_with_water(w: int, h: int, map_seed: int, seed: in
 
     rng = np.random.default_rng(map_seed)
     cells = rng.integers(0, len(Terrain), size=(h, w), dtype=np.uint8)
-    peoples = tuple(make_people(f"p{i}", aggression=0.5 + 0.1 * i) for i in range(n))
-    ctx = make_ctx(cells, target=5, peoples=peoples)
+    peoples = tuple(
+        make_people(f"p{i}", belligerence=0.5 + 0.1 * i, martial=0.5 + 0.1 * i) for i in range(n)
+    )
+    ctx = make_ctx(cells, target=5, peoples=peoples, splits=True)
     regions: RegionMap = ctx.regions
     assume(len(regions.regions) >= n)
     homes = assign_homes(peoples, ctx, random.Random(seed))

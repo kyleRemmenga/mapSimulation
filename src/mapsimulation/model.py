@@ -13,6 +13,7 @@ new ``Event`` (``dataclasses.replace``) to change one.
 import json
 import math
 import unicodedata
+from collections.abc import Iterable
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 
@@ -24,6 +25,8 @@ from pydantic import (
     JsonValue,
     PlainSerializer,
     StringConstraints,
+    TypeAdapter,
+    ValidationError,
     model_validator,
 )
 from pydantic.dataclasses import dataclass
@@ -114,9 +117,30 @@ class EventKind(StrEnum):
     TREATY_BROKEN = "treaty_broken"
     TRADE = "trade"
     DISASTER = "disaster"
-    COLLAPSE = "collapse"
+    COLLAPSE = "collapse"  # a great people shatters into successor peoples
+    SPLIT = "split"  # a province breaks away (secession, or a rebel faction in a civil war)
     EXTINCTION = "extinction"
     NOTE = "note"  # free-form DM entry
+
+
+# The personality axes of a People, each 0..1. Each decision is driven by one axis, so traits
+# cannot cancel or contradict each other (ambition covers land expansion and tempo, honor covers
+# keeping treaties and answering allies; martial also decides who looks like a good target):
+#   belligerence  how readily it starts wars          martial      how well it fights them
+#   ambition      land expansion and decision pace    seafaring    settling across the sea
+#   sociability   forming alliances                   mercantilism opening trade routes
+#   honor         keeping treaties and answering allies' calls
+#   cohesion      how large a realm it can hold together before provinces break away
+TRAIT_FIELDS: tuple[str, ...] = (
+    "belligerence",
+    "martial",
+    "ambition",
+    "seafaring",
+    "sociability",
+    "mercantilism",
+    "honor",
+    "cohesion",
+)
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)
@@ -126,11 +150,16 @@ class People:
     id: PeopleId
     name: Name
     color: Color = "#888888"
-    aggression: Trait = 0.5
-    expansionism: Trait = 0.5
-    diplomacy: Trait = 0.5
+    belligerence: Trait = 0.5
+    martial: Trait = 0.5
+    ambition: Trait = 0.5
+    seafaring: Trait = 0.5
+    sociability: Trait = 0.5
+    mercantilism: Trait = 0.5
+    honor: Trait = 0.5
+    cohesion: Trait = 0.5
     home_region: Annotated[int, Field(ge=0)] | None = None
-    origin: Literal["dm", "generated"] = "dm"
+    origin: Literal["dm", "generated", "split"] = "dm"
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)
@@ -153,6 +182,76 @@ class Event:
             msg = "actors must be distinct"
             raise ValueError(msg)
         return self
+
+
+MAX_SUCCESSORS = 6  # most peoples one collapse may create
+_PEOPLE_ADAPTER = TypeAdapter(People)
+
+
+def parse_child(raw: object) -> People:
+    """Validate the people a ``split``/``collapse`` event creates; raises ``ValueError``.
+
+    A child lives only inside its event's payload (the history stays a pure fold of events), so
+    it must be a complete, valid ``People`` born by splitting (``origin="split"``, no homeland).
+    """
+    if not isinstance(raw, dict):
+        msg = "a new people must be an object"
+        raise ValueError(msg)
+    try:
+        child = _PEOPLE_ADAPTER.validate_json(json.dumps(raw))  # (JSON mode: plain objects)
+    except (ValidationError, ValueError, TypeError, RecursionError) as exc:
+        msg = "the new people is not valid"
+        raise ValueError(msg) from exc
+    if child.origin != "split" or child.home_region is not None:
+        msg = "a people born by splitting must have origin 'split' and no chosen homeland"
+        raise ValueError(msg)
+    return child
+
+
+def children_of(event: Event) -> tuple[People, ...]:
+    """The peoples ``event`` brings into being, if it is shaped like a real split or collapse.
+
+    A child counts only when its id sits in the matching actor slot (``actors[1]`` of a split,
+    ``actors[i + 1]`` of a collapse), so the parent is always ``actors[0]``. Anything else is
+    skipped here and rejected, with a reason, when the reducer applies the event.
+    """
+    if event.kind == EventKind.SPLIT:
+        raws: list[object] = [event.payload.get("child")]
+    elif event.kind == EventKind.COLLAPSE:
+        listed = event.payload.get("children")
+        if not isinstance(listed, list) or len(listed) > MAX_SUCCESSORS:
+            return ()
+        raws = [c.get("child") if isinstance(c, dict) else None for c in listed]
+    else:
+        return ()
+    if len(event.actors) != len(raws) + 1:
+        return ()
+    found: list[People] = []
+    for slot, raw in zip(event.actors[1:], raws, strict=True):
+        try:
+            child = parse_child(raw)
+        except ValueError:
+            continue
+        if child.id == slot:
+            found.append(child)
+    return tuple(found)
+
+
+def born_in(events: Iterable[Event]) -> dict[str, tuple[People, str, float]]:
+    """Every people born inside the history: id -> (definition, parent id, year of birth).
+
+    In order of birth; when two events define the same id the earlier one wins.
+    """
+    born: dict[str, tuple[People, str, float]] = {}
+    for event in sorted(events, key=lambda e: e.time):
+        for child in children_of(event):
+            born.setdefault(child.id, (child, event.actors[0], event.time))
+    return born
+
+
+def derived_peoples(events: Iterable[Event]) -> tuple[People, ...]:
+    """Every people born inside the history, in order of birth."""
+    return tuple(person for person, _, _ in born_in(events).values())
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)
@@ -185,7 +284,7 @@ class SimParams:
     founding_fraction: _Fraction = 0.5  # starting population as a share of homeland capacity
     expansion_threshold: _Fraction = 0.7  # population/capacity needed before expanding or warring
     war_chance: _Fraction = (
-        0.1  # base chance per decision that a maximally aggressive people attacks
+        0.1  # base chance per decision that a maximally belligerent people attacks
     )
     war_duration: _Positive = 6.0  # mean years a war lasts
     truce_years: _Positive = 50.0  # years before the same pair may fight again
@@ -196,12 +295,14 @@ class SimParams:
     # neighbouring coasts are linked, so values above the widest gap you care about change little.
     sea_range: Annotated[float, Field(ge=0.0, le=1024.0, allow_inf_nan=False)] = 25.0
     sea_settlement_chance: _Fraction = 0.3  # chance a crowded people with no free land sails off
-    alliance_chance: _Fraction = 0.2  # base chance per decision that a diplomatic people allies
+    alliance_chance: _Fraction = 0.2  # base chance per decision that a sociable people allies
     alliance_duration: _Positive = 150.0  # mean years before an alliance lapses
-    betrayal_chance: _Fraction = 0.1  # base chance per decision that a hard people breaks faith
+    betrayal_chance: _Fraction = (
+        0.1  # base chance per decision that a dishonourable people breaks faith
+    )
     intervention_chance: _Fraction = 0.5  # chance each ally joins a war on its friend's side
     trade_chance: _Fraction = (
-        0.25  # base chance per decision that a diplomatic people opens a route
+        0.25  # base chance per decision that a mercantile people opens a route
     )
     trade_duration: _Positive = 100.0  # mean years before a trade route lapses
     trade_bonus: _Fraction = 0.08  # capacity gained per open route (at most 3 routes count)
@@ -210,6 +311,15 @@ class SimParams:
     disaster_rate: Annotated[float, Field(ge=0.0, le=100.0, allow_inf_nan=False)] = 6.0
     cataclysm_chance: _Fraction = 0.01  # share of all disasters that are world-shaking meteors
     ruin_years: _Positive = 60.0  # years a ruined region stays unsettleable before it recovers
+    # Splitting: a people holding more than ``cohesion_share * (0.5 + cohesion)`` of the map's
+    # regions is overextended, and at each decision it may fracture with chance ``split_chance``
+    # per unit of overextension beyond 1 (0 turns splitting off). Past ``collapse_share`` of the
+    # map it may shatter into several peoples at once.
+    split_chance: _Fraction = 0.08
+    cohesion_share: _Fraction = 0.25  # share of the map a middling (cohesion 0.5) people can hold
+    collapse_share: _Fraction = 0.5  # share of the map at which a realm may shatter
+    civil_war_share: _Fraction = 0.4  # share of its regions a rebel faction takes
+    max_peoples: Annotated[int, Field(ge=1, le=1000)] = 24  # no splits while this many live
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

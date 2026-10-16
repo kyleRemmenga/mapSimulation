@@ -2,17 +2,18 @@
 
 import colorsys
 import random
+from dataclasses import replace
 
 import numpy as np
 
 from mapsimulation.model import People
 from mapsimulation.project import ProjectError
 from mapsimulation.sim.state import SimContext
+from mapsimulation.traits import roll_traits
 
 _ONSET = ("Ka", "Ve", "Tor", "Mi", "Sa", "Dro", "El", "Ba", "Hu", "Ny", "Or", "Ze", "Al", "Gru")
 _MIDDLE = ("ra", "li", "mo", "ven", "du", "sha", "ki", "ro", "tha", "ne")
 _ENDING = ("ni", "dar", "mir", "kesh", "lund", "ath", "orn", "ia", "ek", "wen")
-_TRAIT_RANGE = (0.1, 0.9)
 
 
 def assign_homes(
@@ -87,7 +88,7 @@ def generate_peoples(
         if attempts > 1000 + 100 * count:
             msg = "could not generate enough unique people names"
             raise ProjectError(msg)
-        name = _make_name(rng)
+        name = make_name(rng)
         slug = name.lower()
         if slug in names or slug in ids:
             continue
@@ -95,21 +96,16 @@ def generate_peoples(
         ids.add(slug)
         hue = (len(existing) + len(made)) * 0.618033988749895 % 1.0
         r, g, b = colorsys.hsv_to_rgb(hue, 0.55, 0.85)
-        low, high = _TRAIT_RANGE
-        made.append(
-            People(
-                id=slug,
-                name=name,
-                color=f"#{round(r * 255):02x}{round(g * 255):02x}{round(b * 255):02x}",
-                aggression=round(rng.uniform(low, high), 2),
-                expansionism=round(rng.uniform(low, high), 2),
-                diplomacy=round(rng.uniform(low, high), 2),
-                origin="generated",
-            )
+        person = People(
+            id=slug,
+            name=name,
+            color=f"#{round(r * 255):02x}{round(g * 255):02x}{round(b * 255):02x}",
+            origin="generated",
         )
+        made.append(replace(person, **roll_traits(rng)))
     return tuple(made)
 
 
-def _make_name(rng: random.Random) -> str:
+def make_name(rng: random.Random) -> str:
     middle = rng.choice(_MIDDLE) if rng.random() < 0.5 else ""
     return rng.choice(_ONSET) + middle + rng.choice(_ENDING)

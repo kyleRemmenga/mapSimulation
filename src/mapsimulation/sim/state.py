@@ -35,10 +35,20 @@ war_ended  actors=(aggressor, defender), payload: outcome ("attacker_victory",
            "defender_victory", "stalemate"), winner/loser (people ids, null on
            stalemate), regions_taken [region ids], casualties {people: fraction}
 extinction actors=(people,); its remaining regions become unowned
+split      actors=(parent, child), payload: child (a full People, origin "split"; its id must be
+           the second actor), cause ("secession" or "civil_war"), regions [parent's regions that
+           pass to the child; the parent keeps at least one], population_share (0, 1) of the
+           parent's current population that goes with them. A civil war also opens a war with
+           the child as aggressor, which ends through the usual war_ended event.
+collapse   actors=(parent, child, child, ...) (two or more children), payload.children: a list
+           (same order as the actors) of {child (a People), regions, population_share}; regions
+           are disjoint and the shares sum to at most 1. What the children do not take stays
+           with the parent; a parent left with no regions dies out (like an extinction).
 note       ignored
 ========== ============================================================================
 
-Other kinds raise ``InvalidEventError`` until the simulation supports them.
+Other kinds raise ``InvalidEventError`` until the simulation supports them. A child people
+exists only in its event's payload: the state keeps its definition in ``extra_peoples``.
 Coordinates and regions come from ``mapsimulation.regions``.
 """
 
@@ -50,7 +60,7 @@ from dataclasses import dataclass, field
 from pydantic import JsonValue
 
 from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import Event, EventKind, People, SimParams
+from mapsimulation.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
 from mapsimulation.regions import RegionMap
 from mapsimulation.sea import compute_sea_links
 
@@ -74,6 +84,8 @@ DISASTER_TYPES = (
     "flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor",
 )  # fmt: skip
 OUTCOMES = ("attacker_victory", "defender_victory", "stalemate")
+SPLIT_CAUSES = ("secession", "civil_war")
+MAX_TOTAL_PEOPLES = 1_000  # peoples one history may hold (the DM's plus those born in it)
 
 
 class InvalidEventError(ValueError):
@@ -135,8 +147,18 @@ class WorldState:
         self.trade: dict[frozenset[str], float] = {}  # pair -> when the route opened
         self.last_treaty_end: dict[frozenset[str], float] = {}
         self.ruined_until: dict[int, float] = {}  # region -> year it recovers from a disaster
+        self.extra_peoples: dict[str, People] = {}  # peoples born in the history (splits)
 
     # ---- queries -----------------------------------------------------------------------
+
+    def knows(self, people_id: str) -> bool:
+        """Is this a people of the project, or one born in the history so far?"""
+        return people_id in self.ctx.peoples or people_id in self.extra_peoples
+
+    def person(self, people_id: str) -> People:
+        """The definition of a people, whether set up by the DM or born in the history."""
+        born = self.extra_peoples.get(people_id)
+        return born if born is not None else self.ctx.peoples[people_id]
 
     def is_alive(self, people_id: str) -> bool:
         state = self.peoples.get(people_id)
@@ -191,6 +213,7 @@ class WorldState:
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.trade.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_treaty_end.items())),
             tuple(sorted(self.ruined_until.items())),
+            tuple(sorted(self.extra_peoples.items(), key=lambda item: item[0])),
         )
 
     def copy(self) -> "WorldState":
@@ -207,6 +230,7 @@ class WorldState:
         clone.trade = dict(self.trade)
         clone.last_treaty_end = dict(self.last_treaty_end)
         clone.ruined_until = dict(self.ruined_until)
+        clone.extra_peoples = dict(self.extra_peoples)
         return clone
 
     # ---- reducer -----------------------------------------------------------------------
@@ -225,6 +249,8 @@ class WorldState:
             EventKind.TRADE: self._trade,
             EventKind.DISASTER: self._disaster,
             EventKind.EXTINCTION: self._extinction,
+            EventKind.SPLIT: self._split,
+            EventKind.COLLAPSE: self._collapse,
             EventKind.NOTE: self._note,
         }.get(event.kind)
         if handler is None:
@@ -296,9 +322,7 @@ class WorldState:
             msg = f"event {e.id}: intervention must be true or false"
             raise InvalidEventError(msg)
         principal = e.payload.get("on_behalf_of")
-        if principal is not None and (
-            not isinstance(principal, str) or principal not in self.ctx.peoples
-        ):
+        if principal is not None and (not isinstance(principal, str) or not self.knows(principal)):
             msg = f"event {e.id}: on_behalf_of must be a known people"
             raise InvalidEventError(msg)
         self.wars[key] = War(aggressor=a, defender=d, started=e.time)
@@ -477,20 +501,154 @@ class WorldState:
     def _extinction(self, e: Event) -> None:
         (pid,) = self._actors(e, 1)
         self._require_alive(pid, e)
+        self._end_people(pid, e.time)
+
+    def _end_people(self, pid: str, time: float) -> None:
+        """A people ceases to exist: its land is freed and its wars, treaties and routes end."""
         for region in sorted(self.regions_of.get(pid, ())):
-            self._release(region, e.time)
+            self._release(region, time)
         state = self.peoples[pid]
         state.alive = False
         state.population = 0.0
-        state.as_of = e.time
+        state.as_of = time
         for key in [k for k in self.wars if pid in k]:
             del self.wars[key]
         for key in [k for k in self.alliances if pid in k]:
             del self.alliances[key]
         for key in [k for k in self.trade if pid in k]:
             (partner,) = key - {pid}
-            self._commit(partner, e.time)  # their growth so far used the route's capacity
+            self._commit(partner, time)  # their growth so far used the route's capacity
             del self.trade[key]
+
+    def _split(self, e: Event) -> None:
+        parent, child_id = self._actors(e, 2)
+        self._require_alive(parent, e)
+        child = self._newborn(e, e.payload.get("child"), child_id)
+        cause = e.payload.get("cause")
+        if cause not in SPLIT_CAUSES:
+            msg = f"event {e.id}: cause must be one of {SPLIT_CAUSES}"
+            raise InvalidEventError(msg)
+        regions = self._breakaway(e, parent, e.payload.get("regions"))
+        if len(regions) >= len(self.regions_of.get(parent, ())):
+            msg = f"event {e.id}: {parent} must keep at least one region"
+            raise InvalidEventError(msg)
+        share = self._share(e, e.payload.get("population_share"))
+        self._check_newborn_population(e, self.population_at(parent, e.time) * share)
+        self._commit(parent, e.time)
+        self._spawn(parent, child, regions, share, e.time)
+        if cause == "civil_war":
+            self.wars[pair_key(child.id, parent)] = War(child.id, parent, e.time)
+
+    def _collapse(self, e: Event) -> None:
+        if not 3 <= len(e.actors) <= MAX_SUCCESSORS + 1:
+            msg = f"event {e.id}: a collapse needs a parent and 2 to {MAX_SUCCESSORS} successors"
+            raise InvalidEventError(msg)
+        parent, *child_ids = e.actors
+        self._require_alive(parent, e)
+        listed = e.payload.get("children")
+        if not isinstance(listed, list) or len(listed) != len(child_ids):
+            msg = f"event {e.id}: children must list one entry per successor actor"
+            raise InvalidEventError(msg)
+        parent_population = self.population_at(parent, e.time)
+        plans: list[tuple[People, list[int], float]] = []
+        taken: set[int] = set()
+        for child_id, entry in zip(child_ids, listed, strict=True):
+            if not isinstance(entry, dict):
+                msg = f"event {e.id}: each successor must be an object"
+                raise InvalidEventError(msg)
+            child = self._newborn(e, entry.get("child"), child_id)
+            if any(
+                child.id == p.id or child.name.casefold() == p.name.casefold() for p, _, _ in plans
+            ):
+                msg = f"event {e.id}: successors need distinct ids and names"
+                raise InvalidEventError(msg)
+            regions = self._breakaway(e, parent, entry.get("regions"))
+            if taken & set(regions):
+                msg = f"event {e.id}: successors cannot share a region"
+                raise InvalidEventError(msg)
+            taken |= set(regions)
+            share = self._share(e, entry.get("population_share"))
+            self._check_newborn_population(e, parent_population * share)
+            plans.append((child, regions, share))
+        if sum(share for _, _, share in plans) > 1.0 + 1e-9:
+            msg = f"event {e.id}: successors cannot take more than all of the population"
+            raise InvalidEventError(msg)
+        self._commit(parent, e.time)
+        for child, regions, share in plans:
+            self._spawn(parent, child, regions, share, e.time, of=parent_population)
+        if not self.regions_of.get(parent):
+            self._end_people(parent, e.time)
+
+    def _newborn(self, e: Event, raw: JsonValue | None, expected_id: str) -> People:
+        try:
+            child = parse_child(raw)
+        except ValueError as exc:
+            msg = f"event {e.id}: {exc}"
+            raise InvalidEventError(msg) from exc
+        if child.id != expected_id:
+            msg = f"event {e.id}: the new people's id must match its actor entry"
+            raise InvalidEventError(msg)
+        if self.knows(child.id) or child.id in self.peoples:
+            msg = f"event {e.id}: a people called {child.id!r} already exists"
+            raise InvalidEventError(msg)
+        name = child.name.casefold()
+        if any(
+            p.name.casefold() == name
+            for p in (*self.ctx.peoples.values(), *self.extra_peoples.values())
+        ):
+            msg = f"event {e.id}: another people already has that name"
+            raise InvalidEventError(msg)
+        if len(self.ctx.peoples) + len(self.extra_peoples) >= MAX_TOTAL_PEOPLES:
+            msg = f"event {e.id}: a world holds at most {MAX_TOTAL_PEOPLES} peoples"
+            raise InvalidEventError(msg)
+        return child
+
+    def _breakaway(self, e: Event, parent: str, raw: JsonValue | None) -> list[int]:
+        regions = _int_list(raw, e, "regions")
+        if not regions or len(set(regions)) != len(regions):
+            msg = f"event {e.id}: regions must be a non-empty list without repeats"
+            raise InvalidEventError(msg)
+        for region in regions:
+            if not 0 <= region < len(self.owner) or self.owner[region] != parent:
+                msg = f"event {e.id}: region {region} does not belong to {parent}"
+                raise InvalidEventError(msg)
+        return regions
+
+    def _share(self, e: Event, raw: JsonValue | None) -> float:
+        share = _number(raw, e, "population_share")
+        if not math.isfinite(share) or not 0.0 < share < 1.0:
+            msg = f"event {e.id}: population_share must be between 0 and 1"
+            raise InvalidEventError(msg)
+        return share
+
+    def _check_newborn_population(self, e: Event, population: float) -> None:
+        if not MIN_FOUNDING_POPULATION <= population <= MAX_POPULATION:
+            msg = f"event {e.id}: a new people needs between 1 and {MAX_POPULATION:g} people"
+            raise InvalidEventError(msg)
+
+    def _spawn(
+        self,
+        parent: str,
+        child: People,
+        regions: list[int],
+        share: float,
+        time: float,
+        *,
+        of: float | None = None,
+    ) -> None:
+        """Create ``child`` (already validated) with ``regions`` and ``share`` of the population.
+
+        ``of`` is the parent's population the share applies to (default: its current one), so a
+        collapse's successors all take their share of the same starting figure.
+        """
+        base = self.peoples[parent].population if of is None else of
+        population = base * share
+        self.peoples[parent].population = max(0.0, self.peoples[parent].population - population)
+        self.extra_peoples[child.id] = child
+        self.peoples[child.id] = PeopleState(alive=True, population=population, as_of=time)
+        for region in regions:
+            self._release(region, time)
+            self._assign(region, child.id, time)
 
     # ---- helpers -----------------------------------------------------------------------
 

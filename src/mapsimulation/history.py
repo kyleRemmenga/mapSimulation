@@ -20,6 +20,37 @@ def people_log(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:
     return tuple(sorted(mine, key=lambda e: e.time))
 
 
+_REGION_LISTS = ("regions", "lost_regions", "regions_taken")  # payload lists of region numbers
+
+
+def touches_region(event: Event, region: int) -> bool:
+    """Does ``event`` concern ``region``?
+
+    True for an event placed there (founding, expansion, a disaster's epicentre), one whose
+    payload names it (hit, lost, ruined or conquered by a war, or the shore a voyage left
+    from), and any entry whose text refers to it as ``{region:<number>}``.
+    """
+    if event.region == region:
+        return True
+    payload = event.payload
+    for key in _REGION_LISTS:
+        listed = payload.get(key)
+        if isinstance(listed, list) and region in listed:
+            return True
+    if payload.get("from_region") == region:
+        return True
+    successors = payload.get("children")
+    if isinstance(successors, list):
+        for entry in successors:
+            listed = entry.get("regions") if isinstance(entry, dict) else None
+            if isinstance(listed, list) and region in listed:
+                return True
+    ruins = payload.get("ruins")
+    if isinstance(ruins, dict) and str(region) in ruins:
+        return True
+    return f"{{region:{region}}}" in event.text
+
+
 def homelands(events: tuple[Event, ...]) -> dict[str, int]:
     """Homeland region of every founded people, taken from its founding event."""
     return {
@@ -55,7 +86,7 @@ def render_events(project: Project, events: Sequence[Event] | None = None) -> tu
     needs_regions = any("{region:" in e.text for e in chosen)
     trustworthy = needs_regions and project.layout_status() != "changed"
     names = project.region_names() if trustworthy else ()
-    peoples = {p.id: p.name for p in project.peoples}
+    peoples = {p.id: p.name for p in project.all_peoples()}
     return tuple(render_text(e.text, peoples=peoples, regions=names) for e in chosen)
 
 
@@ -81,7 +112,7 @@ def export_markdown(project: Project) -> str:
     lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in ordered] or [
         "_No history yet._"
     ]
-    for people in project.peoples:
+    for people in project.all_peoples():
         lines += ["", f"## {_line(people.name)}", ""]
         log = people_log(ordered, people.id)
         lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in log] or [

@@ -222,3 +222,6 @@ __marimo__/
 # Claude local overrides
 .claude/settings.local.json
 .claude/worktrees/
+
+# Projects created by the app (default --root)
+worlds/
