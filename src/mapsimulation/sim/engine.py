@@ -740,6 +740,8 @@ class _Engine:
         """Cut ``owned`` into ``parts`` compact groups around spread-out seeds.
 
         Returns the ``parts - 1`` breakaway groups; the parent keeps the group around the centre.
+        Groups follow land borders only (sea links are ignored), so a sea-settled holding stays a
+        piece of its own.
         """
         if len(owned) < parts + 1:
             return None
@@ -769,22 +771,33 @@ class _Engine:
         claimed: set[int] = set()
         # Each seed grows over land borders, nearest first, so groups stay connected.
         queue = [(0.0, sd, sd) for sd in seeds]  # (distance to the group's seed, region, seed)
+        heapq.heapify(queue)
         while queue:
-            queue.sort()
-            _, r, sd = queue.pop(0)
+            _, r, sd = heapq.heappop(queue)
             if r in claimed:
                 continue
             claimed.add(r)
             buckets[sd].append(r)
-            queue.extend(
-                (math.dist(centroids[n], centroids[sd]), n, sd)
-                for n in sorted(self.ctx.regions.neighbors_of(r) & held)
-                if n not in claimed
+            for n in sorted(self.ctx.regions.neighbors_of(r) & held):
+                if n not in claimed:
+                    heapq.heappush(queue, (math.dist(centroids[n], centroids[sd]), n, sd))
+        # A piece of the realm with no seed (across water) goes whole to the nearest seed.
+        for r in owned:
+            if r in claimed:
+                continue
+            piece: set[int] = set()
+            todo = [r]
+            while todo:
+                x = todo.pop()
+                if x not in piece:
+                    piece.add(x)
+                    todo.extend(self.ctx.regions.neighbors_of(x) & held - claimed - piece)
+            claimed |= piece
+            nearest = min(
+                seeds,
+                key=lambda sd: (min(math.dist(centroids[x], centroids[sd]) for x in piece), sd),
             )
-        for r in owned:  # holdings cut off from every seed (across water) go to the nearest one
-            if r not in claimed:
-                nearest = min(seeds, key=lambda sd: (math.dist(centroids[r], centroids[sd]), sd))
-                buckets[nearest].append(r)
+            buckets[nearest].extend(piece)
         return [sorted(buckets[sd]) for sd in seeds[1:]]
 
     def _capacity_share(

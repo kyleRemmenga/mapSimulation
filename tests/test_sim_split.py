@@ -619,21 +619,30 @@ def test_a_breakaway_province_is_one_connected_piece(seed: int) -> None:
     assert len(components(engine, province)) == 1
 
 
-@pytest.mark.parametrize("seed", range(20))
-def test_collapse_groups_cover_the_realm_and_stay_connected(seed: int) -> None:
-    engine, strip = overextended(12)
-    groups = engine._partition(strip, 3)  # pyright: ignore[reportPrivateUsage]
+@pytest.mark.parametrize("parts", [2, 3, 5])
+@pytest.mark.parametrize("map_seed", range(4))
+def test_collapse_groups_partition_the_realm_and_follow_land_borders(
+    parts: int, map_seed: int
+) -> None:
+    ctx = make_ctx(
+        width=40,
+        height=30,
+        target=40,
+        peoples=(make_people("a"),),
+        splits=True,
+        map_seed=map_seed,
+    )
+    engine = _Engine(ctx, random.Random(0), 0.0, 1000.0)
+    owned = [r.id for r in ctx.regions.regions]
+    groups = engine._partition(owned, parts)  # pyright: ignore[reportPrivateUsage]
     assert groups is not None
-    assert all(len(components(engine, g)) == 1 for g in groups)
-    kept = set(strip) - {r for g in groups for r in g}
-    assert not any(set(g) & kept for g in groups)
-    assert sum(len(g) for g in groups) + len(kept) == len(strip)
-
-
-def test_collapse_groups_never_mix_pieces_of_a_split_realm() -> None:
-    engine, strip = overextended(12)
-    realm_ = strip[:4] + strip[8:]  # two pieces with a gap between them
-    groups = engine._partition(realm_, 2)  # pyright: ignore[reportPrivateUsage]
-    assert groups is not None
-    assert all(len(components(engine, g)) <= 2 for g in groups)
-    assert set(realm_) >= {r for g in groups for r in g}
+    assert len(groups) == parts - 1
+    flat = [r for g in groups for r in g]
+    assert len(flat) == len(set(flat))
+    assert set(flat) <= set(owned)
+    assert all(groups)
+    whole = components(engine, owned)
+    for g in groups:
+        # every piece of a group is either grown from its seed (at most one) or a whole landmass
+        loose = [c for c in components(engine, g) if c not in whole]
+        assert len(loose) <= 1
