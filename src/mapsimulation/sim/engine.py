@@ -464,13 +464,19 @@ class _Engine:
             "skipped_event": original,
         }
         shown = event.text[:400]
+        hint = ""
+        if any(not self.state.knows(a) for a in event.actors):
+            hint = (
+                " A people it names does not exist in this re-simulated history (peoples born by a"
+                " split are regenerated with new names), so it will keep being skipped."
+            )
         self._end_anyway(event)
         self._emit(
             max(event.time, self.state.now),
             EventKind.NOTE,
             tuple(a for a in event.actors if self.state.knows(a)),  # (a lost split's child is gone)
             f"WARNING: pinned {event.kind.value} {event.id} could not happen ({reason[:200]}). "
-            f"It said: {shown}",
+            f"It said: {shown}{hint}",
             region=event.region,
             payload=payload,
         )

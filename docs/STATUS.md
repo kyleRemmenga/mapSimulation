@@ -1,7 +1,8 @@
 # Project status
 
-Last updated: 2026-10-14. PRs #1 (API hardening) and #2 (ruined regions) are merged into `main`.
-Current branch `feature/region-history` (one commit ahead of `main`, no PR yet).
+Last updated: 2026-10-16. PRs #1 (API hardening) and #2 (ruined regions) are merged into `main`.
+Current branch `feature/people-splits` carries region history, map generation, the seven trait axes
+and splitting (no PR yet; reviewed by code, simulation and security reviewers, findings addressed).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -18,12 +19,12 @@ usage is in `README.md`.
 - History views: click a region to list every event touching it (`GET /events?region=`); a
   **People History** button opens the History tab filtered to that people; kind filters are
   Expansion/Military/Diplomacy/Disasters/Notes chips (the `kind` query parameter repeats).
-- Map generation (branch `feature/map-generation`, uncommitted): `mapgen.py` templates (continent,
+- Map generation (committed on this branch): `mapgen.py` templates (continent,
   islands, mountainous, river valley) rendered to a palette PNG at project creation, with a preview
   and re-roll in the New project dialog; `stamps.py` shaped features (mountains, lake, river, forest,
   desert, island) previewed by `POST .../terrain-stamp` and saved as terrain corrections.
   The e2e script has a new generate+stamp section that has not been run (Playwright not installed).
-- Personality (branch `feature/people-traits`, committed): seven independent trait axes
+- Personality (committed): seven independent trait axes
   (belligerence, martial, ambition, seafaring, sociability, mercantilism, honor) plus `cohesion`,
   archetype-seeded generation and a derived temperament label; schema 2 migrates old projects.
 - Splitting (branch `feature/people-splits`): overextended peoples lose provinces to secession,
@@ -34,20 +35,21 @@ usage is in `README.md`.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, ~642 tests; runs in the pre-commit hook, ~90 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, ~890 tests; runs in the pre-commit hook, ~150 s).
 - `PLAYWRIGHT_FROM=<dir containing node_modules/playwright> ./scripts/e2e.sh` drives the real UI
   (not part of `check.sh`; needs Playwright installed outside the repo).
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
 
 ## Open items (none block merging)
 1. **Warning payloads** (skipped pinned events) are larger than needed.
-2. `worlds/test/` (a sample project, ~75k-line `project.json`) was committed with the region-history
-   work and has uncommitted regeneration diffs; decide whether it belongs in the repo or in `.gitignore`.
-3. `feature/region-history` still needs reviewers, `/code-review`, and a PR.
+2. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
+   (regenerated children get new names and ids); the warning now says so.
+3. The e2e script's generate+stamp section has not been run (Playwright not installed here).
+4. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later
-- Children's traits are not DM-editable yet (edit the event payload); splits ignore land
-  connectivity (regions are grouped by distance), so a child can hold detached islands.
+- Children's traits are not DM-editable yet (edit the event payload).
+- Splits follow land borders only; a sea-settled holding is its own piece.
 - Relationship view between peoples; compare two seeds; clearer pinned-vs-simulated display.
 - Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
 

@@ -646,3 +646,15 @@ def test_collapse_groups_partition_the_realm_and_follow_land_borders(
         # every piece of a group is either grown from its seed (at most one) or a whole landmass
         loose = [c for c in components(engine, g) if c not in whole]
         assert len(loose) <= 1
+
+
+def test_a_skipped_event_naming_a_vanished_people_says_why_it_will_keep_being_skipped() -> None:
+    engine, _ = overextended(4)
+    ghost = make_event(K.ALLIANCE, ("a", "regenerated-child"), time=5.0)
+    engine._skip_forced(ghost, "unknown people")  # pyright: ignore[reportPrivateUsage]
+    note = engine.events[-1]
+    assert "split are regenerated" in note.text
+    engine._skip_forced(  # pyright: ignore[reportPrivateUsage]
+        make_event(K.ALLIANCE, ("a", "b"), time=6.0), "not allowed"
+    )
+    assert "regenerated" not in engine.events[-1].text
