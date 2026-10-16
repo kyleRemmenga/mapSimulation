@@ -47,7 +47,6 @@ usage is in `README.md`.
 3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later
-- Children's traits are not DM-editable yet (edit the event payload).
 - Splits follow land borders only; a sea-settled holding is its own piece.
 - Relationship view between peoples; compare two seeds; clearer pinned-vs-simulated display.
 - Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.

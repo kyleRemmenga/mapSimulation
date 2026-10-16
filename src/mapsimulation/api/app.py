@@ -40,6 +40,7 @@ from mapsimulation.edit import (
     EditConflictError,
     EditResult,
     delete_event,
+    edit_born_people,
     edit_event,
     insert_event,
     new_event_id,
@@ -642,8 +643,11 @@ def create_app(
             msg = f"editable fields: {sorted(allowed)}"
             raise ProjectError(msg)
 
-        def change(p: Project) -> Project:
+        def change(p: Project) -> Project | EditResult:
             current = next((x for x in p.peoples if x.id == people_id), None)
+            born = p.born_peoples().get(people_id) if current is None else None
+            if born is not None:
+                current = born[0]
             if current is None:
                 msg = f"unknown people {people_id!r}"
                 raise ProjectError(msg)
@@ -652,9 +656,12 @@ def create_app(
             except (ValidationError, ValueError, TypeError) as exc:
                 raise ProjectError(short_error(exc)) from exc
             _require_unused_name(p, updated.name, people_id)
+            if born is not None:
+                return edit_born_people(p, updated)  # (replays the history: see heavy below)
             return p.evolve(peoples=tuple(updated if x.id == people_id else x for x in p.peoples))
 
-        return mutate(slug, change)
+        # (heavy: editing a born people rebuilds the region map and replays the whole history)
+        return mutate(slug, change, heavy=True)
 
     @router.delete("/projects/{slug}/peoples/{people_id}")
     def remove_people(slug: Slug, people_id: str) -> dict[str, Any]:

@@ -543,7 +543,11 @@ function renderPeoples() {
     return h("div", { className: "people" },
       h("span", { className: "swatch", style: `background:${p.color}` }),
       h("strong", { className: live.alive ? "" : "dead" }, p.name),
-      h("span", {}, h("button", { className: "small", type: "button", onclick: () => showPeopleHistory(p.id) }, "History")),
+      h("span", {},
+        h("button", { className: "small", type: "button", onclick: () => showPeopleHistory(p.id) }, "History"),
+        " ",
+        h("button", { className: "small", type: "button", onclick: () => editPeople(p.id) }, "Edit"),
+      ),
       h("span", { className: "stats" }, `${p.temperament} · split from ${parent ? parent.name : p.parent} in ${formatYear(p.born)} · ${status}`),
     );
   });
@@ -609,6 +613,7 @@ function traitSliders(prefix, valueOf) {
 
 function editPeople(id) {
   const p = peopleById().get(id);
+  const born = p.origin === "split";
   const dialog = $("#edit-dialog");
   const name = h("input", { name: "name", value: p.name, maxlength: 80, required: true });
   const color = h("input", { name: "color", type: "color", value: p.color });
@@ -618,12 +623,13 @@ function editPeople(id) {
     h("label", {}, "Name", name),
     h("label", {}, "Colour", color),
     ...traits,
+    ...(born ? [h("p", { className: "muted" }, "Born in the history: saving rewrites this people inside the split that created it and pins that split (with any siblings born in it), so re-simulating keeps it as a fixed fact.")] : []),
     h("div", { className: "buttons" },
-      h("button", { type: "button", className: "danger", onclick: async () => {
+      ...(born ? [] : [h("button", { type: "button", className: "danger", onclick: async () => {
         if (!(await ask(`Remove ${p.name}? This is only possible before any history exists.`, "Remove"))) return;
         dialog.close("cancel");
         await mutate(`/peoples/${id}`, { method: "DELETE" }, `Removed ${p.name}.`);
-      } }, "Remove"),
+      } }, "Remove")]),
       h("span", { className: "spacer" }),
       h("button", { type: "button", "data-close": true }, "Cancel"),
       h("button", { type: "submit", className: "primary", value: "save" }, "Save"),
