@@ -41,11 +41,10 @@ usage is in `README.md`.
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
 
 ## Open items (none block merging)
-1. **Warning payloads** (skipped pinned events) are larger than needed.
-2. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
+1. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
    (regenerated children get new names and ids); the warning now says so.
-3. The e2e script's generate+stamp section has not been run (Playwright not installed here).
-4. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
+2. The e2e script's generate+stamp section has not been run (Playwright not installed here).
+3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later
 - Children's traits are not DM-editable yet (edit the event payload).
