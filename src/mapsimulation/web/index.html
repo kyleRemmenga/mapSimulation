@@ -31,11 +31,17 @@
             <label><input type="checkbox" id="show-backdrop"> Original map</label>
           </div>
         </details>
+        <div class="zoom-controls" role="group" aria-label="Zoom the map">
+          <button id="zoom-out" type="button" class="small" aria-label="Zoom out" title="Zoom out (-)">&minus;</button>
+          <button id="zoom-fit" type="button" class="small" aria-label="Fit the whole map" title="Fit the whole map (0)">Fit</button>
+          <button id="zoom-in" type="button" class="small" aria-label="Zoom in" title="Zoom in (+, or the scroll wheel)">+</button>
+          <output id="zoom-label" for="map" aria-live="polite">100%</output>
+        </div>
         <span class="spacer"></span>
         <span id="hover-info" class="muted" aria-live="polite"></span>
       </div>
       <div class="canvas-wrap">
-        <canvas id="map" tabindex="0" aria-label="World map; click a region to select it"></canvas>
+        <canvas id="map" tabindex="0" aria-label="World map; click a region to select it. Scroll or press plus and minus to zoom, arrow keys to pan"></canvas>
         <img id="backdrop" alt="" hidden>
       </div>
       <div class="timeline">

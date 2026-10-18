@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scrollForZoom, panStep, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -109,7 +109,7 @@ const S = {
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
   generation: 0, // bumped whenever the project changes, so late responses about the old one are dropped
   logToken: 0, logMore: false,
-  playing: null, scale: 1, hover: null,
+  playing: null, scale: 1, hover: null, zoom: 1,
 };
 
 function remember(slug) { try { localStorage.setItem("slug", slug); } catch { /* storage unavailable */ } }
@@ -171,6 +171,7 @@ async function loadProject(slug) {
   remember(slug);
   S.selected = null;
   S.story = null;
+  setZoom(1); // (a new project is shown fitted)
   S.relations = null;
   S.relationsPeople = "";
   S.detailId = null;
@@ -428,6 +429,111 @@ function describeRegion(region) {
   const here = (S.world.places?.[region.id] ?? []).filter((x) => x.fell == null).map((x) => x.name);
   const places = here.length ? ` · ${here.join(", ")}` : "";
   return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}${ruinNote(region.id)}${places}`;
+}
+
+// ---- zooming and panning the map ----------------------------------------------------------------------------------
+
+/**
+ * The width the map has when it fits its frame: its drawn width, or the frame's if that is smaller.
+ * (Worked out from sizes, not measured: scrollbars on a zoomed frame would change a measurement.)
+ */
+function fitWidth() {
+  return Math.min($("#map").width, $(".canvas-wrap").getBoundingClientRect().width);
+}
+
+function showZoom() {
+  $("#zoom-label").textContent = `${Math.round(S.zoom * 100)}%`;
+  $("#zoom-out").disabled = S.zoom <= 1;
+  $("#zoom-fit").disabled = S.zoom <= 1;
+  $("#zoom-in").disabled = S.zoom >= 8;
+  $("#map").classList.toggle("pannable", S.zoom > 1);
+}
+
+/**
+ * Zooms the map to `zoom` (a multiple of its fitted size). The point under (`clientX`, `clientY`)
+ * stays put, or the middle of the frame when none is given. The canvas keeps its drawing and only
+ * changes its displayed size inside the scrolling frame, so pointer-to-cell mapping stays exact.
+ */
+function setZoom(zoom, at = null) {
+  const wrap = $(".canvas-wrap");
+  const canvas = $("#map");
+  const next = clampZoom(zoom);
+  if (next === S.zoom) return;
+  const frame = wrap.getBoundingClientRect();
+  const pointerX = at ? at.clientX - frame.left : wrap.clientWidth / 2;
+  const pointerY = at ? at.clientY - frame.top : wrap.clientHeight / 2;
+  const fit = next === 1 ? 0 : fitWidth();
+  const oldZoom = S.zoom;
+  // the frame keeps the height it had when fitted, so zooming scrolls it instead of growing it
+  wrap.style.height = next === 1 ? "" : `${oldZoom === 1 ? frame.height : wrap.getBoundingClientRect().height}px`;
+  S.zoom = next;
+  canvas.style.width = next === 1 ? "" : `${fit * next}px`;
+  canvas.style.maxWidth = next === 1 ? "" : "none";
+  wrap.classList.toggle("zoomed", next > 1);
+  const to = scrollForZoom({ scrollLeft: wrap.scrollLeft, scrollTop: wrap.scrollTop, pointerX, pointerY, oldZoom, newZoom: next });
+  wrap.scrollLeft = to.left;
+  wrap.scrollTop = to.top;
+  showZoom();
+}
+
+function setupZoom() {
+  const wrap = $(".canvas-wrap");
+  const canvas = $("#map");
+  $("#zoom-in").addEventListener("click", () => setZoom(zoomStep(S.zoom, 1)));
+  $("#zoom-out").addEventListener("click", () => setZoom(zoomStep(S.zoom, -1)));
+  $("#zoom-fit").addEventListener("click", () => setZoom(1));
+  // the wheel over the map zooms around the pointer; at a limit it is left to scroll the page
+  canvas.addEventListener("wheel", (event) => {
+    if (event.shiftKey || event.ctrlKey) return;
+    const next = zoomStep(S.zoom, event.deltaY < 0 ? 1 : -1);
+    if (next === S.zoom) return;
+    event.preventDefault();
+    setZoom(next, event);
+  }, { passive: false });
+  canvas.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "+" || event.key === "=") setZoom(zoomStep(S.zoom, 1));
+    else if (event.key === "-" || event.key === "_") setZoom(zoomStep(S.zoom, -1));
+    else if (event.key === "0" || event.key === "Home") setZoom(1);
+    else {
+      const pan = S.zoom > 1 ? panStep(event.key, wrap.clientWidth, wrap.clientHeight) : null;
+      if (!pan) return;
+      wrap.scrollBy(pan.dx, pan.dy);
+    }
+    event.preventDefault();
+  });
+  // pan by dragging with the middle button, or with Space held (painting and stamping keep the left button)
+  let spaceDown = false;
+  canvas.addEventListener("keydown", (event) => { if (event.key === " ") { spaceDown = true; event.preventDefault(); } });
+  canvas.addEventListener("keyup", (event) => { if (event.key === " ") spaceDown = false; });
+  canvas.addEventListener("blur", () => { spaceDown = false; });
+  let drag = null;
+  canvas.addEventListener("pointerdown", (event) => {
+    if (S.zoom <= 1 || !(event.button === 1 || (event.button === 0 && spaceDown))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation(); // (not a click, a paint or a stamp)
+    canvas.setPointerCapture(event.pointerId);
+    canvas.classList.add("panning");
+    drag = { x: event.clientX, y: event.clientY, left: wrap.scrollLeft, top: wrap.scrollTop };
+  }, true);
+  canvas.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    event.stopImmediatePropagation();
+    wrap.scrollLeft = drag.left - (event.clientX - drag.x);
+    wrap.scrollTop = drag.top - (event.clientY - drag.y);
+  }, true);
+  const end = (event) => {
+    if (!drag) return;
+    event.stopImmediatePropagation();
+    drag = null;
+    canvas.classList.remove("panning");
+  };
+  canvas.addEventListener("pointerup", end, true);
+  canvas.addEventListener("pointercancel", end, true);
+  window.addEventListener("resize", () => { // a zoomed map keeps its zoom as the frame changes size
+    if (S.zoom > 1) { $("#map").style.width = `${fitWidth() * S.zoom}px`; }
+  });
+  showZoom();
 }
 
 function setupMapEvents() {
@@ -1517,6 +1623,7 @@ function setupProjectControls() {
 setupTabs();
 setupLayout();
 setupMapEvents();
+setupZoom();
 setupTimeline();
 setupProjectControls();
 guard(() => loadProjectList());

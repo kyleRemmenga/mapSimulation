@@ -18,7 +18,13 @@ import {
   describePlace,
   placeMark,
   clampSideWidth,
+  clampZoom,
+  panStep,
+  scrollForZoom,
   tabAfterKey,
+  zoomStep,
+  ZOOM_MAX,
+  ZOOM_MIN,
   SIDE_DEFAULT_REM,
   SIDE_MAX_REM,
   SIDE_MIN_REM,
@@ -344,4 +350,46 @@ test("tabAfterKey moves between tabs the way the tabs pattern says", () => {
   assert.equal(tabAfterKey("End", 1, 6), 5);
   assert.equal(tabAfterKey("Enter", 1, 6), null);
   assert.equal(tabAfterKey("ArrowRight", 0, 0), null);
+});
+
+test("clampZoom and zoomStep stay within the limits and snap back to fit", () => {
+  assert.equal(clampZoom(0.2), ZOOM_MIN);
+  assert.equal(clampZoom(99), ZOOM_MAX);
+  assert.equal(clampZoom(3), 3);
+  for (const junk of [NaN, Infinity, undefined, "big"]) assert.equal(clampZoom(junk), ZOOM_MIN);
+  assert.equal(zoomStep(1, 1), 1.25);
+  assert.equal(zoomStep(1.25, 1), 1.563);
+  assert.equal(zoomStep(1.25, -1), 1); // steps out snap exactly back to fit
+  assert.equal(zoomStep(1, -1), ZOOM_MIN); // and cannot go below it
+  assert.equal(zoomStep(ZOOM_MAX, 1), ZOOM_MAX);
+  assert.equal(zoomStep(2, 0), 2);
+  let zoom = 1;
+  for (let i = 0; i < 40; i++) zoom = zoomStep(zoom, 1);
+  assert.equal(zoom, ZOOM_MAX); // many steps in end at the limit
+  for (let i = 0; i < 40; i++) zoom = zoomStep(zoom, -1);
+  assert.equal(zoom, ZOOM_MIN); // and many out end exactly at fit
+});
+
+test("scrollForZoom keeps the map point under the pointer fixed", () => {
+  // the point under the pointer, in map fractions, before and after
+  const frac = (scroll, pointer, zoom, frame) => (scroll + pointer) / (zoom * frame);
+  const frame = 600;
+  for (const [sl, st, px, py, oldZoom, newZoom] of [[0, 0, 300, 200, 1, 2], [120, 80, 50, 400, 2, 2.5], [900, 700, 590, 10, 3, 1.5]]) {
+    const { left, top } = scrollForZoom({ scrollLeft: sl, scrollTop: st, pointerX: px, pointerY: py, oldZoom, newZoom });
+    assert.ok(left >= 0 && top >= 0);
+    if (left > 0) assert.ok(Math.abs(frac(sl, px, oldZoom, frame) - frac(left, px, newZoom, frame)) < 1e-9);
+    if (top > 0) assert.ok(Math.abs(frac(st, py, oldZoom, frame) - frac(top, py, newZoom, frame)) < 1e-9);
+  }
+  // zooming out near the edge never asks for a negative scroll
+  assert.deepEqual(scrollForZoom({ scrollLeft: 10, scrollTop: 0, pointerX: 0, pointerY: 0, oldZoom: 4, newZoom: 1 }), { left: 2.5, top: 0 });
+  assert.deepEqual(scrollForZoom({ scrollLeft: 0, scrollTop: 0, pointerX: 500, pointerY: 500, oldZoom: 2, newZoom: 1 }), { left: 0, top: 0 });
+});
+
+test("panStep moves a tenth of the frame for arrow keys and nothing for others", () => {
+  assert.deepEqual(panStep("ArrowRight", 800, 600), { dx: 80, dy: 0 });
+  assert.deepEqual(panStep("ArrowLeft", 800, 600), { dx: -80, dy: 0 });
+  assert.deepEqual(panStep("ArrowDown", 800, 600), { dx: 0, dy: 60 });
+  assert.deepEqual(panStep("ArrowUp", 800, 600), { dx: 0, dy: -60 });
+  assert.deepEqual(panStep("ArrowRight", 10, 10), { dx: 8, dy: 0 }); // a minimum step
+  assert.equal(panStep("a", 800, 600), null);
 });

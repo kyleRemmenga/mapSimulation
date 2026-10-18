@@ -213,3 +213,10 @@ details.fold > summary .count {
 .key-fold[hidden] { display: none; }
 .key-fold > summary { cursor: pointer; color: var(--muted); font-size: .88rem; user-select: none; }
 .key-fold > .place-key { margin-top: .3rem; }
+
+/* map zoom */
+.zoom-controls { display: inline-flex; align-items: center; gap: .25rem; }
+.zoom-controls output { min-width: 3rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .88rem; }
+.canvas-wrap.zoomed #map { margin: 0; }
+#map.panning { cursor: grabbing; }
+#map.pannable { cursor: grab; }

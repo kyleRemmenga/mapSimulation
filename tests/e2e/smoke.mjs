@@ -400,6 +400,99 @@ await page.screenshot({ path: `${dir}/narrow.png`, fullPage: true });
 await page.setViewportSize({ width: 1280, height: 900 });
 }
 
+// ---- zooming and panning the map ------------------------------------------------------------
+{
+  const canvas = page.locator("#map");
+  const width = async () => (await canvas.boundingBox()).width;
+  const frameScroll = () =>
+    page.evaluate(() => { const w = document.querySelector(".canvas-wrap"); return { left: w.scrollLeft, top: w.scrollTop }; });
+  const label = () => page.locator("#zoom-label").innerText();
+  const fit = await width();
+  assert.equal(await label(), "100%");
+  assert.equal(await page.isDisabled("#zoom-fit"), true, "nothing to fit at fit");
+  assert.equal(await page.isDisabled("#zoom-out"), true, "cannot zoom out past fit");
+
+  // zoom with the wheel at a point: the spot of the map under the pointer must stay under it
+  const box = await canvas.boundingBox();
+  const px = box.x + box.width * 0.42;
+  const py = box.y + box.height * 0.47;
+  const spot = async () => {
+    const r = await canvas.boundingBox();
+    return { x: (px - r.x) / r.width, y: (py - r.y) / r.height };
+  };
+  await page.mouse.move(px, py);
+  const was = await spot();
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction(() => document.querySelector("#zoom-label").textContent !== "100%");
+  assert.equal(await label(), "125%");
+  assert.ok((await width()) > fit * 1.2, "the wheel zooms in");
+  assert.equal(await page.evaluate(() => window.scrollY), 0, "zooming does not scroll the page");
+  const once = await spot();
+  assert.ok(Math.abs(once.x - was.x) < 0.006 && Math.abs(once.y - was.y) < 0.006, `the pointer drifted (${JSON.stringify(was)} -> ${JSON.stringify(once)})`);
+  await page.mouse.wheel(0, -120);
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction(() => document.querySelector("#zoom-label").textContent === "195%");
+  const thrice = await spot();
+  assert.ok(Math.abs(thrice.x - was.x) < 0.006 && Math.abs(thrice.y - was.y) < 0.006, `the pointer drifted over three steps (${JSON.stringify(was)} -> ${JSON.stringify(thrice)})`);
+  // and what the map says is under the pointer follows: hovering shows a region, and a click selects it
+  await page.mouse.move(px + 1, py);
+  await page.mouse.move(px, py);
+  const hover = await page.locator("#hover-info").innerText();
+  assert.ok(hover.length > 0, "hovering a zoomed map still describes what is under the pointer");
+
+  // keys: + - 0 and the arrows (the map has focus)
+  await page.focus("#map");
+  await page.keyboard.press("0");
+  assert.equal(await label(), "100%");
+  assert.ok(Math.abs((await width()) - fit) < 1.5, "0 fits the whole map again");
+  await page.keyboard.press("+");
+  await page.keyboard.press("+");
+  await page.keyboard.press("+");
+  assert.equal(await label(), "195%");
+  const start = await frameScroll();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  const panned = await frameScroll();
+  assert.ok(panned.left > start.left && panned.top >= start.top, "the arrow keys pan a zoomed map");
+  await page.keyboard.press("ArrowLeft");
+  assert.ok((await frameScroll()).left < panned.left, "and back");
+  await page.keyboard.press("-");
+  assert.equal(await label(), "156%");
+
+  // dragging with the middle button, or with Space held, pans instead of clicking or painting
+  const wrapBox = await page.locator(".canvas-wrap").boundingBox();
+  const cx = wrapBox.x + wrapBox.width / 2;
+  const cy = wrapBox.y + wrapBox.height / 2;
+  const before = await frameScroll();
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(cx - 60, cy - 40, { steps: 5 });
+  await page.mouse.up({ button: "middle" });
+  const dragged = await frameScroll();
+  assert.ok(dragged.left > before.left + 20, `a middle-button drag pans (${before.left} -> ${dragged.left})`);
+  await page.keyboard.down(" ");
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 40, cy, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up(" ");
+  assert.ok((await frameScroll()).left < dragged.left - 10, "a Space-drag pans too");
+  await page.screenshot({ path: `${dir}/zoomed.png`, fullPage: false });
+
+  // the buttons, and the limits
+  await page.click("#zoom-in");
+  assert.equal(await label(), "195%");
+  await page.click("#zoom-fit");
+  assert.equal(await label(), "100%");
+  assert.ok(Math.abs((await width()) - fit) < 1.5);
+  await page.focus("#map");
+  for (let i = 0; i < 12; i++) await page.keyboard.press("+");
+  assert.equal(await label(), "800%", "the zoom stops at its limit");
+  assert.equal(await page.isDisabled("#zoom-in"), true);
+  await page.click("#zoom-fit");
+  assert.equal(await page.evaluate(() => document.querySelector(".canvas-wrap").scrollLeft), 0);
+}
+
 await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
 await browser.close();
 assert.deepEqual(problems, [], problems.join("\n"));
