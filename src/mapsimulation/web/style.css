@@ -150,3 +150,6 @@ button.link { background: none; border: 0; padding: 0; width: auto; font-weight:
 button.link:hover, button.link:focus-visible { text-decoration: underline; color: var(--accent); }
 .relation { display: grid; gap: .1rem; padding: .4rem 0; border-bottom: 1px solid var(--line); }
 .relation .stats { color: var(--muted); font-size: .85rem; }
+.place-key { margin-top: .35rem; align-items: center; }
+.place-key[hidden] { display: none; } /* (the flex layout above would otherwise win over `hidden`) */
+.place-key .key-mark { width: 26px; height: 26px; background: #b9b29c; border-radius: 4px; }

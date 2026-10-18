@@ -12,6 +12,11 @@ const dir = process.env.DIR; // holds map.png; screenshots are written here too
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const problems = [];
+/** No panel may show a stray "null" or "undefined" (an element that was meant to be left out). */
+async function assertNoStrayText(page, selector) {
+  const text = await page.locator(selector).innerText();
+  assert.ok(!/\b(null|undefined)\b/.test(text), `${selector} shows stray text: ${text.slice(0, 300)}`);
+}
 page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
 page.on("console", (m) => { if (m.type() === "error" && !/status of 400/.test(m.text())) problems.push(`console: ${m.text()}`); });
 page.on("response", (r) => { if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`); });
@@ -106,12 +111,14 @@ await page.waitForFunction((n) => { const rows = [...document.querySelectorAll("
 // relationships between peoples, and a people's details page
 await page.click("#tab-relations");
 await page.waitForFunction(() => document.querySelectorAll("#panel-relations .relation").length > 0);
+await assertNoStrayText(page, "#panel-relations");
 await page.click("#tab-peoples");
 await page.click("#panel-peoples .people button.link >> nth=0");
 await page.waitForFunction((n) => {
   const panel = document.querySelector("#panel-details");
   return !panel.hidden && panel.textContent.includes(n) && panel.querySelector(".event") !== null;
 }, firstName);
+await assertNoStrayText(page, "#panel-details");
 const detailsText = await page.locator("#panel-details").innerText();
 assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Places") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Ruled by") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
 await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
@@ -168,11 +175,21 @@ for (let i = 1; i < Math.min(regionOptions, 60) && storyRows === 0; i++) {
 assert.ok(storyRows > 0, "some region must have a history");
 await page.waitForSelector("#panel-region h3:has-text('History here')");
 await page.waitForSelector("#panel-region h3:has-text('Places here')");
+await assertNoStrayText(page, "#panel-region");
 
 // the map's place markers can be switched off and on again without trouble
+assert.ok(await page.locator("#place-key").isVisible(), "the place key shows with the markers");
+const keyText = await page.locator("#place-key").innerText();
+for (const label of ["Capital", "City", "Port", "Fortress", "Holy site", "Monument", "Battlefield", "Ruin"]) {
+  assert.ok(keyText.includes(label), `the key explains ${label}`);
+}
+assert.equal(await page.locator("#place-key canvas").count(), 8, "one drawn mark per kind plus the ruin");
+await page.screenshot({ path: `${dir}/place-key.png`, fullPage: true });
 await page.uncheck("#show-places");
+assert.ok(await page.locator("#place-key").isHidden(), "the key hides with the markers");
 await page.check("#show-places");
 assert.ok(await page.locator("#show-places").isChecked(), "places toggle");
+assert.ok(await page.locator("#place-key").isVisible(), "the key returns with the markers");
 
 // a failing history fetch shows an error once and does not loop; "Try again" recovers
 let failedCalls = 0;
