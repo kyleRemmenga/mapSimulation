@@ -54,7 +54,7 @@ from mapsimulation.history import (
     render_events,
     touches_region,
 )
-from mapsimulation.lore import CAUSE_PHRASES, rulers_of, wars_of
+from mapsimulation.lore import CAUSE_PHRASES, culture_history, rulers_of, wars_of
 from mapsimulation.mapgen import (
     DEFAULT_DIMENSION,
     MAX_DIMENSION,
@@ -700,6 +700,7 @@ def create_app(
             "a": r.a,
             "b": r.b,
             "at_war": r.at_war,
+            "kinship": r.kinship,
             "war_name": r.war_name,
             "war_cause": CAUSE_PHRASES.get(r.war_cause or ""),
             "allied": r.allied,
@@ -713,6 +714,22 @@ def create_app(
             "first_contact": r.first_contact,
             "last_contact": r.last_contact,
             "events": r.event_ids,
+        }
+
+    def culture_view(state: WorldState, pid: str) -> dict[str, Any] | None:
+        """The people's culture as the replayed state has it, with who shares or is akin to it."""
+        ident = state.culture_of.get(pid)
+        if ident is None:
+            return None
+        culture = state.cultures[ident]
+        others = [p for p in sorted(state.culture_of) if p != pid and state.peoples[p].alive]
+        return {
+            "id": ident,
+            "name": culture.name,
+            "customs": list(culture.customs),
+            "lineage": [{"id": c, "name": state.cultures[c].name} for c in state.lineage(ident)],
+            "kindred": [p for p in others if state.kinship(pid, p) == 1.0],
+            "related": [p for p in others if state.kinship(pid, p) == 0.5],
         }
 
     def replayed_until(
@@ -802,6 +819,8 @@ def create_app(
             "key_events": [event_view(e, t) for e, t in zip(highlights, texts, strict=True)],
             "wars": wars_of(chosen, people_id, deaths),
             "rulers": rulers_of(chosen, people_id, deaths.get(people_id)),
+            "culture": culture_view(state, people_id),
+            "culture_history": culture_history(chosen, people_id, deaths.get(people_id)),
             "relations": [relation_view(r) for r in relations(chosen, state, people_id)],
         }
 

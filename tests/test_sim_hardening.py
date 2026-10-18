@@ -42,21 +42,27 @@ def digest(events: tuple[Event, ...]) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
-def reference_run() -> SimResult:
+def reference_run(params: SimParams | None = None) -> SimResult:
     peoples = tuple(
         make_people(f"p{i}", belligerence=0.3 + 0.1 * i, martial=0.3 + 0.1 * i) for i in range(5)
     )
-    ctx = make_ctx(width=40, height=30, target=40, peoples=peoples, disasters=True, splits=True)
+    ctx = make_ctx(
+        width=40, height=30, target=40, peoples=peoples, disasters=True, splits=True, params=params
+    )
     homes = assign_homes(peoples, ctx, random.Random(11))
     return simulate(ctx, homes, rng=random.Random(11), start=0.0, end=1000.0)
 
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "6749458453cc810a12d8a0c921571517d2c0dc886db631be90f826341096e6cb"
+GOLDEN = "96501b59179be24efe9279025a605845a8d5f2f2280082d01ae076c7d9ff8fd3"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander"})
+LORE_KINDS = frozenset({K.SUCCESSION, K.CULTURE})
+# Rules that read lore (kinship) are switched off for the decisions pin, which therefore holds the
+# history exactly as it was before cultures existed.
+NO_LORE_RULES = SimParams(culture_affinity=0.0)
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never
 # change because of it: lore has its own random stream and decides nothing.
@@ -73,13 +79,13 @@ def decisions_digest(events: tuple[Event, ...]) -> str:
             {k: v for k, v in e.payload.items() if k not in LORE_KEYS},
         ]
         for e in events
-        if e.kind != K.SUCCESSION  # rulers are lore too
+        if e.kind not in LORE_KINDS  # rulers and cultures are lore too
     ]
     return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
 
 
 def test_lore_never_changes_the_simulations_decisions() -> None:
-    assert decisions_digest(reference_run().events) == DECISIONS
+    assert decisions_digest(reference_run(NO_LORE_RULES).events) == DECISIONS
 
 
 def test_reference_history_is_pinned() -> None:

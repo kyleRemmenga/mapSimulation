@@ -381,7 +381,10 @@ def test_editing_a_born_people_survives_a_resimulation() -> None:
     p = splitting()
     child = derived_peoples(p.events)[0]
     q = edit_born_people(p, replace(child, name="The Renamed")).project
-    again = reroll(q, 0.0).project
+    birth = next(e for e in q.events if e.pinned and e.kind in (K.SPLIT, K.COLLAPSE))
+    # (re-roll from just before the birth, so the pinned split is still possible and so is applied
+    # as a fixed fact: a re-roll from year 0 may make it impossible, which warns instead)
+    again = reroll(q, birth.time - 0.5).project
     assert "The Renamed" in {x.name for x in derived_peoples(again.events)}
 
 

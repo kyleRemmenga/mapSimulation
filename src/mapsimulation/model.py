@@ -121,6 +121,7 @@ class EventKind(StrEnum):
     SPLIT = "split"  # a province breaks away (secession, or a rebel faction in a civil war)
     EXTINCTION = "extinction"
     SUCCESSION = "succession"  # a new ruler takes charge of a people (lore: decides nothing)
+    CULTURE = "culture"  # a people founds, inherits, drifts into or adopts a culture
     NOTE = "note"  # free-form DM entry
 
 
@@ -321,6 +322,10 @@ class SimParams:
     collapse_share: _Fraction = 0.5  # share of the map at which a realm may shatter
     civil_war_share: _Fraction = 0.4  # share of its regions a rebel faction takes
     max_peoples: Annotated[int, Field(ge=1, le=1000)] = 24  # no splits while this many live
+    # Kinship: peoples of one culture (or of related ones) ally and trade more readily and are
+    # attacked less often by each other. 0 turns it off; the effect is a modifier on existing odds,
+    # never an extra random draw.
+    culture_affinity: _Fraction = 0.3
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

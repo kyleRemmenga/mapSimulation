@@ -23,6 +23,7 @@ from mapsimulation.model import Event, EventKind, People
 CAUSES: tuple[str, ...] = (
     "betrayal",
     "grudge",
+    "kindred",
     "sea_rivalry",
     "glory",
     "conquest",
@@ -35,6 +36,7 @@ CAUSES: tuple[str, ...] = (
 CAUSE_PHRASES: dict[str, str] = {
     "betrayal": "to punish a broken oath",
     "grudge": "to avenge an earlier defeat",
+    "kindred": "in a bitter quarrel among kin",
     "sea_rivalry": "to rule the waters between them",
     "glory": "in search of glory",
     "conquest": "to widen their borders",
@@ -65,6 +67,13 @@ _WAR_NAMES: dict[str, tuple[str, ...]] = {
         "War of Ashes Remembered",
         "Avengers' War",
         "War of the Unforgotten Dead",
+    ),
+    "kindred": (
+        "War of Brothers' Blood",
+        "Quarrel of Kin",
+        "War of the Divided House",
+        "Cousins' War",
+        "War of the Sundered Hearth",
     ),
     "sea_rivalry": (
         "War of the Narrow Sea",
@@ -170,12 +179,14 @@ def war_cause(
     recent: Iterable[Event],
     *,
     by_sea: bool,
+    kinship: float = 0.0,
 ) -> str:
     """Why ``aggressor`` attacks ``defender``, from their shared past and the aggressor's nature.
 
     Order of precedence: a betrayal by the defender, a defeat the aggressor wants to avenge, a
-    sea rivalry, then the aggressor's temperament (belligerent: glory; ambitious: conquest), and
-    finally a plain border dispute. Pure and deterministic (no randomness).
+    quarrel among kin (``kinship`` of 1: the same culture), a sea rivalry, then the aggressor's
+    temperament (belligerent: glory; ambitious: conquest), and finally a plain border dispute.
+    Pure and deterministic (no randomness).
 
     ``recent`` is the history *newest first* (only the last ``LOOKBACK`` events are read).
     """
@@ -191,6 +202,8 @@ def war_cause(
             if event.payload.get("loser") == aggressor.id:
                 return "grudge"
             break  # the last war is the one that matters; it gave no grievance
+    if kinship >= 1.0:
+        return "kindred"
     if by_sea:
         return "sea_rivalry"
     if aggressor.belligerence >= _GLORY:
@@ -333,13 +346,13 @@ def wars_of(
 # people that broke away from another.
 SUCCESSION_REASONS: tuple[str, ...] = ("founding", "heir", "usurpation", "secession")
 
-_ONSETS = (
+_ONSETS: tuple[str, ...] = (
     "Al", "Bran", "Cael", "Dor", "Eld", "Fen", "Gar", "Hal", "Iv", "Jor", "Kar", "Lor", "Mar",
     "Nor", "Os", "Per", "Quen", "Rhy", "Sig", "Thor", "Ul", "Vor", "Wyn", "Yar", "Zan", "Ar",
     "Bel", "Cor", "Dun", "Ed", "Fal", "Gwen",
 )  # fmt: skip
-_MIDDLES = ("", "", "a", "e", "o", "an", "en", "ar", "or", "i")
-_ENDINGS = (
+_MIDDLES: tuple[str, ...] = ("", "", "a", "e", "o", "an", "en", "ar", "or", "i")
+_ENDINGS: tuple[str, ...] = (
     "ic", "ald", "wyn", "mund", "ric", "gar", "dis", "la", "na", "ra", "th", "mir", "ven", "sa",
     "lind", "bert",
 )  # fmt: skip
@@ -372,24 +385,43 @@ def roman(n: int) -> str:
     return out
 
 
-def _voice(people_id: str) -> tuple[list[str], list[str], list[str]]:
-    """The sounds a people's names are built from: a small, stable palette per people.
+def _seeded(key: str) -> random.Random:
+    """A generator seeded from ``key`` with a hash (not ``hash()``, which varies between runs)."""
+    seed = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big")
+    return random.Random(seed)  # noqa: S311  (seeded name flavour, not cryptography)
 
-    Seeded from the id with a hash (not ``hash()``, which varies between runs), so two peoples
-    sound different and each sounds like itself, in every run.
+
+def _voice(chain: Sequence[str]) -> tuple[list[str], list[str], list[str]]:
+    """The sounds names are built from: a small, stable palette per culture (or people).
+
+    ``chain`` is a lineage, root first. The root's key gives the palette; each descendant keeps
+    most of it and swaps one onset and one ending, so a culture that drifted from another still
+    sounds like its kin while differing from it. Two unrelated roots sound different, and every
+    run gives the same answer.
     """
-    seed = int.from_bytes(hashlib.sha256(f"voice:{people_id}".encode()).digest()[:8], "big")
-    rng = random.Random(seed)  # noqa: S311  (seeded name flavour, not cryptography)
-    return rng.sample(_ONSETS, 4), rng.sample(_MIDDLES, 3), rng.sample(_ENDINGS, 4)
+    rng = _seeded(f"voice:{chain[0]}")
+    onsets, middles, endings = (
+        rng.sample(_ONSETS, 4),
+        rng.sample(_MIDDLES, 3),
+        rng.sample(_ENDINGS, 4),
+    )
+    for key in chain[1:]:
+        step = _seeded(f"voice:{key}")
+        onsets[step.randrange(len(onsets))] = step.choice(_ONSETS)
+        endings[step.randrange(len(endings))] = step.choice(_ENDINGS)
+    return onsets, middles, endings
 
 
-def figure_name(rng: random.Random, people_id: str, taken: dict[str, int]) -> tuple[str, int]:
-    """A (name, regnal number) for a new figure of ``people_id``; ``taken`` counts names so far.
+def figure_name(
+    rng: random.Random, voice: str | Sequence[str], taken: dict[str, int]
+) -> tuple[str, int]:
+    """A (name, regnal number) for a new figure; ``taken`` counts names so far.
 
-    The name sounds like the people (its palette) and, when it repeats one the people has used,
+    ``voice`` is the people's id, or its culture's lineage (root first). The name sounds like the
+    culture (its palette) and, when it repeats one the people has used,
     carries the next number, as in "Doric II". ``taken`` is updated.
     """
-    onsets, middles, endings = _voice(people_id)
+    onsets, middles, endings = _voice([voice] if isinstance(voice, str) else voice)
     name = (rng.choice(onsets) + rng.choice(middles) + rng.choice(endings)).capitalize()
     number = taken.get(name, 0) + 1
     taken[name] = number
@@ -459,4 +491,118 @@ def rulers_of(
         )
     if death is not None and line and line[-1]["end"] is None:
         line[-1]["end"] = death  # (a collapse can end a people with no extinction event)
+    return line
+
+
+# ---- cultures ---------------------------------------------------------------------------------
+
+# How a people came to its culture: founded it with itself, was born into its parent's, broke
+# from the parent's into a related one, or (a DM override) was placed in one.
+CULTURE_REASONS: tuple[str, ...] = ("founding", "birth", "drift", "adoption")
+MAX_CUSTOMS = 8  # customs kept per culture
+
+_CULTURE_SUFFIXES = ("ar", "ani", "ish", "ic", "ene", "ori", "an", "ite")
+_DRIFT_PREFIXES = ("Nor", "Sud", "Ost", "West", "Old", "High", "Low", "Far", "Deep", "Free")
+_CUSTOMS = (
+    "burial in barrows", "war-songs at dawn", "oaths sworn on iron", "midwinter hearth-feasts",
+    "river offerings", "tattooed lineages", "a sacred first harvest", "judgement by duel",
+    "bards who rank above chiefs", "salt shared at every treaty", "sky-burial for the great",
+    "a ban on eating the hunted white stag", "name-days instead of birthdays",
+    "stone markers for every border", "women hold the keys of the granary",
+    "the eldest speak first in council", "masks worn in battle", "a year of silence for mourners",
+    "horn calls at each sunrise", "lamps floated on the water for the dead",
+    "weaving as a mark of rank", "feuds settled by paying in cattle", "no roof over the throne",
+    "songs carried by memory, never written",
+)  # fmt: skip
+
+
+def culture_name(rng: random.Random, taken: set[str]) -> str:
+    """A name for a new culture ("Aldori"); unique among ``taken``, which it then joins."""
+    name = ""
+    for _ in range(50):
+        root = (rng.choice(_ONSETS) + rng.choice(_ENDINGS)).capitalize()
+        name = root + rng.choice(_CULTURE_SUFFIXES)
+        if name not in taken:
+            break
+    else:  # (practically unreachable: thousands of combinations)
+        name = f"{name} {len(taken) + 1}"
+    taken.add(name)
+    return name
+
+
+def drift_name(rng: random.Random, parent: str, taken: set[str]) -> str:
+    """A name for a culture that drifted from ``parent`` ("Noraldori"); unique among ``taken``.
+
+    Each drift prefixes the name, so past half of ``MAX_NAME`` characters a fresh name is made
+    instead (the culture still records its parent; only the name stops echoing it).
+    """
+    if len(parent) > MAX_NAME // 2:  # a long drift chain: start the line over with a fresh name
+        return culture_name(rng, taken)
+    base = parent[:1].lower() + parent[1:]
+    name = ""
+    for _ in range(20):
+        name = rng.choice(_DRIFT_PREFIXES) + base
+        if name not in taken:
+            break
+    else:
+        name = f"{rng.choice(_DRIFT_PREFIXES)}{base} {len(taken) + 1}"
+    taken.add(name)
+    return name
+
+
+def customs_for(rng: random.Random, inherited: Sequence[str] = ()) -> list[str]:
+    """Three customs for a new culture: up to two kept from ``inherited`` (a drift), rest new."""
+    kept = list(inherited)
+    rng.shuffle(kept)
+    chosen = kept[:2]
+    pool = [c for c in _CUSTOMS if c not in chosen]
+    return [*chosen, *rng.sample(pool, 3 - len(chosen))]
+
+
+def culture_history(
+    events: Sequence[Event], people_id: str, death: float | None = None
+) -> list[dict[str, object]]:
+    """The cultures ``people_id`` has belonged to, oldest first, folded from ``culture`` events.
+
+    Each record has the culture's ``id`` and ``name`` (a culture that is only joined takes the
+    name its defining event gave it), the ``reason`` the people came to it, ``start`` and ``end``
+    (None while it holds; the time the next begins, or ``death``). ``parent`` is the culture it
+    drifted from (an id), when it was defined here. Nothing is stored; malformed events are skipped.
+    """
+    names: dict[str, str] = {}
+    parents: dict[str, str | None] = {}
+    line: list[dict[str, object]] = []
+    for event in events:
+        if event.kind != EventKind.CULTURE:
+            continue
+        raw = event.payload.get("culture")
+        if not isinstance(raw, dict):
+            continue
+        culture = cast("Mapping[str, object]", raw)
+        ident = culture.get("id")
+        if not isinstance(ident, str):
+            continue
+        name = clean_name(culture.get("name"))
+        if name is not None and ident not in names:
+            names[ident] = name
+            parent = culture.get("parent")
+            parents[ident] = parent if isinstance(parent, str) else None
+        if event.actors[:1] != (people_id,) or ident not in names:
+            continue
+        if line and line[-1]["end"] is None:
+            line[-1]["end"] = event.time
+        reason = event.payload.get("reason")
+        line.append(
+            {
+                "event": event.id,
+                "id": ident,
+                "name": names[ident],
+                "parent": parents.get(ident),
+                "reason": reason if reason in CULTURE_REASONS else None,
+                "start": event.time,
+                "end": None,
+            }
+        )
+    if death is not None and line and line[-1]["end"] is None:
+        line[-1]["end"] = death
     return line

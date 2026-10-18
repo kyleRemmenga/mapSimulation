@@ -11,6 +11,8 @@ import {
   cellAt,
   debounce,
   decodeRle,
+  describeCulture,
+  describeCultureStep,
   describeRelation,
   describeRuler,
   describeWar,
@@ -214,4 +216,39 @@ test("describeWar credits the victorious commander and names the one who beat yo
   assert.ok(general.lines.includes("Led by Aldis Ironhand"));
   const junk = describeWar({ ...war, commander: { name: 7 } }, "a", name);
   assert.ok(!junk.lines.some((l) => l.startsWith("Led by")));
+});
+
+test("describeRelation tags how close two peoples' cultures are", () => {
+  const base = { at_war: false, allied: false, trading: false, wars: 0, wins: {}, stalemates: 0, alliances: 0, betrayals: {}, routes: 0 };
+  assert.equal(describeRelation({ ...base, kinship: 1 }, String).kin, "Same culture");
+  assert.equal(describeRelation({ ...base, kinship: 0.5 }, String).kin, "Related cultures");
+  assert.equal(describeRelation({ ...base, kinship: 0 }, String).kin, null);
+  assert.equal(describeRelation(base, String).kin, null);
+});
+
+test("describeCulture lists lineage, customs and who shares or is akin to it", () => {
+  const name = (id) => id.toUpperCase();
+  const culture = {
+    name: "Noraldori",
+    customs: ["burial in barrows", "masks worn in battle"],
+    lineage: [{ id: "c0", name: "Aldori" }, { id: "c1", name: "Aldorish" }, { id: "c2", name: "Noraldori" }],
+    kindred: ["b"],
+    related: ["c", "d"],
+  };
+  const { title, lines } = describeCulture(culture, name);
+  assert.equal(title, "Noraldori");
+  assert.deepEqual(lines, [
+    "Drifted from Aldorish, itself from Aldori",
+    "Customs: burial in barrows; masks worn in battle",
+    "Shared with B",
+    "Kin to the cultures of C, D",
+  ]);
+  assert.deepEqual(describeCulture({ name: "Solo", customs: [], lineage: [{ id: "x", name: "Solo" }] }, name), { title: "Solo", lines: [] });
+  assert.equal(describeCulture(null, name).title, "No culture is recorded");
+});
+
+test("describeCultureStep gives the culture, the span and how the people came to it", () => {
+  assert.deepEqual(describeCultureStep({ name: "Aldori", start: 0, end: 40, reason: "founding" }), { title: "Aldori", span: "Year 0 to Year 40", note: "Founded it" });
+  assert.equal(describeCultureStep({ name: "X", start: 5, end: null, reason: "drift" }).span, "Year 5 to the present");
+  assert.equal(describeCultureStep({ name: "X", start: 5, reason: "elsewhere" }).note, "");
 });

@@ -112,11 +112,19 @@ def test_lone_people_fills_the_map_and_never_fights() -> None:
 def test_founding_happens_first_at_start_time() -> None:
     ctx = make_ctx(peoples=two_peoples())
     result = run(ctx, start=100.0, end=100.0)
-    assert [e.kind for e in result.events] == [K.FOUNDING, K.SUCCESSION, K.FOUNDING, K.SUCCESSION]
+    assert [e.kind for e in result.events] == [
+        K.FOUNDING,
+        K.CULTURE,
+        K.SUCCESSION,
+        K.FOUNDING,
+        K.CULTURE,
+        K.SUCCESSION,
+    ]
     assert {e.time for e in result.events} == {100.0}
-    # each founding is followed by its people's first ruler
-    assert [e.actors for e in result.events[::2]] == [e.actors for e in result.events[1::2]]
-    assert all(e.payload["reason"] == "founding" for e in result.events[1::2])
+    # each founding is followed by its people's culture and first ruler
+    for trio in (result.events[0:3], result.events[3:6]):
+        assert len({e.actors for e in trio}) == 1
+        assert all(e.payload.get("reason") == "founding" for e in trio[1:])
 
 
 def test_pacifists_never_declare_war() -> None:

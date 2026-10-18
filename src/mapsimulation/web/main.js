@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeRelation, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
+  decodeRle, describeCulture, describeCultureStep, describeRelation, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -811,6 +811,8 @@ function renderDetails() {
     return;
   }
   const rulers = S.detail.rulers ?? [];
+  const culture = describeCulture(S.detail.culture, nameOf);
+  const cultureSteps = (S.detail.culture_history ?? []).map(describeCultureStep);
   const reigning = rulers.find((r) => r.end === null || r.end === undefined);
   if (reigning) head.splice(2, 0, h("p", {}, `Ruled by ${reigning.title} since ${formatYear(reigning.start)}.`));
   const described = S.detail.relations.map((rel) => {
@@ -823,6 +825,7 @@ function renderDetails() {
     h("strong", {}, nameButton({ id: d.other, name: nameOf(d.other) })),
     h("span", { className: "stats" }, d.status),
     d.war ? h("span", { className: "stats" }, `The ${d.war}`) : null,
+    d.kin ? h("span", { className: "stats" }, d.kin) : null,
     h("span", { className: "stats" }, d.history.join(" · ") || "—"),
   );
   panel.replaceChildren(
@@ -830,6 +833,13 @@ function renderDetails() {
     h("h3", {}, "Relationships now"),
     ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
     past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
+    h("h3", {}, "Culture"),
+    h("strong", {}, culture.title),
+    ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
+    ...(cultureSteps.length > 1
+      ? [h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...cultureSteps.map((step) => h("div", { className: "relation" },
+          h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
+      : []),
     h("h3", {}, "Rulers"),
     ...(rulers.length
       ? [h("details", { open: rulers.length <= 3 }, h("summary", {}, `${rulers.length} ruler${rulers.length === 1 ? "" : "s"}, newest first`), ...[...rulers].reverse().map(rulerRow))]
@@ -850,11 +860,12 @@ function renderRelations() {
     h("option", { value: "" }, "All peoples"),
     allPeoples().map((p) => h("option", { value: p.id, selected: p.id === S.relationsPeople }, p.name)));
   const rows = (S.relations ?? []).map((rel) => {
-    const { status, history, war } = describeRelation(rel, nameOf);
+    const { status, history, war, kin } = describeRelation(rel, nameOf);
     return h("div", { className: "relation" },
       h("strong", {}, `${nameOf(rel.a)} & ${nameOf(rel.b)}`),
       h("span", { className: "stats" }, status),
       war ? h("span", { className: "stats" }, `The ${war}`) : null,
+      kin ? h("span", { className: "stats" }, kin) : null,
       h("span", { className: "stats" }, history.join(" · ") || "—"),
       h("span", { className: "stats" }, `Dealings ${formatYear(rel.first_contact)} to ${formatYear(rel.last_contact)}`),
     );
@@ -1037,7 +1048,7 @@ const SIM_LABELS = {
   alliance_chance: "Alliance chance", alliance_duration: "Alliance length (years)", betrayal_chance: "Betrayal chance",
   intervention_chance: "Allies joining wars", trade_chance: "Trade chance", trade_duration: "Trade route length (years)",
   trade_bonus: "Trade bonus", disaster_rate: "Disasters per century", cataclysm_chance: "Cataclysm chance",
-  ruin_years: "Ruin recovery (years)",
+  ruin_years: "Ruin recovery (years)", culture_affinity: "Kinship between cultures (0 = none)",
 };
 
 function renderSettings() {
