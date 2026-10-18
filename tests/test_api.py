@@ -639,7 +639,7 @@ def test_people_details_hold_highlights_and_relations(client: TestClient) -> Non
     body = client.get(f"/api/projects/aldoria/peoples/{people}/details").json()
     assert body["people"] == people
     assert body["key_events"]
-    assert body["key_events"][0]["kind"] == "founding"
+    assert body["key_events"][0]["kind"] in ("founding", "split", "collapse")  # (how it began)
     assert all(people in e["actors"] for e in body["key_events"])
     assert all(people in (r["a"], r["b"]) for r in body["relations"])
     assert all(e["rendered"] for e in body["key_events"])
@@ -738,7 +738,8 @@ def test_people_details_describe_the_culture_and_who_shares_it(client: TestClien
     simulated(client, peoples=10)
     born = client.get("/api/projects/aldoria").json()["derived_peoples"]
     assert born, "the sample world should see peoples born from splits"
-    child = born[0]
+    alive = client.get("/api/projects/aldoria/state").json()["peoples"]
+    child = next(p for p in born if alive[p["id"]]["alive"])  # (a dead people has no culture)
     body = client.get(f"/api/projects/aldoria/peoples/{child['id']}/details").json()
     culture = body["culture"]
     assert culture["name"]
@@ -770,4 +771,51 @@ def test_the_kinship_setting_is_validated_and_survives_a_round_trip(client: Test
     assert saved.status_code == 200
     assert saved.json()["config"]["sim"]["culture_affinity"] == 0.8
     config["sim"]["culture_affinity"] = 1.5
+    assert client.put("/api/projects/aldoria/config", json={"config": config}).status_code == 400
+
+
+def test_people_details_describe_the_faith_and_who_shares_or_rivals_it(client: TestClient) -> None:
+    simulated(client, peoples=10)
+    ids = [p["id"] for p in client.get("/api/projects/aldoria").json()["peoples"]]
+    seen_faith = seen_history = False
+    for pid in ids:
+        body = client.get(f"/api/projects/aldoria/peoples/{pid}/details").json()
+        faith = body["faith"]
+        if faith is None:
+            continue
+        seen_faith = True
+        assert faith["name"]
+        assert faith["lineage"][-1]["id"] == faith["id"]
+        assert len(faith["tenets"]) >= 1
+        assert pid not in faith["followers"] + faith["heretics"] + faith["unbelievers"]
+        for other in faith["followers"]:
+            theirs = client.get(f"/api/projects/aldoria/peoples/{other}/details").json()["faith"]
+            assert theirs["id"] == faith["id"]
+            assert pid in theirs["followers"]
+        for other in faith["heretics"]:
+            theirs = client.get(f"/api/projects/aldoria/peoples/{other}/details").json()["faith"]
+            assert theirs["id"] != faith["id"]
+            assert pid in theirs["heretics"]
+        history = body["faith_history"]
+        assert history
+        assert history[-1]["id"] == faith["id"]
+        assert history[-1]["end"] is None
+        seen_history = True
+        assert all(r["bond"] in (-1.0, -0.5, 0.0, 1.0) for r in body["relations"])
+        early = client.get(f"/api/projects/aldoria/peoples/{pid}/details?time=-1000000").json()
+        assert early["faith"] is None
+        assert early["faith_history"] == []
+    assert seen_faith
+    assert seen_history
+
+
+def test_the_faith_setting_is_validated_and_survives_a_round_trip(client: TestClient) -> None:
+    make(client)
+    config = client.get("/api/projects/aldoria").json()["config"]
+    assert config["sim"]["faith_effect"] == 0.3
+    config["sim"]["faith_effect"] = 0.9
+    saved = client.put("/api/projects/aldoria/config", json={"config": config})
+    assert saved.status_code == 200
+    assert saved.json()["config"]["sim"]["faith_effect"] == 0.9
+    config["sim"]["faith_effect"] = -0.1
     assert client.put("/api/projects/aldoria/config", json={"config": config}).status_code == 400

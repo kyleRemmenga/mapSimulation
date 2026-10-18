@@ -21,6 +21,7 @@ Engine event ids are ``e000001``, ``e000002``, ... in emission order.
 """
 
 import colorsys
+import hashlib
 import heapq
 import math
 import random
@@ -47,6 +48,23 @@ from mapsimulation.sim.state import (
     WorldState,
     pair_key,
 )
+
+
+def _lore_id(prefix: str, name: str, taken: set[str]) -> str:
+    """An id for a culture or faith named ``name``, taken from a hash of the name.
+
+    Deriving the id from the name (not from a counter) means a re-simulation that regenerates a
+    discarded culture or faith under a different name never hands its old id to a different one:
+    a pinned event that still refers to the old id then fails visibly (a warning) instead of
+    quietly landing in the wrong culture or faith. The id is made unique among ``taken``.
+    """
+    digest = hashlib.sha256(name.encode()).hexdigest()[:8]
+    ident, n = f"{prefix}-{digest}", 1
+    while ident in taken:
+        n += 1
+        ident = f"{prefix}-{digest}-{n}"
+    taken.add(ident)
+    return ident
 
 
 def _p(pid: str) -> str:
@@ -128,6 +146,12 @@ _USURPATION = 0.25  # chance a succession is a usurpation, times (1 - honor)
 _RULER_LEADS = 0.6  # chance a victorious people's ruler led its army in person
 _DRIFT = 0.25  # chance a people born of a split drifts into a culture of its own
 _DRIFT_CIVIL_WAR = 0.5  # the same for rebels, who break from the old ways more often
+_FAITH_AT_FOUNDING = 0.8  # chance a starting people follows a faith of its own (else it has none)
+_HERESY = 0.6  # chance rebels in a civil war follow a heresy of their parent's faith
+_HERESY_AT_BIRTH = 0.08  # the same for peoples that secede or break away peacefully
+_FAITH_OF_FAITHLESS = 0.3  # chance a people born of a faithless parent founds a faith
+_SPREAD = {"trade": 0.06, "alliance": 0.10, "conquest": 0.35}  # chance a faith is taken up
+_REFORM = {"usurpation": 0.15, "heir": 0.03}  # chance a new ruler leads a schism, by how they rose
 # Splitting (SimParams has the main knobs): fraction of a split's regions, who breaks away how.
 _MIN_SPLIT_REGIONS = 3  # a people needs at least this many regions to fracture
 _SECESSION_SHARE = (0.15, 0.30)  # of its regions a seceding province takes
@@ -169,6 +193,7 @@ def simulate(
     end: float,
     disaster_rng: random.Random | None = None,
     lore_rng: random.Random | None = None,
+    fate_rng: random.Random | None = None,
     time_budget: float | None = DEFAULT_TIME_BUDGET,
 ) -> SimResult:
     """Found every people in ``homes`` at ``start`` and run history until ``end``.
@@ -191,7 +216,7 @@ def simulate(
     if len(set(homes.values())) != len(homes):
         msg = "two peoples share a homeland region"
         raise ValueError(msg)
-    return _Engine(ctx, rng, start, end, disaster_rng, time_budget, lore_rng).run(homes)
+    return _Engine(ctx, rng, start, end, disaster_rng, time_budget, lore_rng, fate_rng).run(homes)
 
 
 class _Engine:
@@ -204,14 +229,21 @@ class _Engine:
         disaster_rng: random.Random | None = None,
         time_budget: float | None = DEFAULT_TIME_BUDGET,
         lore_rng: random.Random | None = None,
+        fate_rng: random.Random | None = None,
     ) -> None:
         self.time_budget = time_budget
         self.ctx = ctx
         self.rng = rng
         self.drng = disaster_rng or random.Random(rng.getrandbits(64))
-        # Lore (names, causes, battles) has its own stream, so it can never shift a decision. The
-        # default is fixed rather than drawn from ``rng`` for the same reason.
+        # Lore has two streams of its own, so it never shifts the simulation's own dice. ``lrng``
+        # is pure flavour (names, epithets, causes, battles, commanders): nothing it draws is ever
+        # read by a rule. ``frng`` holds the lore rolls that DO feed the rules, through the
+        # modifiers on the odds: whether a people follows a faith, whether a split drifts, how a
+        # faith spreads, when reigns end. Keeping them apart means flavour (a pinned ruler's name,
+        # a reworded war) cannot cascade into different wars. The defaults are fixed, not drawn
+        # from ``rng``, for the same reason; real runs pass seeded streams (run.py, edit.py).
         self.lrng = lore_rng or random.Random("lore")
+        self.frng = fate_rng or random.Random("fate")
         self.figure_names: dict[
             str, dict[str, int]
         ] = {}  # people -> ruler names used -> highest no.
@@ -222,6 +254,8 @@ class _Engine:
         # (kind, people, time) of pinned succession/culture events: the engine leaves those
         # moments to the DM's event rather than also making its own
         self.pinned_lore: set[tuple[EventKind, str, float]] = set()
+        self.faith_ids: set[str] = set()  # faith ids already taken
+        self.faith_names: set[str] = set()
         self.war_names: set[str] = set()  # names taken so far (also those of a kept past)
         self.past: tuple[Event, ...] = ()  # events before the cut when resuming (for war causes)
         self.end = end
@@ -298,7 +332,10 @@ class _Engine:
             self._reserve(event, add=True)
             self.reserved_peoples.extend(children_of(event))
             self._take_lore(event)
-            if event.kind in (EventKind.CULTURE, EventKind.SUCCESSION) and event.actors:
+            if (
+                event.kind in (EventKind.CULTURE, EventKind.SUCCESSION, EventKind.FAITH)
+                and event.actors
+            ):
                 self.pinned_lore.add(
                     (event.kind, event.actors[0], event.time)
                 )  # (pinned figures and war names are taken before they fire)
@@ -322,13 +359,16 @@ class _Engine:
         for pid in sorted(state.living()):  # (a project from before cultures, or a DM-added people)
             if pid not in state.culture_of:
                 self._new_culture(pid, from_time, "founding")
+        if not state.faiths:  # a history from before faiths: give its peoples the chance of one
+            for pid in sorted(state.living()):
+                self._maybe_found_faith(pid, from_time)
         sitting = {pid: state.rulers[pid] for pid in sorted(state.rulers)}
         for pid in sorted(state.living()):  # (a project from before rulers, or a DM-added people)
             if pid not in sitting:
                 self._crown(pid, from_time, "heir")  # (it schedules its own reign)
         for pid, ruler in sitting.items():  # sitting rulers' reigns end some time after the cut
             end = max(
-                ruler.since + self.lrng.uniform(*_REIGN), from_time + self.lrng.uniform(1.0, 10.0)
+                ruler.since + self.frng.uniform(*_REIGN), from_time + self.frng.uniform(1.0, 10.0)
             )
             self._push(end, "reign", people=pid, war_started=ruler.since)
         self._schedule_disaster(from_time)
@@ -401,12 +441,8 @@ class _Engine:
         culture = self.state.culture_of.get(pid)
         return self.state.lineage(culture) if culture else [pid]
 
-    def _next_culture_id(self) -> str:
-        n = len(self.culture_ids)
-        while f"cul{n:04d}" in self.culture_ids:
-            n += 1
-        self.culture_ids.add(f"cul{n:04d}")
-        return f"cul{n:04d}"
+    def _next_culture_id(self, name: str) -> str:
+        return _lore_id("cul", name, self.culture_ids)
 
     def _new_culture(self, pid: str, time: float, reason: str, parent: str | None = None) -> None:
         """``pid`` founds a culture (or drifts from ``parent``'s). Lore: only the lore stream."""
@@ -421,7 +457,7 @@ class _Engine:
             name = lore.culture_name(self.lrng, self.culture_names)
             customs = lore.customs_for(self.lrng)
         culture: dict[str, JsonValue] = {
-            "id": self._next_culture_id(),
+            "id": self._next_culture_id(name),
             "name": name,
             "customs": list(customs),
         }
@@ -464,10 +500,137 @@ class _Engine:
         """
         if inherited is None:
             self._new_culture(child, time, "founding")
-        elif self.lrng.random() < (_DRIFT_CIVIL_WAR if civil_war else _DRIFT):
+        elif self.frng.random() < (_DRIFT_CIVIL_WAR if civil_war else _DRIFT):
             self._new_culture(child, time, "drift", parent=inherited)
         else:
             self._join_culture(child, time, inherited, "birth")
+
+    def _next_faith_id(self, name: str) -> str:
+        return _lore_id("fai", name, self.faith_ids)
+
+    def _new_faith(self, pid: str, time: float, via: str, parent: str | None = None) -> None:
+        """``pid`` founds a faith, or (with ``parent``) breaks from one. Lore stream only."""
+        if not self.state.is_alive(pid) or (EventKind.FAITH, pid, time) in self.pinned_lore:
+            return
+        before = self.state.faiths.get(parent) if parent is not None else None
+        if before is not None:
+            name = lore.schism_name(self.lrng, before.name, self.faith_names)
+            tenets = lore.tenets_for(self.lrng, before.tenets)
+        else:
+            name = lore.faith_name(self.lrng, self.faith_names)
+            tenets = lore.tenets_for(self.lrng)
+        faith: dict[str, JsonValue] = {
+            "id": self._next_faith_id(name),
+            "name": name,
+            "tenets": list(tenets),
+        }
+        if before is not None and parent is not None:
+            faith["parent"] = parent
+        if before is None:
+            text = f"The {_p(pid)} follow {name}, which holds that {tenets[0]}."
+        elif via == "reform":
+            text = f"A reforming ruler leads the {_p(pid)} out of {before.name} into {name}."
+        else:
+            text = f"A heresy takes hold among the {_p(pid)}: {name} breaks from {before.name}."
+        action = "schism" if before is not None else "found"
+        self._emit(
+            time,
+            EventKind.FAITH,
+            (pid,),
+            text,
+            payload={"action": action, "via": via, "faith": faith},
+        )
+
+    def _adopt_faith(self, pid: str, time: float, faith_id: str, via: str) -> None:
+        faith = self.state.faiths.get(faith_id)
+        if (
+            faith is None
+            or not self.state.is_alive(pid)
+            or self.state.faith_of.get(pid) == faith_id
+            or (EventKind.FAITH, pid, time) in self.pinned_lore
+        ):
+            return
+        text = {
+            "birth": f"The {_p(pid)} keep {faith.name}, the faith of their forebears.",
+            "trade": f"Through trade, the {_p(pid)} take up {faith.name}.",
+            "alliance": f"Bound by alliance, the {_p(pid)} take up {faith.name}.",
+            "conquest": f"Conquered, the {_p(pid)} are made to take up {faith.name}.",
+        }.get(via, f"The {_p(pid)} take up {faith.name}.")
+        self._emit(
+            time,
+            EventKind.FAITH,
+            (pid,),
+            text,
+            payload={"action": "adopt", "via": via, "faith": {"id": faith_id}},
+        )
+
+    def _maybe_found_faith(self, pid: str, time: float) -> None:
+        """A starting people may follow a faith of its own (and may not)."""
+        if self.frng.random() < _FAITH_AT_FOUNDING:
+            self._new_faith(pid, time, "founding")
+
+    def _inherit_faith(
+        self, child: str, inherited: str | None, time: float, *, civil_war: bool
+    ) -> None:
+        """A people born of a split follows its parent's faith, or a heresy of it (lore stream).
+
+        ``inherited`` is the parent's faith as it stood before the split. Rebels in a civil war
+        break from it far more often; a faithless parent may leave a child that finds a faith.
+        """
+        if inherited is None:
+            if self.frng.random() < _FAITH_OF_FAITHLESS:
+                self._new_faith(child, time, "founding")
+        elif self.frng.random() < (_HERESY if civil_war else _HERESY_AT_BIRTH):
+            self._new_faith(child, time, "heresy", parent=inherited)
+        else:
+            self._adopt_faith(child, time, inherited, "birth")
+
+    def _spread_faith(self, giver: str, taker: str, time: float, via: str) -> None:
+        """``taker`` may take up ``giver``'s faith (lore stream), replacing any it had."""
+        faith = self.state.faith_of.get(giver)
+        if faith is None or self.state.faith_of.get(taker) == faith:
+            return
+        if self.frng.random() < _SPREAD[via]:
+            self._adopt_faith(taker, time, faith, via)
+
+    def _exchange_faith(self, a: str, b: str, time: float, via: str) -> None:
+        """Peoples who ally or trade may pass a faith between them (the larger gives more often)."""
+        size_a, size_b = (self.state.population_at(p, time) for p in (a, b))
+        giver, taker = (
+            (a, b) if self.frng.random() < size_a / max(size_a + size_b, 1e-9) else (b, a)
+        )
+        if self.state.faith_of.get(giver) is None:
+            giver, taker = taker, giver
+        self._spread_faith(giver, taker, time, via)
+
+    def _amity(self, a: str, b: str) -> float:
+        """Factor by which the peoples' faiths raise (above 1) or lower the odds of an alliance
+        or a trade route: up for a shared faith, down between a faith and its heresy.
+
+        Unrelated faiths neither help nor hinder friendship (most pairs differ, so that would
+        starve diplomacy); they only make a people likelier to be attacked (``_zeal``). Exactly
+        1.0 when ``faith_effect`` is 0 or either people has no faith, so with the effect off
+        every decision is as it was before faiths existed.
+        """
+        bond = self.state.bond(a, b)
+        effect = self.ctx.params.faith_effect
+        if bond > 0.0:
+            return 1.0 + 2.0 * effect * bond
+        if bond <= -1.0:
+            return 1.0 / (1.0 + 2.0 * effect)
+        return 1.0
+
+    def _zeal(self, a: str, b: str) -> float:
+        """Factor by which the peoples' faiths scale how likely ``a`` is to pick ``b`` as a war
+        target: down for a shared faith, up for any rival faith (most for a heresy). Exactly 1.0
+        when ``faith_effect`` is 0 or either people has no faith."""
+        bond = self.state.bond(a, b)
+        effect = self.ctx.params.faith_effect
+        if bond > 0.0:
+            return 1.0 / (1.0 + 2.0 * effect * bond)
+        if bond < 0.0:
+            return 1.0 + 2.0 * effect * -bond
+        return 1.0
 
     def _kin(self, a: str, b: str) -> float:
         """Factor (1 or more) by which kinship raises the odds of an alliance or a trade route.
@@ -515,7 +678,7 @@ class _Engine:
         else:
             text = f"{title} takes the rule of the {_p(pid)}."
         self._emit(time, EventKind.SUCCESSION, (pid,), text, payload=payload)
-        self._push(time + self.lrng.uniform(*_REIGN), "reign", people=pid, war_started=time)
+        self._push(time + self.frng.uniform(*_REIGN), "reign", people=pid, war_started=time)
 
     def _reign(self, item: _Scheduled) -> None:
         """A reign ends: an heir (or, among the dishonourable, a usurper) takes over."""
@@ -523,8 +686,12 @@ class _Engine:
         if ruler is None or ruler.since != item.war_started:
             return  # the people died out, or a newer ruler (perhaps the DM's) replaced this one
         honor = self.state.person(item.people).honor
-        usurped = self.lrng.random() < _USURPATION * (1.0 - honor)
-        self._crown(item.people, item.time, "usurpation" if usurped else "heir")
+        usurped = self.frng.random() < _USURPATION * (1.0 - honor)
+        reason = "usurpation" if usurped else "heir"
+        self._crown(item.people, item.time, reason)
+        faith = self.state.faith_of.get(item.people)
+        if faith is not None and self.frng.random() < _REFORM[reason]:
+            self._new_faith(item.people, item.time, "reform", parent=faith)  # a reformer rises
 
     def _next_figure_id(self) -> str:
         n = len(self.figure_ids)
@@ -550,6 +717,15 @@ class _Engine:
 
         A war-opening event's war name; a succession's figure id and name (with its number).
         """
+        if event.kind == EventKind.FAITH:
+            faith = event.payload.get("faith")
+            if isinstance(faith, dict):
+                ident, name = faith.get("id"), faith.get("name")
+                if isinstance(ident, str):
+                    self.faith_ids.add(ident)
+                if isinstance(name, str):
+                    self.faith_names.add(name)
+            return
         if event.kind == EventKind.CULTURE:
             culture = event.payload.get("culture")
             if isinstance(culture, dict):
@@ -587,18 +763,17 @@ class _Engine:
             if not self._war_is_possible(event):
                 return  # skipped into a warning, and nothing else was changed for its sake
             self._clear_the_way_for_war(event)
-        inherited = (  # (read before applying: a collapse can end the parent and its culture)
-            self.state.culture_of.get(event.actors[0])
-            if event.kind in (EventKind.SPLIT, EventKind.COLLAPSE) and event.actors
-            else None
-        )
+        births = event.kind in (EventKind.SPLIT, EventKind.COLLAPSE) and bool(event.actors)
+        # (read before applying: a collapse can end the parent, and with it its culture and faith)
+        inherited = self.state.culture_of.get(event.actors[0]) if births else None
+        inherited_faith = self.state.faith_of.get(event.actors[0]) if births else None
         try:
             self.state.apply(event)
         except InvalidEventError as exc:
             self._skip_forced(event, str(exc))
             return
         self.events.append(event)
-        self._after_forced(event, inherited)
+        self._after_forced(event, inherited, inherited_faith)
 
     def _war_is_possible(self, event: Event) -> bool:
         """Dry-run a pinned war (as if any treaty or route between the pair were already gone).
@@ -641,19 +816,23 @@ class _Engine:
                 payload={"reason": "war"},
             )
 
-    def _after_forced(self, event: Event, inherited: str | None = None) -> None:
+    def _after_forced(
+        self, event: Event, inherited: str | None = None, inherited_faith: str | None = None
+    ) -> None:
         """Do what the engine would have done right after generating this kind of event.
 
-        ``inherited`` is the parent's culture before a forced split or collapse was applied.
+        ``inherited`` and ``inherited_faith`` are the parent's culture and faith before a forced
+        split or collapse was applied.
         """
         time = event.time
         if event.kind == EventKind.FOUNDING:
             self._schedule_action(event.actors[0], time)
             self._new_culture(event.actors[0], time, "founding")
+            self._maybe_found_faith(event.actors[0], time)
             self._crown(event.actors[0], time, "founding")
         elif event.kind == EventKind.SUCCESSION:
             self._push(
-                time + self.lrng.uniform(*_REIGN), "reign", people=event.actors[0], war_started=time
+                time + self.frng.uniform(*_REIGN), "reign", people=event.actors[0], war_started=time
             )
         elif event.kind == EventKind.WAR_DECLARED:
             duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
@@ -678,6 +857,13 @@ class _Engine:
                 self._inherit_culture(
                     child,
                     inherited,
+                    time,
+                    civil_war=event.kind == EventKind.SPLIT
+                    and event.payload.get("cause") == "civil_war",
+                )
+                self._inherit_faith(
+                    child,
+                    inherited_faith,
                     time,
                     civil_war=event.kind == EventKind.SPLIT
                     and event.payload.get("cause") == "civil_war",
@@ -794,6 +980,7 @@ class _Engine:
             payload={"population": population},
         )
         self._new_culture(pid, time, "founding")
+        self._maybe_found_faith(pid, time)
         self._crown(pid, time, "founding")
 
     def _schedule_action(self, pid: str, now: float) -> None:
@@ -925,6 +1112,7 @@ class _Engine:
         if name:
             payload["war_name"] = name
         inherited = self.state.culture_of.get(pid)
+        inherited_faith = self.state.faith_of.get(pid)
         self._emit(
             time,
             EventKind.SPLIT,
@@ -935,6 +1123,7 @@ class _Engine:
         )
         self._schedule_action(child.id, time)
         self._inherit_culture(child.id, inherited, time, civil_war=civil_war)
+        self._inherit_faith(child.id, inherited_faith, time, civil_war=civil_war)
         self._crown(child.id, time, "secession")
         if civil_war:
             self._schedule_war_end(pair_key(child.id, pid), time)
@@ -968,6 +1157,7 @@ class _Engine:
         ]
         names = ", ".join(_p(c.id) for c in children)
         inherited = self.state.culture_of.get(pid)
+        inherited_faith = self.state.faith_of.get(pid)
         self._emit(
             time,
             EventKind.COLLAPSE,
@@ -979,6 +1169,7 @@ class _Engine:
         for child in children:
             self._schedule_action(child.id, time)
             self._inherit_culture(child.id, inherited, time, civil_war=False)
+            self._inherit_faith(child.id, inherited_faith, time, civil_war=False)
             self._crown(child.id, time, "secession")
         return True
 
@@ -1236,15 +1427,18 @@ class _Engine:
                 for n in neighbours
                 if n != other and pair_key(pid, n) not in self.state.alliances
             )
-            weights.append((3.0 if fights_a_neighbour else 1.0) * self._kin(pid, other))
+            weights.append(
+                (3.0 if fights_a_neighbour else 1.0)
+                * self._kin(pid, other)
+                * self._amity(pid, other)
+            )
         if not options:
             return False
         mine = self.state.person(pid).sociability
         target = self.rng.choices(options, weights=weights)[0]
         theirs = self.state.person(target).sociability
-        if self.rng.random() >= params.alliance_chance * (mine + theirs) / 2.0 * self._kin(
-            pid, target
-        ):
+        friendship = self._kin(pid, target) * self._amity(pid, target)
+        if self.rng.random() >= params.alliance_chance * (mine + theirs) / 2.0 * friendship:
             return False
         self._emit(
             time,
@@ -1254,6 +1448,7 @@ class _Engine:
         )
         span = self.rng.expovariate(1.0 / params.alliance_duration)
         self._push(time + max(1.0, span), "lapse", war=pair_key(pid, target), war_started=time)
+        self._exchange_faith(pid, target, time, "alliance")
         return True
 
     def _lapse(self, item: _Scheduled) -> None:
@@ -1284,15 +1479,18 @@ class _Engine:
             if len(self.state.trade_partners(other)) >= TRADE_ROUTE_CAP:
                 continue
             options.append(other)
-            weights.append((2.0 if key in self.state.alliances else 1.0) * self._kin(pid, other))
+            weights.append(
+                (2.0 if key in self.state.alliances else 1.0)
+                * self._kin(pid, other)
+                * self._amity(pid, other)
+            )
         if not options:
             return False
         target = self.rng.choices(options, weights=weights)[0]
         mine = self.state.person(pid).mercantilism
         theirs = self.state.person(target).mercantilism
-        if self.rng.random() >= params.trade_chance * (mine + theirs) / 2.0 * self._kin(
-            pid, target
-        ):
+        friendship = self._kin(pid, target) * self._amity(pid, target)
+        if self.rng.random() >= params.trade_chance * (mine + theirs) / 2.0 * friendship:
             return False
         self._emit(
             time,
@@ -1303,6 +1501,7 @@ class _Engine:
         )
         span = max(1.0, self.rng.expovariate(1.0 / params.trade_duration))
         self._push(time + span, "trade_lapse", war=pair_key(pid, target), war_started=time)
+        self._exchange_faith(pid, target, time, "trade")
         return True
 
     def _trade_lapse(self, item: _Scheduled) -> None:
@@ -1381,7 +1580,10 @@ class _Engine:
             odds = mine / self._strength(rival, time, defending=True)
             weight = min(_MAX_STRENGTH_ODDS, max(1.0 / _MAX_STRENGTH_ODDS, odds))
             weights.append(
-                weight * (_SEA_WAR_WEIGHT if rivals[rival] else 1.0) / self._kin(pid, rival)
+                weight
+                * (_SEA_WAR_WEIGHT if rivals[rival] else 1.0)
+                / self._kin(pid, rival)
+                * self._zeal(pid, rival)
             )
         target = self.rng.choices(candidates, weights=weights)[0]
         naval = rivals[target]
@@ -1392,6 +1594,7 @@ class _Engine:
             self._recent(),
             by_sea=naval,
             kinship=self.state.kinship(pid, target),
+            bond=self.state.bond(pid, target),
         )
         name = lore.war_name(self.lrng, cause, self.war_names)
         payload: dict[str, JsonValue] = {"war_name": name, "cause": cause}
@@ -1495,6 +1698,8 @@ class _Engine:
         if commander:
             payload["commander"] = commander
         self._emit(time, EventKind.WAR_ENDED, (a, d), text, payload=payload)
+        if winner is not None and loser is not None and taken:  # a conquered people may convert
+            self._spread_faith(winner, loser, time, "conquest")
         for pid in (a, d):
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)

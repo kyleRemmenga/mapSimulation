@@ -13,7 +13,7 @@ from mapsimulation.sim.engine import SimResult, _Engine, simulate  # pyright: ig
 from mapsimulation.sim.setup import assign_homes
 from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState
 from sim_helpers import make_ctx, make_event, make_event_with, make_people
-from test_edit import assert_consistent, busy, dm_event, pids
+from test_edit import assert_consistent, busy, dm_event, living_at
 from test_sim_hardening import decisions_digest, digest
 
 K = EventKind
@@ -296,7 +296,16 @@ def busy_run(seed: int = 7, params: SimParams | None = None, end: float = 1500.0
         width=40, height=30, target=40, peoples=peoples, disasters=True, splits=True, params=params
     )
     homes = assign_homes(peoples, ctx, random.Random(seed))
-    return simulate(ctx, homes, rng=random.Random(seed), start=0.0, end=end)
+    # (lore and fate streams per seed, as a real run has: the defaults are the same for every run)
+    return simulate(
+        ctx,
+        homes,
+        rng=random.Random(seed),
+        start=0.0,
+        end=end,
+        lore_rng=random.Random(f"{seed}:lore"),
+        fate_rng=random.Random(f"{seed}:fate"),
+    )
 
 
 def test_every_living_people_has_a_culture_and_every_birth_gives_one_at_once() -> None:
@@ -539,8 +548,8 @@ def test_turning_the_effect_on_changes_the_history_and_off_does_not_depend_on_it
 
 def test_equivalent_dm_culture_overrides_regenerate_the_same_history() -> None:
     p = busy()
-    a = pids(p)[0]
     t = p.config.end_year / 4
+    a = living_at(p, t)
 
     def override(ident: str, name: str) -> Event:
         body = {"id": ident, "name": name}

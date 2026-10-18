@@ -54,6 +54,7 @@ def simulate_project(project: Project) -> Project:
         rng=random.Random(f"{seed}:sim"),
         disaster_rng=random.Random(f"{seed}:disasters"),
         lore_rng=random.Random(f"{seed}:lore"),
+        fate_rng=random.Random(f"{seed}:fate"),
         start=config.start_year,
         end=config.end_year,
     )

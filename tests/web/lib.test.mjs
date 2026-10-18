@@ -13,6 +13,8 @@ import {
   decodeRle,
   describeCulture,
   describeCultureStep,
+  describeFaith,
+  describeFaithStep,
   describeRelation,
   describeRuler,
   describeWar,
@@ -251,4 +253,43 @@ test("describeCultureStep gives the culture, the span and how the people came to
   assert.deepEqual(describeCultureStep({ name: "Aldori", start: 0, end: 40, reason: "founding" }), { title: "Aldori", span: "Year 0 to Year 40", note: "Founded it" });
   assert.equal(describeCultureStep({ name: "X", start: 5, end: null, reason: "drift" }).span, "Year 5 to the present");
   assert.equal(describeCultureStep({ name: "X", start: 5, reason: "elsewhere" }).note, "");
+});
+
+test("describeRelation tags how two peoples' faiths stand", () => {
+  const base = { at_war: false, allied: false, trading: false, wars: 0, wins: {}, stalemates: 0, alliances: 0, betrayals: {}, routes: 0 };
+  assert.equal(describeRelation({ ...base, bond: 1 }, String).faith, "Same faith");
+  assert.equal(describeRelation({ ...base, bond: -1 }, String).faith, "A faith and its heresy");
+  assert.equal(describeRelation({ ...base, bond: -0.5 }, String).faith, "Different faiths");
+  assert.equal(describeRelation({ ...base, bond: 0 }, String).faith, null);
+  assert.equal(describeRelation(base, String).faith, null);
+});
+
+test("describeFaith lists the parent faith, tenets and who shares, rivals or differs", () => {
+  const name = (id) => id.toUpperCase();
+  const faith = {
+    name: "the Reformed Path of the Silver Tide",
+    tenets: ["song is the only true prayer", "idols are never carved"],
+    lineage: [{ id: "f0", name: "the Path of the Silver Tide" }, { id: "f1", name: "the Reformed Path of the Silver Tide" }],
+    followers: ["b"],
+    heretics: ["c"],
+    unbelievers: ["d", "e"],
+  };
+  const { title, lines } = describeFaith(faith, name);
+  assert.equal(title, "the Reformed Path of the Silver Tide");
+  assert.deepEqual(lines, [
+    "Split from the Path of the Silver Tide",
+    "Holds that song is the only true prayer; idols are never carved",
+    "Shared with B",
+    "Heresy or parent faith followed by C",
+    "Other creeds: D, E",
+  ]);
+  assert.deepEqual(describeFaith({ name: "Solo", tenets: [], lineage: [{ id: "x", name: "Solo" }] }, name), { title: "Solo", lines: [] });
+  assert.deepEqual(describeFaith(null, name), { title: "No faith", lines: [] });
+});
+
+test("describeFaithStep gives the faith, the span and how the people came to it", () => {
+  assert.deepEqual(describeFaithStep({ name: "the Old Way", start: 0, end: 90, via: "founding" }), { title: "the Old Way", span: "Year 0 to Year 90", note: "Founded it" });
+  assert.equal(describeFaithStep({ name: "X", start: 5, end: null, via: "conquest" }).span, "Year 5 to the present");
+  assert.equal(describeFaithStep({ name: "X", start: 5, via: "conquest" }).note, "Was made to take it up by conquest");
+  assert.equal(describeFaithStep({ name: "X", start: 5, via: "mystery" }).note, "");
 });

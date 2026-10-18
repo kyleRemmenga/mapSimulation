@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeRelation, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describeRelation, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -813,6 +813,8 @@ function renderDetails() {
   const rulers = S.detail.rulers ?? [];
   const culture = describeCulture(S.detail.culture, nameOf);
   const cultureSteps = (S.detail.culture_history ?? []).map(describeCultureStep);
+  const faith = describeFaith(S.detail.faith, nameOf);
+  const faithSteps = (S.detail.faith_history ?? []).map(describeFaithStep);
   const reigning = rulers.find((r) => r.end === null || r.end === undefined);
   if (reigning) head.splice(2, 0, h("p", {}, `Ruled by ${reigning.title} since ${formatYear(reigning.start)}.`));
   const described = S.detail.relations.map((rel) => {
@@ -826,6 +828,7 @@ function renderDetails() {
     h("span", { className: "stats" }, d.status),
     d.war ? h("span", { className: "stats" }, `The ${d.war}`) : null,
     d.kin ? h("span", { className: "stats" }, d.kin) : null,
+    d.faith ? h("span", { className: "stats" }, d.faith) : null,
     h("span", { className: "stats" }, d.history.join(" · ") || "—"),
   );
   panel.replaceChildren(
@@ -838,6 +841,13 @@ function renderDetails() {
     ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
     ...(cultureSteps.length > 1
       ? [h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...cultureSteps.map((step) => h("div", { className: "relation" },
+          h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
+      : []),
+    h("h3", {}, "Faith"),
+    h("strong", {}, faith.title),
+    ...faith.lines.map((line) => h("p", { className: "muted" }, line)),
+    ...(faithSteps.length > 1
+      ? [h("details", {}, h("summary", {}, `Religious history (${faithSteps.length} steps)`), ...faithSteps.map((step) => h("div", { className: "relation" },
           h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
       : []),
     h("h3", {}, "Rulers"),
@@ -860,12 +870,13 @@ function renderRelations() {
     h("option", { value: "" }, "All peoples"),
     allPeoples().map((p) => h("option", { value: p.id, selected: p.id === S.relationsPeople }, p.name)));
   const rows = (S.relations ?? []).map((rel) => {
-    const { status, history, war, kin } = describeRelation(rel, nameOf);
+    const { status, history, war, kin, faith } = describeRelation(rel, nameOf);
     return h("div", { className: "relation" },
       h("strong", {}, `${nameOf(rel.a)} & ${nameOf(rel.b)}`),
       h("span", { className: "stats" }, status),
       war ? h("span", { className: "stats" }, `The ${war}`) : null,
       kin ? h("span", { className: "stats" }, kin) : null,
+      faith ? h("span", { className: "stats" }, faith) : null,
       h("span", { className: "stats" }, history.join(" · ") || "—"),
       h("span", { className: "stats" }, `Dealings ${formatYear(rel.first_contact)} to ${formatYear(rel.last_contact)}`),
     );
@@ -1048,7 +1059,7 @@ const SIM_LABELS = {
   alliance_chance: "Alliance chance", alliance_duration: "Alliance length (years)", betrayal_chance: "Betrayal chance",
   intervention_chance: "Allies joining wars", trade_chance: "Trade chance", trade_duration: "Trade route length (years)",
   trade_bonus: "Trade bonus", disaster_rate: "Disasters per century", cataclysm_chance: "Cataclysm chance",
-  ruin_years: "Ruin recovery (years)", culture_affinity: "Kinship between cultures (0 = none)",
+  ruin_years: "Ruin recovery (years)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
 };
 
 function renderSettings() {

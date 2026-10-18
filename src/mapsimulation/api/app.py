@@ -54,7 +54,7 @@ from mapsimulation.history import (
     render_events,
     touches_region,
 )
-from mapsimulation.lore import CAUSE_PHRASES, culture_history, rulers_of, wars_of
+from mapsimulation.lore import CAUSE_PHRASES, culture_history, faith_history, rulers_of, wars_of
 from mapsimulation.mapgen import (
     DEFAULT_DIMENSION,
     MAX_DIMENSION,
@@ -701,6 +701,7 @@ def create_app(
             "b": r.b,
             "at_war": r.at_war,
             "kinship": r.kinship,
+            "bond": r.bond,
             "war_name": r.war_name,
             "war_cause": CAUSE_PHRASES.get(r.war_cause or ""),
             "allied": r.allied,
@@ -730,6 +731,25 @@ def create_app(
             "lineage": [{"id": c, "name": state.cultures[c].name} for c in state.lineage(ident)],
             "kindred": [p for p in others if state.kinship(pid, p) == 1.0],
             "related": [p for p in others if state.kinship(pid, p) == 0.5],
+        }
+
+    def faith_view(state: WorldState, pid: str) -> dict[str, Any] | None:
+        """The people's faith as the replayed state has it, and who shares it or follows a rival."""
+        ident = state.faith_of.get(pid)
+        if ident is None:
+            return None
+        faith = state.faiths[ident]
+        others = [p for p in sorted(state.faith_of) if p != pid and state.peoples[p].alive]
+        return {
+            "id": ident,
+            "name": faith.name,
+            "tenets": list(faith.tenets),
+            "lineage": [
+                {"id": f, "name": state.faiths[f].name} for f in state.faith_lineage(ident)
+            ],
+            "followers": [p for p in others if state.bond(pid, p) == 1.0],
+            "heretics": [p for p in others if state.bond(pid, p) == -1.0],
+            "unbelievers": [p for p in others if state.bond(pid, p) == -0.5],
         }
 
     def replayed_until(
@@ -821,6 +841,8 @@ def create_app(
             "rulers": rulers_of(chosen, people_id, deaths.get(people_id)),
             "culture": culture_view(state, people_id),
             "culture_history": culture_history(chosen, people_id, deaths.get(people_id)),
+            "faith": faith_view(state, people_id),
+            "faith_history": faith_history(chosen, people_id, deaths.get(people_id)),
             "relations": [relation_view(r) for r in relations(chosen, state, people_id)],
         }
 

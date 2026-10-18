@@ -6,7 +6,7 @@ from itertools import pairwise
 from pydantic import JsonValue
 
 from mapsimulation import lore
-from mapsimulation.model import Event, EventKind, People
+from mapsimulation.model import Event, EventKind, People, SimParams
 from mapsimulation.sim.engine import SimResult, simulate
 from mapsimulation.sim.setup import assign_homes
 from mapsimulation.sim.state import WorldState
@@ -98,11 +98,15 @@ def test_battles_have_names() -> None:
 # ---- the engine ------------------------------------------------------------------------------
 
 
-def busy_run(lore_seed: int | None = None, seed: int = 7) -> SimResult:
+def busy_run(
+    lore_seed: int | None = None, seed: int = 7, params: SimParams | None = None
+) -> SimResult:
     peoples = tuple(
         make_people(f"p{i}", belligerence=0.4 + 0.1 * i, martial=0.4 + 0.1 * i) for i in range(5)
     )
-    ctx = make_ctx(width=40, height=30, target=40, peoples=peoples, disasters=True, splits=True)
+    ctx = make_ctx(
+        width=40, height=30, target=40, peoples=peoples, disasters=True, splits=True, params=params
+    )
     homes = assign_homes(peoples, ctx, random.Random(seed))
     return simulate(
         ctx,
@@ -171,7 +175,10 @@ def test_decisive_wars_name_a_battle_in_a_sensible_region() -> None:
 
 
 def test_a_different_lore_stream_changes_the_story_but_never_the_decisions() -> None:
-    one, two = busy_run(lore_seed=1).events, busy_run(lore_seed=2).events
+    # (even with the rules that read lore, kinship and faith, switched ON: the lore stream is pure
+    # flavour, and the rolls that feed those rules come from the separate fate stream)
+    one = busy_run(lore_seed=1).events
+    two = busy_run(lore_seed=2).events
     assert decisions_digest(one) == decisions_digest(two)
     assert digest(one) != digest(two)
     assert [e.text for e in one] != [e.text for e in two]
