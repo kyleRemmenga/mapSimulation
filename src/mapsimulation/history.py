@@ -43,6 +43,8 @@ def is_key_event(event: Event) -> bool:
         return event.payload.get("reason") == "betrayal"
     if event.kind == EventKind.SUCCESSION:
         return event.payload.get("reason") == "usurpation"  # (the others have their own section)
+    if event.kind == EventKind.CULTURE:
+        return event.payload.get("reason") == "drift"  # founding and birth are routine
     if event.kind == EventKind.DISASTER:
         severity = event.payload.get("severity")
         return (

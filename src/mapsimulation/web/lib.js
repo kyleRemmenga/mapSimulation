@@ -92,6 +92,7 @@ export const EVENT_CATEGORIES = [
   { id: "diplomacy", label: "Diplomacy", kinds: ["alliance", "treaty_broken", "trade"] },
   { id: "politics", label: "Upheaval", kinds: ["split", "collapse"] },
   { id: "rulers", label: "Rulers", kinds: ["succession"] },
+  { id: "culture", label: "Culture", kinds: ["culture"] },
   { id: "disasters", label: "Disasters", kinds: ["disaster", "extinction"] },
   { id: "notes", label: "Notes", kinds: ["note"] },
 ];
@@ -193,7 +194,9 @@ export function describeRelation(rel, nameOf) {
   if (rel.routes) history.push(plural(rel.routes, "trade route"));
   // the war now open, as the events name it ("War of the Broken Oath, to punish a broken oath")
   const war = rel.at_war && rel.war_name ? [rel.war_name, rel.war_cause].filter(Boolean).join(", ") : null;
-  return { status, history, war };
+  // how close their cultures are (1 the same, 0.5 related), as a short tag
+  const kin = rel.kinship === 1 ? "Same culture" : rel.kinship === 0.5 ? "Related cultures" : null;
+  return { status, history, war, kin };
 }
 
 /**
@@ -248,4 +251,36 @@ const REIGN_NOTES = {
 export function describeRuler(ruler) {
   const to = ruler.end === null || ruler.end === undefined ? "the present" : formatYear(ruler.end);
   return { title: ruler.title, span: `${formatYear(ruler.start)} to ${to}`, note: REIGN_NOTES[ruler.reason] ?? "" };
+}
+
+const CULTURE_NOTES = {
+  founding: "Founded it",
+  birth: "Born into it",
+  drift: "Drifted into it",
+  adoption: "Adopted it",
+};
+
+/**
+ * One step of a people's cultural history from `GET .../details` `culture_history`: `title` (the
+ * culture), `span` ("Year 12 to Year 40" or "... to the present") and `note` (how they came to it).
+ */
+export function describeCultureStep(step) {
+  const to = step.end === null || step.end === undefined ? "the present" : formatYear(step.end);
+  return { title: step.name, span: `${formatYear(step.start)} to ${to}`, note: CULTURE_NOTES[step.reason] ?? "" };
+}
+
+/**
+ * The lines that describe a people's culture from `GET .../details` `culture` (or null): the
+ * lineage ("Drifted from X, itself from Y"), customs, and who shares or is akin to it.
+ * `nameOf` maps a people id to its name.
+ */
+export function describeCulture(culture, nameOf) {
+  if (!culture) return { title: "No culture is recorded", lines: [] };
+  const lines = [];
+  const ancestors = (culture.lineage ?? []).slice(0, -1).reverse(); // nearest ancestor first
+  if (ancestors.length) lines.push(`Drifted from ${ancestors.map((c) => c.name).join(", itself from ")}`);
+  if (culture.customs?.length) lines.push(`Customs: ${culture.customs.join("; ")}`);
+  if (culture.kindred?.length) lines.push(`Shared with ${culture.kindred.map(nameOf).join(", ")}`);
+  if (culture.related?.length) lines.push(`Kin to the cultures of ${culture.related.map(nameOf).join(", ")}`);
+  return { title: culture.name, lines };
 }

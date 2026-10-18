@@ -78,6 +78,9 @@ class EditResult:
 # ---- public operations ------------------------------------------------------------------------
 
 
+_LORE_KINDS = frozenset({EventKind.SUCCESSION, EventKind.CULTURE})
+
+
 def edit_event(
     project: Project,
     event_id: str,
@@ -313,11 +316,13 @@ def _change(
     state = _replay_or_conflict(ctx, past, start, "the history before the edit is inconsistent")
 
     anchor = add or remove
-    # Lore (rulers) decides nothing, so it must not steer the dice either: an edit that only adds or
-    # removes a ruler regenerates the same wars, and the key counts only events that are not lore.
-    lore_anchor = anchor is not None and anchor.kind == EventKind.SUCCESSION
+    # Lore (rulers, cultures) must not steer the dice: the key counts only events that are not
+    # lore, and an anchor that is lore gets a shared token, so adding or removing a ruler or a
+    # culture re-rolls nothing by itself. (A culture can still change what follows through
+    # ``kinship``, which is a modifier on the odds, not a different draw.)
+    lore_anchor = anchor is not None and anchor.kind in _LORE_KINDS
     key = f"{project.config.seed}:resim:{'lore' if lore_anchor else anchor.id if anchor else 'all'}"
-    key += f":{sum(e.kind != EventKind.SUCCESSION for e in project.events)}:{from_time!r}:{variant}"
+    key += f":{sum(e.kind not in _LORE_KINDS for e in project.events)}:{from_time!r}:{variant}"
     engine = _Engine(
         ctx,
         random.Random(key),

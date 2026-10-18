@@ -1,7 +1,7 @@
 # Project status
 
-Last updated: 2026-10-18. PRs #1-#5 are merged into `main` (#5: Relations tab and per-people Details page).
-PR #6 (`feature/war-lore`: named wars with causes, rulers and commanders) is open and green locally.
+Last updated: 2026-10-18. PRs #1-#6 are merged into `main` (#6: named wars with causes, rulers and commanders).
+Branch `feature/cultures-religions` holds uncommitted Phase 1 (cultures); Phase 2 (religions) is not built.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -37,17 +37,29 @@ usage is in `README.md`.
   (wars and winners, alliances, betrayals, routes) with current standing taken from the replayed state;
   `GET /relations`, `GET /peoples/{id}/details` (key events via `history.key_events`), a Relations tab and a
   Details page opened by clicking a people's name.
-- War lore and rulers (PR #6, open): every war has a name and a cause (betrayal, grudge, sea rivalry,
+- War lore and rulers (PR #6): every war has a name and a cause (betrayal, grudge, sea rivalry,
   glory, conquest, border, ally call, secession) and decisive wars a named battle; stored in event payloads
   (`war_name`, `cause`, `battle`) and drawn from a separate lore RNG stream (`{seed}:lore`) so decisions never
   change (`tests/test_sim_hardening.py::DECISIONS` pins that). The Details page has a Wars section. Rulers and
   commanders (`succession` event kind): each people has a line of named rulers (regnal numbers, epithets from
   its traits, a name palette per people); decisive wars name who led the victor. Details page shows the sitting
   ruler, the rulers list and each war's commander.
+- Cultures (Phase 1, branch `feature/cultures-religions`, uncommitted): a `culture` event kind (founded, inherited,
+  drifted into, adopted); each people has a named culture with customs, and a lineage when one drifts from another
+  (`WorldState.cultures/culture_of/kinship/lineage`). Peoples of one culture name rulers alike (lineage-based name
+  palettes). `SimParams.culture_affinity` (default 0.3; 0 = off) makes kin likelier allies and trade partners and
+  less likely war targets, with no extra random draws; new war cause `kindred`; a people born of a split drifts into a
+  culture of its own with chance 0.25 (0.5 for rebels in a civil war). `GET .../details` adds `culture` and `culture_history`; `GET /relations` adds
+  `kinship`. UI: Culture section on the Details page, a kinship tag on relations, a History **Culture** filter,
+  a Settings label. Balance over 24 worlds, 1000 years, affinity 0.0 -> 0.3: 4 peoples wars/century 0.95 -> 1.03,
+  alliances 2.84 -> 3.10, routes 4.29 -> 4.42, extinct share 0.229 -> 0.216; 8 peoples 1.64 -> 1.61, 5.03 -> 5.09,
+  7.15 -> 7.23, 0.262 -> 0.271. Wars between kin roughly halved (kin-war share 0.09 -> 0.06 and 0.04 -> 0.02).
+  `DECISIONS` is pinned with `culture_affinity=0` (equal to the pre-culture history); `GOLDEN` re-pinned.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, ~980 tests; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1034 tests; runs in the pre-commit hook, ~150 s).
+- Last run on this branch: `./scripts/check.sh` 1034 passed; `scripts/e2e.sh` passed.
 - `PLAYWRIGHT_FROM=<dir containing node_modules/playwright> ./scripts/e2e.sh` drives the real UI
   (not part of `check.sh`; needs Playwright installed outside the repo).
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
@@ -70,7 +82,7 @@ usage is in `README.md`.
 1. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
    (regenerated children get new names and ids); the warning now says so.
 2. Relationship view ideas: a graph drawing, and showing relations on the map.
-   Lore ideas: cultures and religions (the per-people name palette is a seed for them), named places, eras and legends.
+   Lore ideas: religions (Phase 2, next: not built), named places, eras and legends.
 3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later

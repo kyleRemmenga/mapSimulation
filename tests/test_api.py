@@ -732,3 +732,42 @@ def test_people_details_list_the_line_of_rulers_and_each_wars_commander(
     assert record["commander"]["name"] == won["payload"]["commander"]["name"]
     early = client.get(f"/api/projects/aldoria/peoples/{winner}/details?time=-1000000").json()
     assert early["rulers"] == []
+
+
+def test_people_details_describe_the_culture_and_who_shares_it(client: TestClient) -> None:
+    simulated(client, peoples=10)
+    born = client.get("/api/projects/aldoria").json()["derived_peoples"]
+    assert born, "the sample world should see peoples born from splits"
+    child = born[0]
+    body = client.get(f"/api/projects/aldoria/peoples/{child['id']}/details").json()
+    culture = body["culture"]
+    assert culture["name"]
+    assert culture["lineage"][-1]["id"] == culture["id"]
+    assert culture["customs"]
+    assert child["id"] not in culture["kindred"] + culture["related"]
+    history = body["culture_history"]
+    assert history
+    assert history[0]["reason"] in ("birth", "drift", "founding")
+    assert history[-1]["id"] == culture["id"]
+    assert history[-1]["end"] is None
+    for other in culture["kindred"]:
+        theirs = client.get(f"/api/projects/aldoria/peoples/{other}/details").json()["culture"]
+        assert theirs["id"] == culture["id"]
+        assert child["id"] in theirs["kindred"]
+    kin_rows = [r for r in body["relations"] if r["kinship"] > 0]
+    assert all(r["kinship"] in (0.5, 1.0) for r in kin_rows)
+    early = client.get(f"/api/projects/aldoria/peoples/{child['id']}/details?time=-1000000").json()
+    assert early["culture"] is None
+    assert early["culture_history"] == []
+
+
+def test_the_kinship_setting_is_validated_and_survives_a_round_trip(client: TestClient) -> None:
+    make(client)
+    config = client.get("/api/projects/aldoria").json()["config"]
+    assert config["sim"]["culture_affinity"] == 0.3
+    config["sim"]["culture_affinity"] = 0.8
+    saved = client.put("/api/projects/aldoria/config", json={"config": config})
+    assert saved.status_code == 200
+    assert saved.json()["config"]["sim"]["culture_affinity"] == 0.8
+    config["sim"]["culture_affinity"] = 1.5
+    assert client.put("/api/projects/aldoria/config", json={"config": config}).status_code == 400

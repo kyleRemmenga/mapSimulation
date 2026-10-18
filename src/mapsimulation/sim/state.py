@@ -44,6 +44,11 @@ collapse   actors=(parent, child, child, ...) (two or more children), payload.ch
            (same order as the actors) of {child (a People), regions, population_share}; regions
            are disjoint and the shares sum to at most 1. What the children do not take stays
            with the parent; a parent left with no regions dies out (like an extinction).
+culture    actors=(people,), alive; payload.culture {id, name, parent?, customs?} and payload.reason
+           (one of lore.CULTURE_REASONS). An id the history has not seen defines the culture (name
+           needed; parent, if any, must be known); a known id just joins it. Sets the people's
+           culture, which only feeds ``kinship`` (a modifier on alliance, trade and war-target
+           odds); an extinction clears it.
 succession actors=(people,), alive; payload.figure {id, name, number?, epithet?} (the new ruler)
            and payload.reason (one of lore.SUCCESSION_REASONS). Replaces the people's ruler;
            the rules never read it (rulers are lore), and an extinction clears it.
@@ -66,7 +71,7 @@ from dataclasses import dataclass, field
 
 from pydantic import JsonValue
 
-from mapsimulation.lore import SUCCESSION_REASONS, clean_name
+from mapsimulation.lore import CULTURE_REASONS, MAX_CUSTOMS, SUCCESSION_REASONS, clean_name
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
 from mapsimulation.regions import RegionMap
@@ -155,6 +160,16 @@ class Ruler:
     since: float
 
 
+@dataclass(frozen=True)
+class Culture:
+    """A culture the history has defined: lore plus its place in a family of related cultures."""
+
+    id: str
+    name: str
+    parent: str | None  # the culture it drifted from, if any
+    customs: tuple[str, ...]
+
+
 class WorldState:
     def __init__(self, ctx: SimContext, start: float) -> None:
         self.ctx = ctx
@@ -170,6 +185,8 @@ class WorldState:
         self.ruined_until: dict[int, float] = {}  # region -> year it recovers from a disaster
         self.extra_peoples: dict[str, People] = {}  # peoples born in the history (splits)
         self.rulers: dict[str, Ruler] = {}  # living peoples' current rulers (lore only)
+        self.cultures: dict[str, Culture] = {}  # every culture the history has defined
+        self.culture_of: dict[str, str] = {}  # living peoples' cultures
 
     # ---- queries -----------------------------------------------------------------------
 
@@ -236,6 +253,9 @@ class WorldState:
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_treaty_end.items())),
             tuple(sorted(self.ruined_until.items())),
             tuple(sorted(self.extra_peoples.items(), key=lambda item: item[0])),
+            tuple(sorted(self.rulers.items())),
+            tuple(sorted(self.cultures.items())),
+            tuple(sorted(self.culture_of.items())),
         )
 
     def copy(self) -> "WorldState":
@@ -254,6 +274,8 @@ class WorldState:
         clone.ruined_until = dict(self.ruined_until)
         clone.extra_peoples = dict(self.extra_peoples)
         clone.rulers = dict(self.rulers)
+        clone.cultures = dict(self.cultures)
+        clone.culture_of = dict(self.culture_of)
         return clone
 
     # ---- reducer -----------------------------------------------------------------------
@@ -275,6 +297,7 @@ class WorldState:
             EventKind.SPLIT: self._split,
             EventKind.COLLAPSE: self._collapse,
             EventKind.SUCCESSION: self._succession,
+            EventKind.CULTURE: self._culture,
             EventKind.NOTE: self._note,
         }.get(event.kind)
         if handler is None:
@@ -553,6 +576,61 @@ class WorldState:
             raise InvalidEventError(msg)
         self.rulers[pid] = Ruler(ident, name, number, kept, e.time)
 
+    def _culture(self, e: Event) -> None:
+        (pid,) = self._actors(e, 1)
+        self._require_alive(pid, e)
+        if e.payload.get("reason") not in CULTURE_REASONS:
+            msg = f"event {e.id}: reason must be one of {CULTURE_REASONS}"
+            raise InvalidEventError(msg)
+        raw = e.payload.get("culture")
+        if not isinstance(raw, dict):
+            msg = f"event {e.id}: a culture event needs a culture"
+            raise InvalidEventError(msg)
+        ident = raw.get("id")
+        if not (isinstance(ident, str) and _FIGURE_ID.fullmatch(ident)):
+            msg = f"event {e.id}: the culture needs an id of letters, digits, - or _"
+            raise InvalidEventError(msg)
+        if ident not in self.cultures:  # an unknown id defines the culture
+            name = clean_name(raw.get("name"))
+            if name is None:
+                msg = f"event {e.id}: a new culture needs a name"
+                raise InvalidEventError(msg)
+            parent = raw.get("parent")
+            if parent is not None and not (isinstance(parent, str) and parent in self.cultures):
+                msg = f"event {e.id}: the culture's parent is not a known culture"
+                raise InvalidEventError(msg)
+            listed = raw.get("customs", [])
+            if not (isinstance(listed, list) and len(listed) <= MAX_CUSTOMS):
+                msg = f"event {e.id}: customs must be a short list of short texts"
+                raise InvalidEventError(msg)
+            customs = tuple(c for c in (clean_name(x) for x in listed) if c)
+            if len(customs) != len(listed):
+                msg = f"event {e.id}: customs must be a short list of short texts"
+                raise InvalidEventError(msg)
+            self.cultures[ident] = Culture(ident, name, parent, customs)
+        self.culture_of[pid] = ident
+
+    def kinship(self, a: str, b: str) -> float:
+        """How close two peoples' cultures are: 1 the same, 0.5 related (a common ancestor), else 0.
+
+        Pure and deterministic; it is the only way a culture reaches the rules.
+        """
+        ca, cb = self.culture_of.get(a), self.culture_of.get(b)
+        if ca is None or cb is None:
+            return 0.0
+        if ca == cb:
+            return 1.0
+        return 0.5 if set(self.lineage(ca)) & set(self.lineage(cb)) else 0.0
+
+    def lineage(self, culture: str) -> list[str]:
+        """The culture and every ancestor it drifted from, root first (cut at a repeat)."""
+        chain: list[str] = []
+        current: str | None = culture
+        while current is not None and current not in chain and current in self.cultures:
+            chain.append(current)
+            current = self.cultures[current].parent
+        return chain[::-1]
+
     def _extinction(self, e: Event) -> None:
         (pid,) = self._actors(e, 1)
         self._require_alive(pid, e)
@@ -564,6 +642,7 @@ class WorldState:
             self._release(region, time)
         state = self.peoples[pid]
         self.rulers.pop(pid, None)
+        self.culture_of.pop(pid, None)
         state.alive = False
         state.population = 0.0
         state.as_of = time
