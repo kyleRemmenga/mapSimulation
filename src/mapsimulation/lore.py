@@ -23,6 +23,7 @@ from mapsimulation.model import Event, EventKind, People
 CAUSES: tuple[str, ...] = (
     "betrayal",
     "grudge",
+    "holy_war",
     "kindred",
     "sea_rivalry",
     "glory",
@@ -36,6 +37,7 @@ CAUSES: tuple[str, ...] = (
 CAUSE_PHRASES: dict[str, str] = {
     "betrayal": "to punish a broken oath",
     "grudge": "to avenge an earlier defeat",
+    "holy_war": "to crush a rival creed",
     "kindred": "in a bitter quarrel among kin",
     "sea_rivalry": "to rule the waters between them",
     "glory": "in search of glory",
@@ -50,6 +52,8 @@ MAX_NAME = (
 )
 LOOKBACK = 2000  # how many recent events ``war_cause`` reads (a grudge fades from memory)
 
+_HERETICS = -1.0  # ``bond`` between a faith and a heresy that split from it
+_CRUSADER = 0.7  # belligerence at or above this makes a people wage holy war on any other creed
 _GLORY = 0.7  # belligerence at or above this makes a people fight for renown
 _CONQUEST = 0.7  # ambition at or above this makes it fight for land
 
@@ -67,6 +71,13 @@ _WAR_NAMES: dict[str, tuple[str, ...]] = {
         "War of Ashes Remembered",
         "Avengers' War",
         "War of the Unforgotten Dead",
+    ),
+    "holy_war": (
+        "Holy War",
+        "War of the Two Creeds",
+        "Crusade of Ash and Banner",
+        "War of the Rival Altars",
+        "War of the Burning Idols",
     ),
     "kindred": (
         "War of Brothers' Blood",
@@ -180,13 +191,15 @@ def war_cause(
     *,
     by_sea: bool,
     kinship: float = 0.0,
+    bond: float = 0.0,
 ) -> str:
     """Why ``aggressor`` attacks ``defender``, from their shared past and the aggressor's nature.
 
     Order of precedence: a betrayal by the defender, a defeat the aggressor wants to avenge, a
-    quarrel among kin (``kinship`` of 1: the same culture), a sea rivalry, then the aggressor's
-    temperament (belligerent: glory; ambitious: conquest), and finally a plain border dispute.
-    Pure and deterministic (no randomness).
+    holy war (a faith against its heresy, or a belligerent people against any other creed:
+    ``bond`` below 0), a quarrel among kin (``kinship`` of 1: the same culture), a sea rivalry,
+    then the aggressor's temperament (belligerent: glory; ambitious: conquest), and finally a
+    plain border dispute. Pure and deterministic.
 
     ``recent`` is the history *newest first* (only the last ``LOOKBACK`` events are read).
     """
@@ -202,6 +215,8 @@ def war_cause(
             if event.payload.get("loser") == aggressor.id:
                 return "grudge"
             break  # the last war is the one that matters; it gave no grievance
+    if bond <= _HERETICS or (bond < 0.0 and aggressor.belligerence >= _CRUSADER):
+        return "holy_war"
     if kinship >= 1.0:
         return "kindred"
     if by_sea:
@@ -599,6 +614,147 @@ def culture_history(
                 "name": names[ident],
                 "parent": parents.get(ident),
                 "reason": reason if reason in CULTURE_REASONS else None,
+                "start": event.time,
+                "end": None,
+            }
+        )
+    if death is not None and line and line[-1]["end"] is None:
+        line[-1]["end"] = death
+    return line
+
+
+# ---- faiths -----------------------------------------------------------------------------------
+
+# What a faith event does: a people founds a faith, adopts a known one, breaks from its own
+# faith into a new one (a schism), or gives up its faith.
+FAITH_ACTIONS: tuple[str, ...] = ("found", "adopt", "schism", "forsake")
+# How it came about: with the people, by birth into its parent's faith, through trade, an
+# alliance or conquest, as a heresy of a rebel people, or as a ruler's reform.
+FAITH_VIAS: tuple[str, ...] = (
+    "founding", "birth", "trade", "alliance", "conquest", "heresy", "reform",
+)  # fmt: skip
+MAX_TENETS = 6  # tenets kept per faith
+
+_FAITH_FORMS = (
+    "the Path of {}", "the Faith of {}", "the Church of {}", "the Cult of {}", "the Way of {}",
+    "the Order of {}", "the Covenant of {}", "the Rite of {}",
+)  # fmt: skip
+_FAITH_OBJECTS = (
+    "the Silver Tide", "Hollow Flame", "the Ash Mother", "the Last Star", "Ten Thousand Stones",
+    "the Weeping Oak", "the Pale Hunter", "the Twin Moons", "the Deep Well", "the First Dawn",
+    "the Iron Saint", "the Wandering Sun", "the Green Silence", "the Seventh Bell",
+    "the Drowned King", "the Golden Wheat", "the Black Mountain", "the Unsleeping Eye",
+)  # fmt: skip
+_SCHISM_PREFIXES = ("the Reformed ", "the True ", "the Old ", "the Purified ", "the Heretic ")
+_TENETS = (
+    "the dead are honoured with fire", "no blood may be shed in a holy place",
+    "every treaty is sworn before the altar", "the first harvest belongs to the gods",
+    "pilgrimage is owed once in a lifetime", "oracles are consulted before every war",
+    "the hearth is sacred and may not be refused to a guest", "idols are never carved",
+    "the stars are read at every birth", "the faithful may not drink while the moon is dark",
+    "the strong owe service to the weak", "the sea is the road of the gods",
+    "gold is the sweat of the earth and must be given back", "oaths outlive the oath-sworn",
+    "the unbelieving are to be taught, not slain", "the unbelieving are to be cleansed by fire",
+    "silence is the highest prayer", "song is the only true prayer",
+    "the old are closer to the gods and rule the young", "fasting before every great deed",
+)  # fmt: skip
+
+
+def faith_name(rng: random.Random, taken: set[str]) -> str:
+    """A name for a new faith ("the Path of the Silver Tide"); unique among ``taken``."""
+    name = ""
+    for _ in range(50):
+        name = rng.choice(_FAITH_FORMS).format(rng.choice(_FAITH_OBJECTS))
+        if name not in taken:
+            break
+    else:  # (practically unreachable: over a hundred combinations, and a name is tried 50 times)
+        name = f"{name} ({len(taken) + 1})"
+    taken.add(name)
+    return name
+
+
+def schism_name(rng: random.Random, parent: str, taken: set[str]) -> str:
+    """A name for a faith that split from ``parent`` ("the Reformed Path of ..."); unique.
+
+    Past half of ``MAX_NAME`` characters a fresh name is made instead (the faith still records
+    its parent; only the name stops echoing it).
+    """
+    if len(parent) > MAX_NAME // 2:
+        return faith_name(rng, taken)
+    base = parent[4:] if parent.lower().startswith("the ") else parent
+    name = ""
+    for _ in range(20):
+        name = rng.choice(_SCHISM_PREFIXES) + base
+        if name not in taken:
+            break
+    else:
+        name = f"{name} ({len(taken) + 1})"
+    taken.add(name)
+    return name
+
+
+def tenets_for(rng: random.Random, inherited: Sequence[str] = ()) -> list[str]:
+    """Three tenets for a new faith: up to two kept from ``inherited`` (a schism), the rest new."""
+    kept = list(inherited)
+    rng.shuffle(kept)
+    chosen = kept[:2]
+    pool = [t for t in _TENETS if t not in chosen]
+    return [*chosen, *rng.sample(pool, 3 - len(chosen))]
+
+
+def faith_history(
+    events: Sequence[Event], people_id: str, death: float | None = None
+) -> list[dict[str, object]]:
+    """The faiths ``people_id`` has followed, oldest first, folded from ``faith`` events.
+
+    Each record has the faith's ``id`` and ``name`` (a faith that is only adopted takes the name
+    its defining event gave it), its ``tenets`` and ``parent`` (the faith it split from, an id,
+    when defined here), how the people came to it (``action`` and ``via``), ``start`` and ``end``
+    (None while followed; the time it was changed or forsaken, or ``death``). Nothing is stored;
+    malformed events are skipped.
+    """
+    names: dict[str, str] = {}
+    tenets: dict[str, list[str]] = {}
+    parents: dict[str, str | None] = {}
+    line: list[dict[str, object]] = []
+    for event in events:
+        if event.kind != EventKind.FAITH:
+            continue
+        action = event.payload.get("action")
+        raw = event.payload.get("faith")
+        found: Mapping[str, object] = (
+            cast("Mapping[str, object]", raw) if isinstance(raw, dict) else {}
+        )
+        ident = found.get("id")
+        if isinstance(ident, str) and action in ("found", "schism"):  # (only these define one)
+            name = clean_name(found.get("name"))
+            if name is not None and ident not in names:
+                names[ident] = name
+                listed = found.get("tenets")
+                items = cast("list[object]", listed) if isinstance(listed, list) else []
+                tenets[ident] = [t for t in (clean_name(x) for x in items) if t][:MAX_TENETS]
+                parent = found.get("parent")
+                parents[ident] = parent if isinstance(parent, str) else None
+        if event.actors[:1] != (people_id,):
+            continue
+        if action == "forsake":
+            if line and line[-1]["end"] is None:
+                line[-1]["end"] = event.time
+            continue
+        if action not in FAITH_ACTIONS or not isinstance(ident, str) or ident not in names:
+            continue
+        if line and line[-1]["end"] is None:
+            line[-1]["end"] = event.time
+        via = event.payload.get("via")
+        line.append(
+            {
+                "event": event.id,
+                "id": ident,
+                "name": names[ident],
+                "tenets": tenets.get(ident, []),
+                "parent": parents.get(ident),
+                "action": action,
+                "via": via if via in FAITH_VIAS else None,
                 "start": event.time,
                 "end": None,
             }

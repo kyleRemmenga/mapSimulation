@@ -75,6 +75,13 @@ def assert_consistent(p: Project) -> None:
     p.validate_references()
 
 
+def living_at(p: Project, time: float) -> str:
+    """A people alive at ``time`` (some of a busy world's have died out by then)."""
+    ctx = SimContext(p.region_map(), {x.id: x for x in p.peoples}, p.config.sim)
+    state = replay(ctx, [e for e in p.ordered_events() if e.time <= time], p.config.start_year)
+    return next(pid for pid in sorted(state.peoples) if state.peoples[pid].alive)
+
+
 def dm_event(
     p: Project, kind: EventKind, actors: tuple[str, ...], time: float, **payload: object
 ) -> Event:
@@ -1123,8 +1130,8 @@ def test_adding_a_ruler_does_not_change_the_wars_that_follow() -> None:
     from test_sim_hardening import decisions_digest
 
     p = busy()
-    a = pids(p)[0]
     t = p.config.end_year / 4
+    a = living_at(p, t)
 
     def crowned(ident: str, name: str) -> Project:
         figure = {"id": ident, "name": name}

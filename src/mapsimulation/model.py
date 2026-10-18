@@ -122,6 +122,7 @@ class EventKind(StrEnum):
     EXTINCTION = "extinction"
     SUCCESSION = "succession"  # a new ruler takes charge of a people (lore: decides nothing)
     CULTURE = "culture"  # a people founds, inherits, drifts into or adopts a culture
+    FAITH = "faith"  # a people founds, adopts, splits from or forsakes a faith
     NOTE = "note"  # free-form DM entry
 
 
@@ -326,6 +327,10 @@ class SimParams:
     # attacked less often by each other. 0 turns it off; the effect is a modifier on existing odds,
     # never an extra random draw.
     culture_affinity: _Fraction = 0.3
+    # Faith: peoples of one faith ally and trade more readily and fight each other less; peoples
+    # of different faiths (bitterest between a faith and the heresy that split from it) do the
+    # opposite. Like culture_affinity, a modifier on existing odds, never an extra draw; 0 = off.
+    faith_effect: _Fraction = 0.3
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

@@ -78,7 +78,7 @@ class EditResult:
 # ---- public operations ------------------------------------------------------------------------
 
 
-_LORE_KINDS = frozenset({EventKind.SUCCESSION, EventKind.CULTURE})
+_LORE_KINDS = frozenset({EventKind.SUCCESSION, EventKind.CULTURE, EventKind.FAITH})
 
 
 def edit_event(
@@ -316,10 +316,10 @@ def _change(
     state = _replay_or_conflict(ctx, past, start, "the history before the edit is inconsistent")
 
     anchor = add or remove
-    # Lore (rulers, cultures) must not steer the dice: the key counts only events that are not
-    # lore, and an anchor that is lore gets a shared token, so adding or removing a ruler or a
-    # culture re-rolls nothing by itself. (A culture can still change what follows through
-    # ``kinship``, which is a modifier on the odds, not a different draw.)
+    # Lore must not steer the dice: the key counts only events that are not lore, and an anchor
+    # that is lore gets a shared token, so adding or removing a ruler, culture or faith re-rolls
+    # nothing by itself. (Culture and faith events still change what follows through the odds
+    # they modify, `kinship` and `bond`, and a different history gets different fate-stream draws.)
     lore_anchor = anchor is not None and anchor.kind in _LORE_KINDS
     key = f"{project.config.seed}:resim:{'lore' if lore_anchor else anchor.id if anchor else 'all'}"
     key += f":{sum(e.kind not in _LORE_KINDS for e in project.events)}:{from_time!r}:{variant}"
@@ -330,6 +330,7 @@ def _change(
         project.config.end_year,
         random.Random(key + ":disasters"),
         lore_rng=random.Random(key + ":lore"),
+        fate_rng=random.Random(key + ":fate"),
     )
     reserved = all_ids(project) | {e.id for e in forced}
     result = engine.resume(

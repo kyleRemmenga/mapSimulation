@@ -93,6 +93,7 @@ export const EVENT_CATEGORIES = [
   { id: "politics", label: "Upheaval", kinds: ["split", "collapse"] },
   { id: "rulers", label: "Rulers", kinds: ["succession"] },
   { id: "culture", label: "Culture", kinds: ["culture"] },
+  { id: "faith", label: "Faith", kinds: ["faith"] },
   { id: "disasters", label: "Disasters", kinds: ["disaster", "extinction"] },
   { id: "notes", label: "Notes", kinds: ["note"] },
 ];
@@ -196,7 +197,9 @@ export function describeRelation(rel, nameOf) {
   const war = rel.at_war && rel.war_name ? [rel.war_name, rel.war_cause].filter(Boolean).join(", ") : null;
   // how close their cultures are (1 the same, 0.5 related), as a short tag
   const kin = rel.kinship === 1 ? "Same culture" : rel.kinship === 0.5 ? "Related cultures" : null;
-  return { status, history, war, kin };
+  // how their faiths stand (1 the same, -1 a heresy of the other's, -0.5 other faiths)
+  const faith = rel.bond === 1 ? "Same faith" : rel.bond === -1 ? "A faith and its heresy" : rel.bond === -0.5 ? "Different faiths" : null;
+  return { status, history, war, kin, faith };
 }
 
 /**
@@ -283,4 +286,41 @@ export function describeCulture(culture, nameOf) {
   if (culture.kindred?.length) lines.push(`Shared with ${culture.kindred.map(nameOf).join(", ")}`);
   if (culture.related?.length) lines.push(`Kin to the cultures of ${culture.related.map(nameOf).join(", ")}`);
   return { title: culture.name, lines };
+}
+
+const FAITH_VIAS = {
+  founding: "founded it",
+  birth: "born into it",
+  trade: "took it up through trade",
+  alliance: "took it up through an alliance",
+  conquest: "was made to take it up by conquest",
+  heresy: "broke away as a heresy",
+  reform: "followed a reforming ruler",
+};
+
+/**
+ * One step of a people's religious history from `GET .../details` `faith_history`: `title` (the
+ * faith), `span` ("Year 12 to Year 40" or "... to the present") and `note` (how they came to it).
+ */
+export function describeFaithStep(step) {
+  const to = step.end === null || step.end === undefined ? "the present" : formatYear(step.end);
+  const how = FAITH_VIAS[step.via] ?? "";
+  return { title: step.name, span: `${formatYear(step.start)} to ${to}`, note: how.charAt(0).toUpperCase() + how.slice(1) };
+}
+
+/**
+ * The lines that describe a people's faith from `GET .../details` `faith` (or null): the faith it
+ * split from, tenets, and who shares it, follows a heresy of it, or follows another creed.
+ * `nameOf` maps a people id to its name.
+ */
+export function describeFaith(faith, nameOf) {
+  if (!faith) return { title: "No faith", lines: [] };
+  const lines = [];
+  const parents = (faith.lineage ?? []).slice(0, -1).reverse(); // nearest first
+  if (parents.length) lines.push(`Split from ${parents.map((f) => f.name).join(", itself from ")}`);
+  if (faith.tenets?.length) lines.push(`Holds that ${faith.tenets.join("; ")}`);
+  if (faith.followers?.length) lines.push(`Shared with ${faith.followers.map(nameOf).join(", ")}`);
+  if (faith.heretics?.length) lines.push(`Heresy or parent faith followed by ${faith.heretics.map(nameOf).join(", ")}`);
+  if (faith.unbelievers?.length) lines.push(`Other creeds: ${faith.unbelievers.map(nameOf).join(", ")}`);
+  return { title: faith.name, lines };
 }

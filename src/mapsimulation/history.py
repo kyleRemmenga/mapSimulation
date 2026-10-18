@@ -45,6 +45,8 @@ def is_key_event(event: Event) -> bool:
         return event.payload.get("reason") == "usurpation"  # (the others have their own section)
     if event.kind == EventKind.CULTURE:
         return event.payload.get("reason") == "drift"  # founding and birth are routine
+    if event.kind == EventKind.FAITH:  # a schism, or a faith forced on the conquered
+        return event.payload.get("action") == "schism" or event.payload.get("via") == "conquest"
     if event.kind == EventKind.DISASTER:
         severity = event.payload.get("severity")
         return (

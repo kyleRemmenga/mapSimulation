@@ -49,6 +49,12 @@ culture    actors=(people,), alive; payload.culture {id, name, parent?, customs?
            needed; parent, if any, must be known); a known id just joins it. Sets the people's
            culture, which only feeds ``kinship`` (a modifier on alliance, trade and war-target
            odds); an extinction clears it.
+faith      actors=(people,), alive; payload.action (one of lore.FAITH_ACTIONS) and payload.via (one
+           of lore.FAITH_VIAS). "found" defines a new faith (payload.faith {id, name, tenets?}; the
+           id must be new) and the people follows it; "schism" does the same for a faith that splits
+           from a known one (payload.faith.parent); "adopt" has the people follow a known faith
+           (payload.faith {id}); "forsake" ends its faith (it must have one). Feeds only ``bond`` (a
+           modifier on alliance, trade and war-target odds); an extinction clears it.
 succession actors=(people,), alive; payload.figure {id, name, number?, epithet?} (the new ruler)
            and payload.reason (one of lore.SUCCESSION_REASONS). Replaces the people's ruler;
            the rules never read it (rulers are lore), and an extinction clears it.
@@ -71,7 +77,15 @@ from dataclasses import dataclass, field
 
 from pydantic import JsonValue
 
-from mapsimulation.lore import CULTURE_REASONS, MAX_CUSTOMS, SUCCESSION_REASONS, clean_name
+from mapsimulation.lore import (
+    CULTURE_REASONS,
+    FAITH_ACTIONS,
+    FAITH_VIAS,
+    MAX_CUSTOMS,
+    MAX_TENETS,
+    SUCCESSION_REASONS,
+    clean_name,
+)
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
 from mapsimulation.regions import RegionMap
@@ -170,6 +184,16 @@ class Culture:
     customs: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class Faith:
+    """A faith the history has defined: lore plus the faith it split from, if any."""
+
+    id: str
+    name: str
+    parent: str | None  # the faith it split from (a schism), if any
+    tenets: tuple[str, ...]
+
+
 class WorldState:
     def __init__(self, ctx: SimContext, start: float) -> None:
         self.ctx = ctx
@@ -187,6 +211,8 @@ class WorldState:
         self.rulers: dict[str, Ruler] = {}  # living peoples' current rulers (lore only)
         self.cultures: dict[str, Culture] = {}  # every culture the history has defined
         self.culture_of: dict[str, str] = {}  # living peoples' cultures
+        self.faiths: dict[str, Faith] = {}  # every faith the history has defined
+        self.faith_of: dict[str, str] = {}  # living peoples' faiths (a people may have none)
 
     # ---- queries -----------------------------------------------------------------------
 
@@ -256,6 +282,8 @@ class WorldState:
             tuple(sorted(self.rulers.items())),
             tuple(sorted(self.cultures.items())),
             tuple(sorted(self.culture_of.items())),
+            tuple(sorted(self.faiths.items())),
+            tuple(sorted(self.faith_of.items())),
         )
 
     def copy(self) -> "WorldState":
@@ -276,6 +304,8 @@ class WorldState:
         clone.rulers = dict(self.rulers)
         clone.cultures = dict(self.cultures)
         clone.culture_of = dict(self.culture_of)
+        clone.faiths = dict(self.faiths)
+        clone.faith_of = dict(self.faith_of)
         return clone
 
     # ---- reducer -----------------------------------------------------------------------
@@ -298,6 +328,7 @@ class WorldState:
             EventKind.COLLAPSE: self._collapse,
             EventKind.SUCCESSION: self._succession,
             EventKind.CULTURE: self._culture,
+            EventKind.FAITH: self._faith,
             EventKind.NOTE: self._note,
         }.get(event.kind)
         if handler is None:
@@ -622,6 +653,83 @@ class WorldState:
             return 1.0
         return 0.5 if set(self.lineage(ca)) & set(self.lineage(cb)) else 0.0
 
+    def _faith(self, e: Event) -> None:
+        (pid,) = self._actors(e, 1)
+        self._require_alive(pid, e)
+        action, via = e.payload.get("action"), e.payload.get("via")
+        if action not in FAITH_ACTIONS:
+            msg = f"event {e.id}: action must be one of {FAITH_ACTIONS}"
+            raise InvalidEventError(msg)
+        if via not in FAITH_VIAS:
+            msg = f"event {e.id}: via must be one of {FAITH_VIAS}"
+            raise InvalidEventError(msg)
+        if action == "forsake":
+            if pid not in self.faith_of:
+                msg = f"event {e.id}: {pid} has no faith to forsake"
+                raise InvalidEventError(msg)
+            del self.faith_of[pid]
+            return
+        raw = e.payload.get("faith")
+        if not isinstance(raw, dict):
+            msg = f"event {e.id}: a {action} event needs a faith"
+            raise InvalidEventError(msg)
+        ident = raw.get("id")
+        if not (isinstance(ident, str) and _FIGURE_ID.fullmatch(ident)):
+            msg = f"event {e.id}: the faith needs an id of letters, digits, - or _"
+            raise InvalidEventError(msg)
+        if action == "adopt":
+            if ident not in self.faiths:
+                msg = f"event {e.id}: {ident} is not a known faith"
+                raise InvalidEventError(msg)
+            self.faith_of[pid] = ident
+            return
+        if ident in self.faiths:
+            msg = f"event {e.id}: a faith with id {ident} already exists"
+            raise InvalidEventError(msg)
+        name = clean_name(raw.get("name"))
+        if name is None:
+            msg = f"event {e.id}: a new faith needs a name"
+            raise InvalidEventError(msg)
+        parent = raw.get("parent")
+        if action == "schism" and not (isinstance(parent, str) and parent in self.faiths):
+            msg = f"event {e.id}: a schism needs a known parent faith"
+            raise InvalidEventError(msg)
+        if action == "found" and parent is not None:
+            msg = f"event {e.id}: a founded faith has no parent (use a schism)"
+            raise InvalidEventError(msg)
+        listed = raw.get("tenets", [])
+        if not (isinstance(listed, list) and len(listed) <= MAX_TENETS):
+            msg = f"event {e.id}: tenets must be a short list of short texts"
+            raise InvalidEventError(msg)
+        tenets = tuple(t for t in (clean_name(x) for x in listed) if t)
+        if len(tenets) != len(listed):
+            msg = f"event {e.id}: tenets must be a short list of short texts"
+            raise InvalidEventError(msg)
+        self.faiths[ident] = Faith(ident, name, parent if isinstance(parent, str) else None, tenets)
+        self.faith_of[pid] = ident
+
+    def faith_lineage(self, faith: str) -> list[str]:
+        """The faith and every faith it split from, root first (cut at a repeat)."""
+        chain: list[str] = []
+        current: str | None = faith
+        while current is not None and current not in chain and current in self.faiths:
+            chain.append(current)
+            current = self.faiths[current].parent
+        return chain[::-1]
+
+    def bond(self, a: str, b: str) -> float:
+        """How two peoples' faiths stand: 1 the same faith, -1 a faith and the heresy that split
+        from it (or two heresies of one faith), -0.5 unrelated faiths, 0 if either has none.
+
+        Pure and deterministic; with ``kinship`` it is the only way religion reaches the rules.
+        """
+        fa, fb = self.faith_of.get(a), self.faith_of.get(b)
+        if fa is None or fb is None:
+            return 0.0
+        if fa == fb:
+            return 1.0
+        return -1.0 if set(self.faith_lineage(fa)) & set(self.faith_lineage(fb)) else -0.5
+
     def lineage(self, culture: str) -> list[str]:
         """The culture and every ancestor it drifted from, root first (cut at a repeat)."""
         chain: list[str] = []
@@ -643,6 +751,7 @@ class WorldState:
         state = self.peoples[pid]
         self.rulers.pop(pid, None)
         self.culture_of.pop(pid, None)
+        self.faith_of.pop(pid, None)
         state.alive = False
         state.population = 0.0
         state.as_of = time

@@ -1,7 +1,7 @@
 # Project status
 
 Last updated: 2026-10-18. PRs #1-#6 are merged into `main` (#6: named wars with causes, rulers and commanders).
-Branch `feature/cultures-religions` holds uncommitted Phase 1 (cultures); Phase 2 (religions) is not built.
+PR #7 (cultures, `feature/cultures-religions`) is open. Branch `feature/religions`, stacked on it, holds uncommitted Phase 2 (religions).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -44,7 +44,7 @@ usage is in `README.md`.
   commanders (`succession` event kind): each people has a line of named rulers (regnal numbers, epithets from
   its traits, a name palette per people); decisive wars name who led the victor. Details page shows the sitting
   ruler, the rulers list and each war's commander.
-- Cultures (Phase 1, branch `feature/cultures-religions`, uncommitted): a `culture` event kind (founded, inherited,
+- Cultures (Phase 1, PR #7, open): a `culture` event kind (founded, inherited,
   drifted into, adopted); each people has a named culture with customs, and a lineage when one drifts from another
   (`WorldState.cultures/culture_of/kinship/lineage`). Peoples of one culture name rulers alike (lineage-based name
   palettes). `SimParams.culture_affinity` (default 0.3; 0 = off) makes kin likelier allies and trade partners and
@@ -55,11 +55,33 @@ usage is in `README.md`.
   alliances 2.84 -> 3.10, routes 4.29 -> 4.42, extinct share 0.229 -> 0.216; 8 peoples 1.64 -> 1.61, 5.03 -> 5.09,
   7.15 -> 7.23, 0.262 -> 0.271. Wars between kin roughly halved (kin-war share 0.09 -> 0.06 and 0.04 -> 0.02).
   `DECISIONS` is pinned with `culture_affinity=0` (equal to the pre-culture history); `GOLDEN` re-pinned.
+- Religions (Phase 2, branch `feature/religions`, uncommitted, stacked on PR #7): a `faith` event kind (actions
+  found, adopt, schism, forsake; reasons founding, birth, trade, alliance, conquest, heresy, reform); reducer state
+  `WorldState.faiths/faith_of/faith_lineage/bond` and a `Faith` record. Rolls that feed the rules are on the separate
+  fate stream (`{seed}:fate`), names and tenets on the lore stream: 80% of starting peoples found a faith; a child inherits its parent's (heresy chance 0.6 for civil-war rebels, 0.08
+  otherwise; a faithless parent's child founds one with 0.3); faiths spread through trade (0.06), alliances (0.10) and
+  conquest (0.35, the conquered take the victor's); a new ruler may lead a schism (reform: 0.15 usurper, 0.03 heir).
+  `SimParams.faith_effect` (default 0.3; 0 = off) acts through two draw-free factors: `_amity` (a shared faith raises
+  alliance/trade odds, a faith against its heresy lowers them) and `_zeal` (war-target weight: down for a shared
+  faith, up for rival faiths, most for a heresy); both are exactly 1.0 when the effect is 0 or either people has no
+  faith. New war cause `holy_war` (a faith against its heresy, or a belligerent people (>= 0.7) against any other
+  creed): lore, appears even with the effect off. `lore.py` adds `faith_name`, `schism_name`, `tenets_for`,
+  `faith_history`. `GET .../details` adds `faith` (name, tenets, lineage, followers, heretics, unbelievers) and
+  `faith_history`; `GET /relations` rows add `bond`. UI: Faith section on the Details page, a bond tag on relations
+  ("Same faith", "A faith and its heresy", "Different faiths"), a History **Faith** filter, a Settings label.
+  `edit._LORE_KINDS` includes FAITH. `DECISIONS` is pinned with both effects off (`NO_LORE_RULES`:
+  `culture_affinity=0`, `faith_effect=0`); `GOLDEN` re-pinned. Culture and faith ids are hashes of
+  the name, not counters. Balance over 24 worlds, 1000 years, `faith_effect` 0.0 -> 0.3 (`culture_affinity` 0.3 in
+  both): 4 peoples wars/century 0.95 -> 1.06, alliances 3.13 -> 3.17, routes 4.57 -> 4.54, extinct share 0.213 ->
+  0.225; 8 peoples 1.56 -> 1.66, 5.09 -> 5.42, 7.22 -> 7.49, 0.267 -> 0.246; holy-war share of wars 0.24 -> 0.34 and
+  0.30 -> 0.37 (a label). A history that already holds a faith never gets one retroactively (`resume` offers a
+  pre-faith history faiths once, only when none exists; a world where nobody rolled one looks the same). Flavour
+  (names, rulers' epithets) can never change a war; the fate stream does, through faith and culture.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1034 tests; runs in the pre-commit hook, ~150 s).
-- Last run on this branch: `./scripts/check.sh` 1034 passed; `scripts/e2e.sh` passed.
+- `./scripts/check.sh` (format, ruff, pyright strict, 1093 tests; runs in the pre-commit hook, ~150 s).
+- Last run on this branch (reported by the author, not re-run here): `./scripts/check.sh` and `scripts/e2e.sh` passed; 1093 tests collected.
 - `PLAYWRIGHT_FROM=<dir containing node_modules/playwright> ./scripts/e2e.sh` drives the real UI
   (not part of `check.sh`; needs Playwright installed outside the repo).
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
@@ -82,7 +104,7 @@ usage is in `README.md`.
 1. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
    (regenerated children get new names and ids); the warning now says so.
 2. Relationship view ideas: a graph drawing, and showing relations on the map.
-   Lore ideas: religions (Phase 2, next: not built), named places, eras and legends.
+   Lore ideas: named places, eras and legends.
 3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later

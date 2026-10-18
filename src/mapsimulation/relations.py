@@ -32,6 +32,7 @@ class Relation:
     war_name: str | None = None  # of the war now open between them, when its events name it
     war_cause: str | None = None
     kinship: float = 0.0  # 1 the same culture, 0.5 related cultures, 0 strangers (as of ``state``)
+    bond: float = 0.0  # 1 the same faith, -1 a heresy, -0.5 other faiths, 0 if either has none
     first_contact: float | None = None
     last_contact: float | None = None
     event_ids: list[str] = field(default_factory=lambda: [])
@@ -96,6 +97,7 @@ def relations(
     for key, rel in found.items():
         rel.at_war = key in state.wars
         rel.kinship = state.kinship(rel.a, rel.b)
+        rel.bond = state.bond(rel.a, rel.b)
         if not rel.at_war:
             rel.war_name = rel.war_cause = None  # (an extinction can end a war without an event)
         rel.allied = key in state.alliances
