@@ -37,7 +37,7 @@ The UI is plain HTML/JS served by the same server (no build step).
    `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
    `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
-   relationships and a people's highlights.
+   relationships and a people's page (key events, rulers, wars with their names, causes and commanders).
    Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
    kept, and any that can no longer happen come back as visible warnings).
 

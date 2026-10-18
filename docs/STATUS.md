@@ -1,7 +1,7 @@
 # Project status
 
-Last updated: 2026-10-18. PRs #1-#4 are merged into `main`. `feature/relationship-view` (not yet pushed)
-adds the Relations tab and per-people Details page.
+Last updated: 2026-10-18. PRs #1-#5 are merged into `main` (#5: Relations tab and per-people Details page).
+PR #6 (`feature/war-lore`: named wars with causes, rulers and commanders) is open and green locally.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -33,11 +33,11 @@ usage is in `README.md`.
   (0.87 off); about 1% of new peoples die within a century.
 - Born peoples are editable (PR #4): `PATCH /peoples/{id}` on a split's child rewrites it inside its
   birth event (record edit; the event is pinned so re-simulation keeps it); Edit button in the UI.
-- Relationships (branch `feature/relationship-view`): `relations.py` folds events into per-pair tallies
+- Relationships (PR #5): `relations.py` folds events into per-pair tallies
   (wars and winners, alliances, betrayals, routes) with current standing taken from the replayed state;
   `GET /relations`, `GET /peoples/{id}/details` (key events via `history.key_events`), a Relations tab and a
   Details page opened by clicking a people's name.
-- War lore (branch `feature/war-lore`): every war has a name and a cause (betrayal, grudge, sea rivalry,
+- War lore and rulers (PR #6, open): every war has a name and a cause (betrayal, grudge, sea rivalry,
   glory, conquest, border, ally call, secession) and decisive wars a named battle; stored in event payloads
   (`war_name`, `cause`, `battle`) and drawn from a separate lore RNG stream (`{seed}:lore`) so decisions never
   change (`tests/test_sim_hardening.py::DECISIONS` pins that). The Details page has a Wars section. Rulers and
@@ -47,7 +47,7 @@ usage is in `README.md`.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, ~890 tests; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, ~980 tests; runs in the pre-commit hook, ~150 s).
 - `PLAYWRIGHT_FROM=<dir containing node_modules/playwright> ./scripts/e2e.sh` drives the real UI
   (not part of `check.sh`; needs Playwright installed outside the repo).
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
@@ -60,10 +60,17 @@ usage is in `README.md`.
 - `tests/test_sim_hardening.py::test_invariants_on_worlds_with_water` can fail a Hypothesis health check
   (nested `@given`) when run together with `tests/test_edit*.py`; it passes in the full `check.sh` run.
 
+- The Markdown export has no Rulers/Wars sections of its own; war names, battles, commanders and rulers appear
+  only through the event text.
+- Lore leftovers: a DM-pinned succession at the same instant as an automatic one shows two rulers at that moment;
+  a general can share a name with a ruler; `GET /relations` (not `/details`) does not close wars of peoples a
+  collapse ended.
+
 ## Open items (none block merging)
 1. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
    (regenerated children get new names and ids); the warning now says so.
 2. Relationship view ideas: a graph drawing, and showing relations on the map.
+   Lore ideas: cultures and religions (the per-people name palette is a seed for them), named places, eras and legends.
 3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later
