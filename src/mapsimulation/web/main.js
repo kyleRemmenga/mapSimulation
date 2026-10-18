@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scrollForZoom, panStep, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -31,11 +31,13 @@ function setChildren(parent, ...children) {
 }
 
 /** Whether the fold `id` was left open (`fallback` if it was never toggled or storage is unavailable). */
+const foldMemory = new Map(); // (kept too, so folds hold their state for the page even if storage is unavailable)
 function readFold(id, fallback) {
   try {
     const stored = localStorage.getItem(`fold:${id}`);
-    return stored === null ? fallback : stored === "1";
-  } catch { return fallback; }
+    if (stored !== null) return stored === "1";
+  } catch { /* storage unavailable */ }
+  return foldMemory.has(id) ? foldMemory.get(id) : fallback;
 }
 
 /**
@@ -48,6 +50,7 @@ function section(id, title, children, { open = true, count = null } = {}) {
     h("summary", {}, h("h3", {}, title), count === null ? null : h("span", { className: "count" }, String(count))),
     h("div", { className: "fold-body" }, ...children));
   el.addEventListener("toggle", () => {
+    foldMemory.set(id, el.open);
     try { localStorage.setItem(`fold:${id}`, el.open ? "1" : "0"); } catch { /* storage unavailable */ }
   });
   return el;
@@ -441,11 +444,25 @@ function fitWidth() {
   return Math.min($("#map").width, $(".canvas-wrap").getBoundingClientRect().width);
 }
 
+/** The height of the frame when the map fits it (so a zoomed frame keeps that size). */
+function fitHeight() {
+  const canvas = $("#map");
+  return canvas.height ? (fitWidth() * canvas.height) / canvas.width : 0;
+}
+
+/** Re-applies the zoom after the frame changed size (a window or panel resize). */
+function refreshZoom() {
+  if (S.zoom <= 1) return;
+  const wrap = $(".canvas-wrap");
+  $("#map").style.width = `${fitWidth() * S.zoom}px`;
+  wrap.style.height = `${fitHeight()}px`;
+}
+
 function showZoom() {
   $("#zoom-label").textContent = `${Math.round(S.zoom * 100)}%`;
   $("#zoom-out").disabled = S.zoom <= 1;
   $("#zoom-fit").disabled = S.zoom <= 1;
-  $("#zoom-in").disabled = S.zoom >= 8;
+  $("#zoom-in").disabled = S.zoom >= ZOOM_MAX;
   $("#map").classList.toggle("pannable", S.zoom > 1);
 }
 
@@ -465,7 +482,7 @@ function setZoom(zoom, at = null) {
   const fit = next === 1 ? 0 : fitWidth();
   const oldZoom = S.zoom;
   // the frame keeps the height it had when fitted, so zooming scrolls it instead of growing it
-  wrap.style.height = next === 1 ? "" : `${oldZoom === 1 ? frame.height : wrap.getBoundingClientRect().height}px`;
+  wrap.style.height = next === 1 ? "" : `${fitHeight()}px`;
   S.zoom = next;
   canvas.style.width = next === 1 ? "" : `${fit * next}px`;
   canvas.style.maxWidth = next === 1 ? "" : "none";
@@ -483,12 +500,17 @@ function setupZoom() {
   $("#zoom-out").addEventListener("click", () => setZoom(zoomStep(S.zoom, -1)));
   $("#zoom-fit").addEventListener("click", () => setZoom(1));
   // the wheel over the map zooms around the pointer; at a limit it is left to scroll the page
+  let wheel = 0; // scroll distance gathered towards the next zoom step (a trackpad sends many small ones)
   canvas.addEventListener("wheel", (event) => {
-    if (event.shiftKey || event.ctrlKey) return;
+    if (event.shiftKey || event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return; // (sideways scrolls are left alone)
     const next = zoomStep(S.zoom, event.deltaY < 0 ? 1 : -1);
-    if (next === S.zoom) return;
+    if (next === S.zoom) { wheel = 0; return; } // at a limit: left to scroll the page
     event.preventDefault();
-    setZoom(next, event);
+    wheel += event.deltaY * (event.deltaMode === 1 ? 16 : 1); // (lines to pixels)
+    if (Math.abs(wheel) < 50) return;
+    const direction = wheel < 0 ? 1 : -1;
+    wheel = 0;
+    setZoom(zoomStep(S.zoom, direction), event);
   }, { passive: false });
   canvas.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -530,9 +552,7 @@ function setupZoom() {
   };
   canvas.addEventListener("pointerup", end, true);
   canvas.addEventListener("pointercancel", end, true);
-  window.addEventListener("resize", () => { // a zoomed map keeps its zoom as the frame changes size
-    if (S.zoom > 1) { $("#map").style.width = `${fitWidth() * S.zoom}px`; }
-  });
+  canvas.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); }); // (no autoscroll)
   showZoom();
 }
 
@@ -683,13 +703,17 @@ function readSideWidth() {
   } catch { return null; /* storage unavailable */ }
 }
 
+let chosenWidth = null; // the side width the user last chose (or had saved), in rem; null = the default
+
 function setSideWidth(rem, { remember = true } = {}) {
   const shown = $("main").clientWidth; // (0 while the workspace is hidden: then there is no limit to apply)
   const width = clampSideWidth(rem, shown ? shown / remPx() - 12 : SIDE_MAX_REM); // leave the map 12rem
   document.documentElement.style.setProperty("--side-w", `${width}rem`);
   const bar = $("#side-resizer");
+  if (remember) chosenWidth = width;
   bar.setAttribute("aria-valuenow", String(Math.round(width)));
   bar.setAttribute("aria-valuetext", `${Math.round(width)} rem wide`);
+  refreshZoom(); // (the map's frame changes width with the panel)
   if (remember) { try { localStorage.setItem("sideWidth", String(width)); } catch { /* storage unavailable */ } }
   return width;
 }
@@ -702,8 +726,10 @@ function setupLayout() {
   window.addEventListener("resize", syncTopbar);
 
   const bar = $("#side-resizer");
+  bar.setAttribute("aria-valuemin", String(SIDE_MIN_REM));
+  bar.setAttribute("aria-valuemax", String(SIDE_MAX_REM));
   const saved = readSideWidth();
-  if (saved !== null) setSideWidth(saved, { remember: false });
+  if (saved !== null) { chosenWidth = saved; setSideWidth(saved, { remember: false }); }
   else bar.setAttribute("aria-valuenow", String(Math.round($(".side").getBoundingClientRect().width / remPx())));
   const current = () => $(".side").getBoundingClientRect().width / remPx();
   bar.addEventListener("pointerdown", (event) => {
@@ -711,8 +737,9 @@ function setupLayout() {
     event.preventDefault();
     bar.setPointerCapture(event.pointerId);
     bar.classList.add("dragging");
-    const right = $("main").getBoundingClientRect().right - parseFloat(getComputedStyle($("main")).paddingRight);
-    const move = (e) => setSideWidth((right - e.clientX) / remPx(), { remember: false });
+    const startX = event.clientX; // (the width changes by how far the pointer has moved: no jump on grabbing)
+    const startWidth = current();
+    const move = (e) => setSideWidth(startWidth + (startX - e.clientX) / remPx(), { remember: false });
     const stop = () => {
       bar.classList.remove("dragging");
       bar.removeEventListener("pointermove", move);
@@ -735,7 +762,10 @@ function setupLayout() {
     event.preventDefault();
   });
   window.addEventListener("resize", () => {
-    if ($("main").clientWidth) setSideWidth(current(), { remember: false }); // (stay within the window)
+    // stay within the window: re-apply the width the user chose (not the measured one: below the
+    // breakpoint the panel is stacked and full width, and that is not a choice to keep)
+    if (chosenWidth !== null && bar.offsetParent !== null) setSideWidth(chosenWidth, { remember: false });
+    refreshZoom();
   });
 
   // the Layers menu closes on Escape or a click elsewhere; the place key remembers whether it was folded
@@ -743,6 +773,9 @@ function setupLayout() {
   document.addEventListener("click", (event) => { if (layers.open && !layers.contains(event.target)) layers.open = false; });
   layers.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && layers.open) { layers.open = false; layers.querySelector("summary").focus(); }
+  });
+  layers.addEventListener("focusout", (event) => { // tabbing out of the menu closes it
+    if (layers.open && event.relatedTarget && !layers.contains(event.relatedTarget)) layers.open = false;
   });
   const keyWrap = $("#place-key-wrap");
   keyWrap.open = readFold("place-key", true);
@@ -1401,6 +1434,11 @@ function renderSettings() {
     ], { open: false, count: simInputs.length }),
     h("div", { className: "buttons left" }, h("button", { type: "submit", className: "primary" }, "Save settings")),
   );
+  // a field the browser rejects must not hide in a folded section: open it so the message can show
+  form.addEventListener("invalid", (event) => {
+    const fold = event.target.closest?.("details");
+    if (fold) fold.open = true;
+  }, true);
   const brush = h("select", { "aria-label": "Terrain brush", onchange: (e) => { S.brush = e.target.value; } },
     Object.keys(TERRAIN_COLORS).map((t) => h("option", { value: t, selected: t === S.brush }, t)));
   const radius = h("select", { "aria-label": "Brush size", onchange: (e) => { S.radius = Number(e.target.value); } },

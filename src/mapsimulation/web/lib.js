@@ -374,7 +374,7 @@ export const SIDE_DEFAULT_REM = 32;
  * number gives the default.
  */
 export function clampSideWidth(rem, maxFit = SIDE_MAX_REM) {
-  const value = Number(rem);
+  const value = rem === null || rem === "" || typeof rem === "boolean" ? NaN : Number(rem); // (null is not 0)
   if (!Number.isFinite(value)) return SIDE_DEFAULT_REM;
   const ceiling = Math.max(SIDE_MIN_REM, Math.min(SIDE_MAX_REM, maxFit));
   return Math.round(Math.min(ceiling, Math.max(SIDE_MIN_REM, value)) * 4) / 4;

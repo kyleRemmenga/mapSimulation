@@ -336,9 +336,10 @@ test("clampSideWidth keeps the panel between its limits, fits small windows and 
   assert.equal(clampSideWidth(50, 30), 30); // a small window leaves the map its room
   assert.equal(clampSideWidth(50, 10), SIDE_MIN_REM); // but never below the minimum
   assert.equal(clampSideWidth(30.13), 30.25); // quarter-rem steps
-  for (const junk of [NaN, Infinity, undefined, "wide", null]) {
-    assert.equal(clampSideWidth(junk), junk === null ? SIDE_MIN_REM : SIDE_DEFAULT_REM);
+  for (const junk of [NaN, Infinity, undefined, "wide", null, "", true]) {
+    assert.equal(clampSideWidth(junk), SIDE_DEFAULT_REM); // (null and "" are not 0)
   }
+  assert.equal(clampSideWidth("30"), 30); // a stored string reads fine
 });
 
 test("tabAfterKey moves between tabs the way the tabs pattern says", () => {
@@ -371,14 +372,14 @@ test("clampZoom and zoomStep stay within the limits and snap back to fit", () =>
 });
 
 test("scrollForZoom keeps the map point under the pointer fixed", () => {
-  // the point under the pointer, in map fractions, before and after
+  // the point under the pointer, in map fractions, before and after (cases where the result is not clamped)
   const frac = (scroll, pointer, zoom, frame) => (scroll + pointer) / (zoom * frame);
   const frame = 600;
-  for (const [sl, st, px, py, oldZoom, newZoom] of [[0, 0, 300, 200, 1, 2], [120, 80, 50, 400, 2, 2.5], [900, 700, 590, 10, 3, 1.5]]) {
+  for (const [sl, st, px, py, oldZoom, newZoom] of [[10, 10, 300, 200, 1, 2], [120, 80, 50, 400, 2, 2.5], [900, 700, 590, 10, 3, 4], [400, 400, 100, 100, 4, 2]]) {
     const { left, top } = scrollForZoom({ scrollLeft: sl, scrollTop: st, pointerX: px, pointerY: py, oldZoom, newZoom });
-    assert.ok(left >= 0 && top >= 0);
-    if (left > 0) assert.ok(Math.abs(frac(sl, px, oldZoom, frame) - frac(left, px, newZoom, frame)) < 1e-9);
-    if (top > 0) assert.ok(Math.abs(frac(st, py, oldZoom, frame) - frac(top, py, newZoom, frame)) < 1e-9);
+    assert.ok(left > 0 && top > 0, "these cases do not clamp");
+    assert.ok(Math.abs(frac(sl, px, oldZoom, frame) - frac(left, px, newZoom, frame)) < 1e-9);
+    assert.ok(Math.abs(frac(st, py, oldZoom, frame) - frac(top, py, newZoom, frame)) < 1e-9);
   }
   // zooming out near the edge never asks for a negative scroll
   assert.deepEqual(scrollForZoom({ scrollLeft: 10, scrollTop: 0, pointerX: 0, pointerY: 0, oldZoom: 4, newZoom: 1 }), { left: 2.5, top: 0 });

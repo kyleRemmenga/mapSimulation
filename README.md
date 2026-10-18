@@ -18,12 +18,20 @@ from the **History** tab. Click a region to see everything that happened there, 
 **History** on a people to see theirs; narrow either by Expansion, Military, Diplomacy, Upheaval, Culture, Faith, Places, Disasters
 or Notes. Click a people's name for its **Details** page (key events, its line of rulers, every war it fought with its name, cause, commander and result, its culture and cultural history, its faith and religious history, the places it holds and has lost, and who it is at war, allied or trading with), or open the **Relations** tab for every pair's standing and history, both following the timeline. Overextended peoples fracture: provinces secede, rebels start civil wars and great
 realms shatter into successor peoples (listed under "Born in the history", where you can edit their name, colour and traits), so long runs
-keep several peoples instead of one empire. Peoples of one culture (or related ones) ally and trade more readily and fight each other less; the strength is the **Kinship between cultures** setting (0 turns it off). Most peoples found a faith that spreads through trade, alliance and conquest and can split into heresies; a shared faith draws peoples together, rival faiths and heresies push them toward holy wars (**Effect of shared or rival faiths**, 0 turns it off; holy-war labels still appear). Capitals, cities, ports, fortresses, holy sites, monuments and battlefields appear as named markers on the map (toggle with **Places**; a key under the map explains the shapes); they are history, not rules, and ruins stay on the map. Each people has eight personality sliders, from
+keep several peoples instead of one empire. Peoples of one culture (or related ones) ally and trade more readily and fight each other less; the strength is the **Kinship between cultures** setting (0 turns it off). Most peoples found a faith that spreads through trade, alliance and conquest and can split into heresies; a shared faith draws peoples together, rival faiths and heresies push them toward holy wars (**Effect of shared or rival faiths**, 0 turns it off; holy-war labels still appear). Capitals, cities, ports, fortresses, holy sites, monuments and battlefields appear as named markers on the map (toggle with **Places** in the map's **Layers** menu; a foldable key under the map explains the shapes); they are history, not rules, and ruins stay on the map. Each people has eight personality sliders, from
 belligerence and martial skill to cohesion (how large a realm it can hold together). No map handy? Choose **Generate one** when creating a project (continent, islands,
 mountainous or river valley; preview and re-roll before you commit), then use **Settings → Add
 features** to stamp mountain ranges, lakes, rivers, forests, deserts or islands wherever you
 want them. Features are previewed, can be undone, and are saved as ordinary terrain corrections.
 The UI is plain HTML/JS served by the same server (no build step).
+
+Getting around the UI: the side panel is sticky and scrolls on its own, with its six tabs on one row (arrow keys, Home and End
+move between them). Drag the bar between the map and the panel to resize it, or focus it and use the arrow keys (Shift for
+bigger steps), Home, End, and Enter to reset; the width is remembered. Below 62rem wide the panel stacks under the map. Long
+panels are split into foldable sections (Details, Settings, Peoples, History, Region); each remembers whether you left it open.
+The **Layers** menu above the map switches peoples, borders, places and the original map on and off (Escape or a click outside
+closes it). Zoom the map from 1x to 8x with the scroll wheel (around the pointer), the **+**, **Fit** and **-** buttons, or, with
+the map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space and dragging.
 
 ## Typical flow (HTTP)
 

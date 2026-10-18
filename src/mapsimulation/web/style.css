@@ -77,6 +77,7 @@ label.inline input, label.inline select { display: inline-block; width: auto; ma
 }
 #project-select { min-width: 12rem; }
 
+main[hidden] { display: none; } /* (the grid below would otherwise win over `hidden`) */
 main {
   display: grid; grid-template-columns: minmax(0, 1fr) .9rem var(--side-w); gap: 0; padding: .9rem; align-items: start;
 }
@@ -177,7 +178,6 @@ button.link:hover, button.link:focus-visible { text-decoration: underline; color
 .relation { display: grid; gap: .1rem; padding: .4rem 0; border-bottom: 1px solid var(--line); }
 .relation .stats { color: var(--muted); font-size: .85rem; }
 .place-key { margin-top: .35rem; align-items: center; }
-.place-key[hidden] { display: none; } /* (the flex layout above would otherwise win over `hidden`) */
 .place-key .key-mark { width: 26px; height: 26px; background: #b9b29c; border-radius: 4px; }
 
 /* foldable sections (main.js section()) */
