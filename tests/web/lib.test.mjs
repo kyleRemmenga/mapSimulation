@@ -12,6 +12,8 @@ import {
   debounce,
   decodeRle,
   describeRelation,
+  describeRuler,
+  describeWar,
   describeWarning,
   formatYear,
   hexToRgb,
@@ -152,4 +154,64 @@ test("describeRelation ranks war over treaties over trade and tallies the histor
   assert.deepEqual(describeRelation(base, name).history, []);
   const full = describeRelation({ ...base, wars: 3, wins: { a: 2 }, stalemates: 1, alliances: 1, betrayals: { b: 2 }, routes: 1 }, name);
   assert.deepEqual(full.history, ["3 wars (A won 2, 1 stalemate)", "1 alliance", "B betrayed the treaty 2 times", "1 trade route"]);
+});
+
+test("describeRelation names the war now open and its cause", () => {
+  const base = { at_war: true, allied: false, trading: false, wars: 1, wins: {}, stalemates: 0, alliances: 0, betrayals: {}, routes: 0 };
+  assert.equal(describeRelation({ ...base, war_name: "War of Tests", war_cause: "over a border" }, String).war, "War of Tests, over a border");
+  assert.equal(describeRelation({ ...base, war_name: "War of Tests" }, String).war, "War of Tests");
+  assert.equal(describeRelation(base, String).war, null);
+  assert.equal(describeRelation({ ...base, at_war: false, war_name: "Old" }, String).war, null);
+});
+
+test("describeWar tells the story of one war from either side", () => {
+  const name = (id) => id.toUpperCase();
+  const war = { name: "War of Tests", started: 10, ended: 14, against: "b", aggressor: "a", civil_war: false, intervention: false, cause_text: "to avenge an earlier defeat", outcome: "attacker_victory", winner: "a", regions_taken: 2, battle: { name: "the Battle of X", region: 7 } };
+  const won = describeWar(war, "a", name, (r) => `Hills ${r}`);
+  assert.equal(won.title, "War of Tests");
+  assert.equal(won.status, "won");
+  assert.deepEqual(won.lines, ["Declared war on B", "To avenge an earlier defeat", "Year 10 to Year 14", "Victory, taking 2 regions", "The Battle of X (Hills 7) decided it"]);
+  const attacked = describeWar({ ...war, aggressor: "b" }, "a", name);
+  assert.equal(attacked.status, "won"); // a is still the winner
+  assert.equal(attacked.lines[0], "B declared war");
+  const defeat = describeWar({ ...war, winner: "b", regions_taken: 1 }, "a", name);
+  assert.equal(defeat.status, "lost");
+  assert.ok(defeat.lines.includes("Defeat, losing 1 region"));
+});
+
+test("describeWar copes with missing lore, open wars, stalemates and civil wars", () => {
+  const name = (id) => id.toUpperCase();
+  const open = describeWar({ started: 5, ended: null, against: "b", aggressor: "b", civil_war: false, intervention: true }, "a", name);
+  assert.equal(open.title, "War with B");
+  assert.equal(open.status, "ongoing");
+  assert.deepEqual(open.lines, ["Joined the war against B", "Year 5 to the present"]);
+  const draw = describeWar({ started: 1, ended: 2, against: "b", aggressor: "a", outcome: "stalemate", winner: null }, "a", name);
+  assert.equal(draw.status, "stalemate");
+  assert.ok(draw.lines.includes("Ended in a stalemate"));
+  const rebellion = { started: 1, ended: null, against: "r", aggressor: "r", civil_war: true, name: "Brothers' War" };
+  const civil = describeWar(rebellion, "p", name);
+  assert.equal(civil.title, "Brothers' War");
+  assert.equal(civil.lines[0], "Faced a rebellion by R");
+  assert.equal(describeWar({ ...rebellion, aggressor: "p" }, "p", name).lines[0], "Rebelled against R");
+  const unknownStart = describeWar({ started: null, ended: 3, against: "b", aggressor: "a", outcome: "stalemate" }, "a", name);
+  assert.ok(unknownStart.lines.includes("an earlier time to Year 3"));
+});
+
+test("describeRuler gives a title, a span and how they came to power", () => {
+  const sitting = describeRuler({ title: "Doric II the Bold", start: 12, end: null, reason: "usurpation" });
+  assert.deepEqual(sitting, { title: "Doric II the Bold", span: "Year 12 to the present", note: "Seized power" });
+  assert.equal(describeRuler({ title: "X", start: -5, end: 3, reason: "founding" }).span, "5 BE to Year 3");
+  assert.equal(describeRuler({ title: "X", start: 1, end: 2, reason: "something new" }).note, "");
+  assert.equal(describeRuler({ title: "X", start: 1, reason: "secession" }).note, "Led the breakaway");
+});
+
+test("describeWar credits the victorious commander and names the one who beat you", () => {
+  const name = (id) => id.toUpperCase();
+  const war = { started: 1, ended: 3, against: "b", aggressor: "a", outcome: "attacker_victory", winner: "a", commander: { name: "Doric the Bold", ruler: true } };
+  assert.ok(describeWar(war, "a", name).lines.includes("Led by Doric the Bold (its ruler)"));
+  assert.ok(describeWar(war, "b", name).lines.includes("Beaten by an army under Doric the Bold"));
+  const general = describeWar({ ...war, commander: { name: "Aldis Ironhand", ruler: false } }, "a", name);
+  assert.ok(general.lines.includes("Led by Aldis Ironhand"));
+  const junk = describeWar({ ...war, commander: { name: 7 } }, "a", name);
+  assert.ok(!junk.lines.some((l) => l.startsWith("Led by")));
 });

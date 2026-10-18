@@ -113,7 +113,7 @@ await page.waitForFunction((n) => {
   return !panel.hidden && panel.textContent.includes(n) && panel.querySelector(".event") !== null;
 }, firstName);
 const detailsText = await page.locator("#panel-details").innerText();
-assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Key events"), "details page sections");
+assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Rulers") && detailsText.includes("Ruled by") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
 await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
 
 // edit a people (rename) from the Peoples tab

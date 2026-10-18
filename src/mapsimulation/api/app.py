@@ -54,6 +54,7 @@ from mapsimulation.history import (
     render_events,
     touches_region,
 )
+from mapsimulation.lore import CAUSE_PHRASES, rulers_of, wars_of
 from mapsimulation.mapgen import (
     DEFAULT_DIMENSION,
     MAX_DIMENSION,
@@ -699,6 +700,8 @@ def create_app(
             "a": r.a,
             "b": r.b,
             "at_war": r.at_war,
+            "war_name": r.war_name,
+            "war_cause": CAUSE_PHRASES.get(r.war_cause or ""),
             "allied": r.allied,
             "trading": r.trading,
             "wars": r.wars,
@@ -790,12 +793,15 @@ def create_app(
         if people_id not in {p.id for p in project.all_peoples()}:
             raise NotFoundError("people")
         at, chosen, state = replayed_until(project, time)
+        deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
         highlights = key_events(chosen, people_id)
         texts = render_events(project, highlights)
         return {
             "people": people_id,
             "time": at,
             "key_events": [event_view(e, t) for e, t in zip(highlights, texts, strict=True)],
+            "wars": wars_of(chosen, people_id, deaths),
+            "rulers": rulers_of(chosen, people_id, deaths.get(people_id)),
             "relations": [relation_view(r) for r in relations(chosen, state, people_id)],
         }
 

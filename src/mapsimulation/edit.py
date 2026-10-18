@@ -313,17 +313,23 @@ def _change(
     state = _replay_or_conflict(ctx, past, start, "the history before the edit is inconsistent")
 
     anchor = add or remove
-    key = f"{project.config.seed}:resim:{anchor.id if anchor else 'all'}"
-    key += f":{len(project.events)}:{from_time!r}:{variant}"
+    # Lore (rulers) decides nothing, so it must not steer the dice either: an edit that only adds or
+    # removes a ruler regenerates the same wars, and the key counts only events that are not lore.
+    lore_anchor = anchor is not None and anchor.kind == EventKind.SUCCESSION
+    key = f"{project.config.seed}:resim:{'lore' if lore_anchor else anchor.id if anchor else 'all'}"
+    key += f":{sum(e.kind != EventKind.SUCCESSION for e in project.events)}:{from_time!r}:{variant}"
     engine = _Engine(
         ctx,
         random.Random(key),
         from_time,
         project.config.end_year,
         random.Random(key + ":disasters"),
+        lore_rng=random.Random(key + ":lore"),
     )
     reserved = all_ids(project) | {e.id for e in forced}
-    result = engine.resume(state, from_time=from_time, reserved_ids=reserved, forced=forced)
+    result = engine.resume(
+        state, from_time=from_time, reserved_ids=reserved, forced=forced, past=past
+    )
     events = [*past, *result.events]
     if add is not None:
         for warning in _warnings(result.events):

@@ -1057,3 +1057,83 @@ def test_a_pinned_settlement_into_new_ruins_is_skipped_with_a_warning_then_retri
     assert retried.warnings == ()
     assert settle.id in ids(retried.project)
     assert_consistent(retried.project)
+
+
+def test_wars_keep_distinct_names_across_a_reroll() -> None:
+    p = busy()
+    cut = p.config.end_year / 3
+    names: list[str] = []
+    for event in reroll(p, cut).project.events:
+        opens = event.kind == K.WAR_DECLARED and not event.payload.get("intervention")
+        civil = event.kind == K.SPLIT and event.payload.get("cause") == "civil_war"
+        name = event.payload.get("war_name")
+        if (opens or civil) and isinstance(name, str):
+            names.append(name)
+    assert len(names) >= 3
+    assert len(set(names)) == len(names)
+
+
+def test_rulers_stay_continuous_and_unique_across_a_reroll() -> None:
+    p = busy()
+    rerolled = reroll(p, p.config.end_year / 3).project
+    ctx = SimContext(
+        rerolled.region_map(), {x.id: x for x in rerolled.peoples}, rerolled.config.sim
+    )
+    state = replay(ctx, rerolled.ordered_events(), rerolled.config.start_year)
+    for pid, people in state.peoples.items():
+        assert (pid in state.rulers) == people.alive
+    figures = [e.payload["figure"] for e in rerolled.events if e.kind == K.SUCCESSION]
+    ids = [f["id"] for f in figures if isinstance(f, dict)]  # (every figure is an object)
+    assert len(set(ids)) == len(ids)
+    # reigns keep ending after the cut: no living people has had one ruler for over 60 years
+    end = rerolled.config.end_year
+    for pid, ruler in state.rulers.items():
+        assert end - ruler.since <= 60.0, f"{pid} has had the same ruler since {ruler.since}"
+    assert_consistent(rerolled)
+
+
+def test_a_dm_ruler_takes_the_throne_and_the_old_reigns_timer_does_nothing() -> None:
+    p = quiet()
+    a, _, _ = pids(p)
+    mine = dm_event(
+        p,
+        K.SUCCESSION,
+        (a,),
+        100.0,
+        figure={"id": "dm-hero", "name": "Hero", "epithet": "the Chosen"},
+        reason="usurpation",
+    )
+    edited = insert_event(p, mine).project
+    state = replay(
+        SimContext(edited.region_map(), {x.id: x for x in edited.peoples}, edited.config.sim),
+        edited.ordered_events(),
+        edited.config.start_year,
+    )
+    line = [e for e in edited.ordered_events() if e.kind == K.SUCCESSION and e.actors[0] == a]
+    after = [e for e in line if e.time > 100.0]
+    assert any(e.id == mine.id for e in line)
+    assert after, "the DM's ruler eventually gets an heir"
+    assert after[0].payload["predecessor"] == "dm-hero"
+    assert 20.0 <= after[0].time - 100.0 <= 60.0
+    assert state.rulers[a].since >= 100.0
+    assert_consistent(edited)
+
+
+def test_adding_a_ruler_does_not_change_the_wars_that_follow() -> None:
+    from test_sim_hardening import decisions_digest
+
+    p = busy()
+    a = pids(p)[0]
+    t = p.config.end_year / 4
+
+    def crowned(ident: str, name: str) -> Project:
+        figure = {"id": ident, "name": name}
+        crown = replace(
+            dm_event(p, K.SUCCESSION, (a,), t, figure=figure, reason="heir"), id=f"dm-{ident}"
+        )  # (distinct event ids: the seed must not depend on them)
+        return insert_event(p, crown).project
+
+    one, two = crowned("dm-a", "Alpha"), crowned("dm-b", "Beta")
+    assert one.events != two.events  # different rulers...
+    assert decisions_digest(one.ordered_events()) == decisions_digest(two.ordered_events())
+    assert_consistent(one)

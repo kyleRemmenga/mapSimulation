@@ -24,6 +24,7 @@ def people_log(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:
 _KEY_KINDS = frozenset(
     {
         EventKind.FOUNDING,
+        EventKind.WAR_DECLARED,
         EventKind.WAR_ENDED,
         EventKind.ALLIANCE,
         EventKind.SPLIT,
@@ -40,6 +41,8 @@ def is_key_event(event: Event) -> bool:
         return True
     if event.kind == EventKind.TREATY_BROKEN:
         return event.payload.get("reason") == "betrayal"
+    if event.kind == EventKind.SUCCESSION:
+        return event.payload.get("reason") == "usurpation"  # (the others have their own section)
     if event.kind == EventKind.DISASTER:
         severity = event.payload.get("severity")
         return (
@@ -51,8 +54,8 @@ def is_key_event(event: Event) -> bool:
 
 
 def key_events(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:
-    """The highlights of ``people_id``'s log: founding, wars' outcomes, treaties and betrayals,
-    upheaval, great disasters and the end (in time order)."""
+    """The highlights of ``people_id``'s log: founding, wars and their outcomes, treaties and
+    betrayals, upheaval, great disasters and the end (in time order)."""
     return tuple(e for e in people_log(events, people_id) if is_key_event(e))
 
 

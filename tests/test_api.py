@@ -2,6 +2,7 @@
 
 import threading
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -644,8 +645,31 @@ def test_people_details_hold_highlights_and_relations(client: TestClient) -> Non
     assert all(e["rendered"] for e in body["key_events"])
     early = client.get(f"/api/projects/aldoria/peoples/{people}/details?time=-1000000").json()
     assert early["key_events"] == []
+    assert early["wars"] == []
     assert client.get("/api/projects/aldoria/peoples/nobody/details").status_code == 404
     assert client.get(f"/api/projects/aldoria/peoples/{people}/details?time=nan").status_code == 422
+
+
+def test_people_details_document_each_war_with_its_name_cause_and_result(
+    client: TestClient,
+) -> None:
+    simulated(client, peoples=10)
+    events = client.get("/api/projects/aldoria/events?limit=1000&kind=war_declared").json()[
+        "events"
+    ]
+    assert events, "the sample world should have wars"
+    war = events[0]
+    fighter = war["actors"][0]
+    body = client.get(f"/api/projects/aldoria/peoples/{fighter}/details").json()
+    mine = next(w for w in body["wars"] if w["event"] == war["id"])
+    assert mine["name"] == war["payload"]["war_name"]
+    assert mine["cause_text"]
+    assert mine["against"] == war["actors"][1]
+    assert mine["started"] == war["time"]
+    assert mine["ended"] is None or mine["ended"] >= mine["started"]
+    assert [w["started"] for w in body["wars"]] == sorted(w["started"] for w in body["wars"])
+    rel = [r for r in body["relations"] if r["at_war"] and r["war_name"]]
+    assert all(r["war_cause"] for r in rel)
 
 
 def _claimed(state: dict[str, Any]) -> int:
@@ -688,3 +712,23 @@ def test_export_is_markdown_with_a_chronicle_and_a_section_per_people(client: Te
 def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
     make(client)
     assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text
+
+
+def test_people_details_list_the_line_of_rulers_and_each_wars_commander(
+    client: TestClient,
+) -> None:
+    simulated(client, peoples=10)
+    wars = client.get("/api/projects/aldoria/events?limit=1000&kind=war_ended").json()["events"]
+    won = next(e for e in wars if e["payload"].get("winner"))
+    winner = won["payload"]["winner"]
+    body = client.get(f"/api/projects/aldoria/peoples/{winner}/details").json()
+    rulers = body["rulers"]
+    assert rulers
+    assert rulers[0]["reason"] in ("founding", "secession")
+    assert [r["start"] for r in rulers] == sorted(r["start"] for r in rulers)
+    assert all(a["end"] == b["start"] for a, b in pairwise(rulers))
+    assert all(r["title"] for r in rulers)
+    record = next(w for w in body["wars"] if w.get("end_event") == won["id"])
+    assert record["commander"]["name"] == won["payload"]["commander"]["name"]
+    early = client.get(f"/api/projects/aldoria/peoples/{winner}/details?time=-1000000").json()
+    assert early["rulers"] == []
