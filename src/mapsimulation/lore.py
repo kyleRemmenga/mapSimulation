@@ -762,3 +762,133 @@ def faith_history(
     if death is not None and line and line[-1]["end"] is None:
         line[-1]["end"] = death
     return line
+
+
+# ---- places -----------------------------------------------------------------------------------
+
+# What a named place is. A capital is the first seat of a people; a city, port (a coastal
+# region with a sea link) or fortress (mountains) is a settlement; a holy site belongs to a
+# faith; a monument is raised by a ruler; a battlefield is where a war was decided.
+PLACE_KINDS: tuple[str, ...] = (
+    "capital", "city", "port", "fortress", "holy_site", "monument", "battlefield",
+)  # fmt: skip
+PLACE_ACTIONS: tuple[str, ...] = ("found", "fall")  # a place is founded, or falls to ruin
+PLACE_CAUSES: tuple[str, ...] = ("war", "disaster", "abandonment")  # how a place fell
+MAX_PLACES_PER_REGION = 12  # bounds how much history one region can hold
+
+_PLACE_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "capital": ("hold", "burg", "gard", "heim", "stead", "ton"),
+    "city": ("ford", "wick", "mere", "by", "ham", "ton", "stead", "burg"),
+    "port": ("port", "haven", "mouth", "wharf", "bay"),
+    "fortress": ("keep", "hold", "wall", "gate", "watch"),
+}
+_HOLY_WORDS = ("Sanctum", "Temple", "Minster", "Fane", "Shrine", "Kirk")  # (a second word)
+_MONUMENTS = (
+    "Great Hall", "Tower", "Bridge", "Statue", "Library", "Lighthouse", "Obelisk", "Gate",
+    "Aqueduct", "Mausoleum", "Colossus", "Observatory",
+)  # fmt: skip
+SETTLEMENT_KINDS = ("capital", "city", "port", "fortress")  # places a conquest can sack
+
+
+def place_name(rng: random.Random, voice: Sequence[str], kind: str, taken: set[str]) -> str:
+    """A name for a new place of ``kind`` in a culture's own sounds ("Dorlaford"); unique.
+
+    ``voice`` is the owner's culture lineage (root first, as for ruler names), so places sound
+    like the people who founded them. ``taken`` holds names already used and is updated.
+    """
+    onsets, middles, endings = _voice(list(voice))
+    suffixes = _PLACE_SUFFIXES.get(kind) or _PLACE_SUFFIXES["city"]
+    name = ""
+    for _ in range(50):
+        root = (rng.choice(onsets) + rng.choice(middles) + rng.choice(endings)).capitalize()
+        name = (
+            f"{root} {rng.choice(_HOLY_WORDS)}"
+            if kind == "holy_site"
+            else root + rng.choice(suffixes)
+        )
+        if name not in taken:
+            break
+    else:  # (practically unreachable: hundreds of combinations per palette)
+        name = f"{name} {len(taken) + 1}"
+    taken.add(name)
+    return name
+
+
+def place_kind(event: Event) -> str | None:
+    """The kind of the place a ``place`` event founds, or None if the payload has no usable one."""
+    raw = event.payload.get("place")
+    kind = cast("Mapping[str, object]", raw).get("kind") if isinstance(raw, dict) else None
+    return kind if isinstance(kind, str) else None
+
+
+def unique_name(name: str, taken: set[str]) -> str:
+    """``name``, or "Second name", "Third name", ... if it is taken; the result joins ``taken``.
+
+    Fixed pools (battles, monuments) repeat, so a repeat is told apart by an ordinal, as war
+    names are. The result never exceeds ``MAX_NAME`` characters (a longer name is cut), so the
+    reducer, which rejects longer names, can always accept it.
+    """
+    chosen, count = name[:MAX_NAME], 1
+    while chosen in taken:
+        count += 1
+        ordinal = _ORDINALS[count - 2] if count - 2 < len(_ORDINALS) else f"{count}th"
+        chosen = f"{ordinal} {name}"[:MAX_NAME]
+    taken.add(chosen)
+    return chosen
+
+
+def monument_name(rng: random.Random, ruler: str) -> str:
+    """A monument raised by ``ruler`` ("Tower of Doric II"), before it is made unique."""
+    return f"{rng.choice(_MONUMENTS)} of {ruler}"
+
+
+def battlefield_name(battle: str) -> str:
+    """A battlefield's name from its battle's ("the Battle of X" -> "Battle of X")."""
+    base = battle[4:] if battle.lower().startswith("the ") else battle
+    return base[:1].upper() + base[1:]
+
+
+def places_founded(events: Sequence[Event], people_id: str) -> list[dict[str, object]]:
+    """The places ``people_id`` founded, oldest first, with whether and when each fell.
+
+    Folded from ``place`` events (nothing stored): a record has the place's ``id``, ``name``,
+    ``kind``, ``region``, the year it was ``founded`` and, if a later ``fall`` event names it,
+    when it ``fell`` and why (``cause``). Events that are not well formed are skipped.
+    """
+    made: dict[str, dict[str, object]] = {}
+    order: list[str] = []
+    for event in events:
+        if event.kind != EventKind.PLACE or event.region is None:
+            continue
+        action = event.payload.get("action")
+        if action == "found":
+            raw = event.payload.get("place")
+            if not isinstance(raw, dict) or event.actors[:1] != (people_id,):
+                continue
+            found = cast("Mapping[str, object]", raw)
+            ident, name, kind = found.get("id"), clean_name(found.get("name")), found.get("kind")
+            if (
+                not isinstance(ident, str)
+                or ident in made
+                or name is None
+                or kind not in PLACE_KINDS
+            ):
+                continue
+            made[ident] = {
+                "event": event.id,
+                "id": ident,
+                "name": name,
+                "kind": kind,
+                "region": event.region,
+                "founded": event.time,
+                "fell": None,
+                "cause": None,
+            }
+            order.append(ident)
+        elif action == "fall":
+            ident = event.payload.get("place_id")
+            cause = event.payload.get("cause")
+            if isinstance(ident, str) and ident in made and made[ident]["fell"] is None:
+                made[ident]["fell"] = event.time
+                made[ident]["cause"] = cause if cause in PLACE_CAUSES else None
+    return [made[i] for i in order]

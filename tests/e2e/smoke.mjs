@@ -113,7 +113,7 @@ await page.waitForFunction((n) => {
   return !panel.hidden && panel.textContent.includes(n) && panel.querySelector(".event") !== null;
 }, firstName);
 const detailsText = await page.locator("#panel-details").innerText();
-assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Ruled by") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
+assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Places") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Ruled by") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
 await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
 
 // edit a people (rename) from the Peoples tab
@@ -167,6 +167,12 @@ for (let i = 1; i < Math.min(regionOptions, 60) && storyRows === 0; i++) {
 }
 assert.ok(storyRows > 0, "some region must have a history");
 await page.waitForSelector("#panel-region h3:has-text('History here')");
+await page.waitForSelector("#panel-region h3:has-text('Places here')");
+
+// the map's place markers can be switched off and on again without trouble
+await page.uncheck("#show-places");
+await page.check("#show-places");
+assert.ok(await page.locator("#show-places").isChecked(), "places toggle");
 
 // a failing history fetch shows an error once and does not loop; "Try again" recovers
 let failedCalls = 0;

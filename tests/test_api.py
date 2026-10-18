@@ -819,3 +819,41 @@ def test_the_faith_setting_is_validated_and_survives_a_round_trip(client: TestCl
     assert saved.json()["config"]["sim"]["faith_effect"] == 0.9
     config["sim"]["faith_effect"] = -0.1
     assert client.put("/api/projects/aldoria/config", json={"config": config}).status_code == 400
+
+
+def test_state_lists_the_places_of_each_region_and_details_agree(client: TestClient) -> None:
+    simulated(client, peoples=10)
+    state = client.get("/api/projects/aldoria/state").json()
+    places = state["places"]
+    assert places, "the sample world should have named places"
+    flat = [p for found in places.values() for p in found]
+    assert len({p["id"] for p in flat}) == len(flat)
+    for region, found in places.items():
+        assert all(p["region"] == int(region) for p in found)
+        assert all(
+            p["fell"] is None or p["cause"] in ("war", "disaster", "abandonment") for p in found
+        )
+    assert any(p["kind"] == "capital" for p in flat)
+    for pid in state["peoples"]:
+        details = client.get(f"/api/projects/aldoria/peoples/{pid}/details").json()["places"]
+        held = {p["id"] for p in details["held"]}
+        owned = {r for r, owner in enumerate(state["owners"]) if owner == pid}
+        assert held == {p["id"] for p in flat if p["region"] in owned and p["fell"] is None}
+        assert all(p["fell"] is None for p in details["held"])
+        assert all(p["fell"] is not None for p in details["ruins"])
+        assert all(
+            f["fell"] is None or f["cause"] is None or f["fell"] >= f["founded"]
+            for f in details["founded"]
+        )
+    early = client.get("/api/projects/aldoria/state?time=-1000000").json()
+    assert early["places"] == {}
+
+
+def test_a_place_shows_in_its_regions_history(client: TestClient) -> None:
+    simulated(client, peoples=6)
+    events = client.get("/api/projects/aldoria/events?kind=place&limit=1000").json()["events"]
+    assert events
+    found = next(e for e in events if e["payload"]["action"] == "found")
+    story = client.get(f"/api/projects/aldoria/events?region={found['region']}&limit=1000").json()
+    assert found["id"] in [e["id"] for e in story["events"]]
+    assert found["payload"]["place"]["name"]

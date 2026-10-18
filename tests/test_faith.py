@@ -641,8 +641,8 @@ def test_flavour_never_reaches_the_odds_but_the_fate_stream_does() -> None:
     assert digest(base.events) != digest(other_flavour.events)  # (the story did change)
     # faiths and drifts ride on the fate stream, and through the odds change the wars
     assert decisions_digest(base.events) != decisions_digest(other_fate.events)
-    assert [e.id for e in faith_events(base.events)] == [
-        e.id for e in faith_events(other_flavour.events)
+    assert [(e.time, e.actors) for e in faith_events(base.events)] == [
+        (e.time, e.actors) for e in faith_events(other_flavour.events)
     ]  # same faith events at the same moments, only their names and tenets differ
 
 

@@ -1,7 +1,7 @@
 # Project status
 
-Last updated: 2026-10-18. PRs #1-#6 are merged into `main` (#6: named wars with causes, rulers and commanders).
-PR #7 (cultures, `feature/cultures-religions`) is open. Branch `feature/religions`, stacked on it, holds uncommitted Phase 2 (religions).
+Last updated: 2026-10-18. PRs #1-#8 are merged into `main` (#7 cultures, #8 religions).
+Branch `feature/places` (off `main` at 3d63fac) holds uncommitted named places.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -44,7 +44,7 @@ usage is in `README.md`.
   commanders (`succession` event kind): each people has a line of named rulers (regnal numbers, epithets from
   its traits, a name palette per people); decisive wars name who led the victor. Details page shows the sitting
   ruler, the rulers list and each war's commander.
-- Cultures (Phase 1, PR #7, open): a `culture` event kind (founded, inherited,
+- Cultures (Phase 1, PR #7, merged): a `culture` event kind (founded, inherited,
   drifted into, adopted); each people has a named culture with customs, and a lineage when one drifts from another
   (`WorldState.cultures/culture_of/kinship/lineage`). Peoples of one culture name rulers alike (lineage-based name
   palettes). `SimParams.culture_affinity` (default 0.3; 0 = off) makes kin likelier allies and trade partners and
@@ -55,7 +55,7 @@ usage is in `README.md`.
   alliances 2.84 -> 3.10, routes 4.29 -> 4.42, extinct share 0.229 -> 0.216; 8 peoples 1.64 -> 1.61, 5.03 -> 5.09,
   7.15 -> 7.23, 0.262 -> 0.271. Wars between kin roughly halved (kin-war share 0.09 -> 0.06 and 0.04 -> 0.02).
   `DECISIONS` is pinned with `culture_affinity=0` (equal to the pre-culture history); `GOLDEN` re-pinned.
-- Religions (Phase 2, branch `feature/religions`, uncommitted, stacked on PR #7): a `faith` event kind (actions
+- Religions (Phase 2, PR #8, merged): a `faith` event kind (actions
   found, adopt, schism, forsake; reasons founding, birth, trade, alliance, conquest, heresy, reform); reducer state
   `WorldState.faiths/faith_of/faith_lineage/bond` and a `Faith` record. Rolls that feed the rules are on the separate
   fate stream (`{seed}:fate`), names and tenets on the lore stream: 80% of starting peoples found a faith; a child inherits its parent's (heresy chance 0.6 for civil-war rebels, 0.08
@@ -77,11 +77,30 @@ usage is in `README.md`.
   0.30 -> 0.37 (a label). A history that already holds a faith never gets one retroactively (`resume` offers a
   pre-faith history faiths once, only when none exists; a world where nobody rolled one looks the same). Flavour
   (names, rulers' epithets) can never change a war; the fate stream does, through faith and culture.
+- Places (branch `feature/places`, uncommitted): a `place` event kind (actions found, fall; kinds capital, city, port,
+  fortress, holy_site, monument, battlefield; fall causes war, disaster, abandonment). `event.region` carries the
+  region, so region history and the layout guard pick places up; at most 12 per region. Reducer state
+  `WorldState.places` (a `Place` record: founder, founded, fell, fell_cause; `places_in`, `standing_in`). The holder is
+  derived (owner of the region now) and places survive their owner's extinction. Lore only: no rule reads places, all
+  draws are on the lore stream (`lrng`), `DECISIONS` is unchanged, `GOLDEN` re-pinned. Engine hooks: a capital in each
+  starting people's homeland (and for a forced founding); a seat of power for a people born of a split that holds no
+  settlement; 12% of newly settled regions become a named settlement (port if coastal and sea-linked, fortress if
+  mountain-dominant, else city; every sea settlement is a port); battlefields at decisive wars' battle regions;
+  conquered settlements sacked 25% (cause war); every standing non-battlefield place in a disaster-ruined region falls
+  (cause disaster); a new ruler raises a monument 5% of the time, named for them; a new faith gets a holy site 60% of
+  the time; `resume` gives a capital to each living people that has founded no place and holds no settlement (a pre-places history, or a people the DM added). Names are a culture-palette root plus a
+  kind suffix (holy sites are two words); fixed names (battles, monuments) get an ordinal if repeated
+  (`lore.unique_name`); ids are name hashes (`plc-...`). `lore.py` adds `PLACE_KINDS`, `place_name`, `monument_name`,
+  `battlefield_name`, `unique_name`, `places_founded`. `GET /state` adds `places` (by region); `GET .../details` adds
+  `places` (held, ruins, founded). UI: Details "Places" section, Region panel "Places here", hover text lists places,
+  map markers (star capital, square city, circle port, triangle fortress, plus holy site, diamond monument, cross
+  battlefield; hollow = ruin) behind a **Places** checkbox, a History **Places** filter. `edit._LORE_KINDS` and the
+  hardening test's `LORE_KINDS` include PLACE.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1093 tests; runs in the pre-commit hook, ~150 s).
-- Last run on this branch (reported by the author, not re-run here): `./scripts/check.sh` and `scripts/e2e.sh` passed; 1093 tests collected.
+- `./scripts/check.sh` (format, ruff, pyright strict, 1142 tests; runs in the pre-commit hook, ~150 s).
+- Last run on this branch: `./scripts/check.sh` and `scripts/e2e.sh` passed; 1142 tests collected.
 - `PLAYWRIGHT_FROM=<dir containing node_modules/playwright> ./scripts/e2e.sh` drives the real UI
   (not part of `check.sh`; needs Playwright installed outside the repo).
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
@@ -94,8 +113,8 @@ usage is in `README.md`.
 - `tests/test_sim_hardening.py::test_invariants_on_worlds_with_water` can fail a Hypothesis health check
   (nested `@given`) when run together with `tests/test_edit*.py`; it passes in the full `check.sh` run.
 
-- The Markdown export has no Rulers/Wars sections of its own; war names, battles, commanders and rulers appear
-  only through the event text.
+- The Markdown export has no Places/Rulers/Wars/Culture/Faith sections of its own; war names, battles, commanders,
+  rulers, cultures, faiths and places appear only through the event text.
 - Lore leftovers: a DM-pinned succession at the same instant as an automatic one shows two rulers at that moment;
   a general can share a name with a ruler; `GET /relations` (not `/details`) does not close wars of peoples a
   collapse ended.
@@ -104,7 +123,7 @@ usage is in `README.md`.
 1. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
    (regenerated children get new names and ids); the warning now says so.
 2. Relationship view ideas: a graph drawing, and showing relations on the map.
-   Lore ideas: named places, eras and legends.
+   Lore ideas: eras and legends.
 3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later

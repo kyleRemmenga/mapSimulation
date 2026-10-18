@@ -254,7 +254,7 @@ def test_boats_leave_from_the_lowest_numbered_owned_region_that_reaches_the_targ
         engine.state.apply(make_event(K.FOUNDING, ("a",), region=left, population=500))
         engine.state.apply(make_event(K.EXPANSION, ("a",), region=middle))
         engine._try_sea_settlement("a", 1.0)  # pyright: ignore[reportPrivateUsage]
-        voyage = engine.events[-1]
+        voyage = next(e for e in reversed(engine.events) if e.kind == K.EXPANSION)
         assert voyage.region == right
         assert voyage.payload["from_region"] == middle  # the only owned region that can reach it
 
@@ -278,7 +278,7 @@ def test_with_several_coasts_to_sail_from_the_lowest_numbered_is_used() -> None:
         engine.state.apply(make_event(K.FOUNDING, ("a",), region=left[1], population=500))
         engine.state.apply(make_event(K.EXPANSION, ("a",), region=left[0]))
         engine._try_sea_settlement("a", 1.0)  # pyright: ignore[reportPrivateUsage]
-        voyage = engine.events[-1]
+        voyage = next(e for e in reversed(engine.events) if e.kind == K.EXPANSION)
         assert voyage.region == right
         assert voyage.payload["from_region"] == left[0]
 

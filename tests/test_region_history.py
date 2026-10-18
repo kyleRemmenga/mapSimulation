@@ -28,6 +28,12 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     ("event", "region", "expected"),
     [
         (make_event(K.FOUNDING, ("a",), region=4, population=500), 4, True),
+        (
+            make_event(K.PLACE, ("a",), region=4, action="found"),
+            4,
+            True,
+        ),  # a place is in its region
+        (make_event(K.PLACE, ("a",), region=4, action="found"), 5, False),
         (make_event(K.FOUNDING, ("a",), region=4, population=500), 5, False),
         (make_event(K.EXPANSION, ("a",), region=7, by_sea=True, from_region=2), 2, True),
         (make_event(K.EXPANSION, ("a",), region=7, by_sea=True, from_region=2), 7, True),

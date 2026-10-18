@@ -54,7 +54,14 @@ from mapsimulation.history import (
     render_events,
     touches_region,
 )
-from mapsimulation.lore import CAUSE_PHRASES, culture_history, faith_history, rulers_of, wars_of
+from mapsimulation.lore import (
+    CAUSE_PHRASES,
+    culture_history,
+    faith_history,
+    places_founded,
+    rulers_of,
+    wars_of,
+)
 from mapsimulation.mapgen import (
     DEFAULT_DIMENSION,
     MAX_DIMENSION,
@@ -76,7 +83,7 @@ from mapsimulation.model import (
 from mapsimulation.project import EventNotFoundError, Project, ProjectError, short_error
 from mapsimulation.relations import Relation, relations
 from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
-from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, replay
+from mapsimulation.sim.state import InvalidEventError, Place, SimContext, WorldState, replay
 from mapsimulation.stamps import MAX_POINTS, MAX_SIZE, MIN_SIZE, StampError, StampKind, stamp_cells
 from mapsimulation.storage import MAX_MAP_BYTES
 from mapsimulation.traits import temperament
@@ -733,6 +740,34 @@ def create_app(
             "related": [p for p in others if state.kinship(pid, p) == 0.5],
         }
 
+    def place_view(p: Place) -> dict[str, Any]:
+        return {
+            "id": p.id,
+            "name": p.name,
+            "kind": p.kind,
+            "region": p.region,
+            "founder": p.founder,
+            "founded": p.founded,
+            "fell": p.fell,
+            "cause": p.fell_cause,
+        }
+
+    def places_view(state: WorldState, pid: str, events: tuple[Event, ...]) -> dict[str, Any]:
+        """A people's places: those standing in its lands now, ruins in them or of its making,
+        and everything it founded (with whether and when each fell)."""
+        mine = set(state.regions_of.get(pid, ()))
+        held = [p for r in sorted(mine) for p in state.standing_in(r)]
+        ruins = [
+            p
+            for p in sorted(state.places.values(), key=lambda p: (p.fell or 0.0, p.id))
+            if p.fell is not None and (p.region in mine or p.founder == pid)
+        ]
+        return {
+            "held": [place_view(p) for p in held],
+            "ruins": [place_view(p) for p in ruins],
+            "founded": places_founded(events, pid),
+        }
+
     def faith_view(state: WorldState, pid: str) -> dict[str, Any] | None:
         """The people's faith as the replayed state has it, and who shares it or follows a rival."""
         ident = state.faith_of.get(pid)
@@ -801,6 +836,10 @@ def create_app(
             "alliances": pairs(state.alliances),
             "trade": pairs(state.trade),
             "ruined": {str(r): y for r, y in sorted(state.ruined_until.items()) if y > at},
+            "places": {
+                str(r): [place_view(p) for p in state.places_in(r)]
+                for r in sorted({p.region for p in state.places.values()})
+            },
         }
 
     @router.get("/projects/{slug}/relations")
@@ -841,6 +880,7 @@ def create_app(
             "rulers": rulers_of(chosen, people_id, deaths.get(people_id)),
             "culture": culture_view(state, people_id),
             "culture_history": culture_history(chosen, people_id, deaths.get(people_id)),
+            "places": places_view(state, people_id, chosen),
             "faith": faith_view(state, people_id),
             "faith_history": faith_history(chosen, people_id, deaths.get(people_id)),
             "relations": [relation_view(r) for r in relations(chosen, state, people_id)],

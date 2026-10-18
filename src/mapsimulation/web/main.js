@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describeRelation, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -315,8 +315,50 @@ function drawMap() {
     }
   }
   ctx.putImageData(image, 0, 0);
+  if ($("#show-places").checked) drawPlaces(ctx, scale);
   $("#backdrop").hidden = !$("#show-backdrop").checked;
   canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
+}
+
+/** One small mark per region with places: capitals are stars, ruins hollow and grey. */
+function drawPlaces(ctx, scale) {
+  const places = S.world?.places ?? {};
+  for (const [id, list] of Object.entries(places)) {
+    const mark = placeMark(list);
+    const region = S.regions.regions[Number(id)];
+    if (!mark || !region) continue;
+    const x = region.centroid[0] * scale;
+    const y = region.centroid[1] * scale;
+    const r = Math.max(3, scale * 1.4);
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = mark.ruin ? "#555" : "#111";
+    ctx.fillStyle = mark.ruin ? "rgba(255,255,255,0)" : "#fff";
+    ctx.beginPath();
+    if (mark.kind === "capital") {
+      for (let k = 0; k < 10; k++) { // a five-pointed star
+        const rad = k % 2 === 0 ? r * 1.5 : r * 0.65;
+        const a = -Math.PI / 2 + (k * Math.PI) / 5;
+        ctx.lineTo(x + rad * Math.cos(a), y + rad * Math.sin(a));
+      }
+      ctx.closePath();
+    } else if (mark.kind === "fortress") {
+      ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r); ctx.lineTo(x - r, y + r); ctx.closePath();
+    } else if (mark.kind === "port") {
+      ctx.arc(x, y, r * 0.9, 0, 2 * Math.PI);
+    } else if (mark.kind === "holy_site") {
+      ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
+    } else if (mark.kind === "monument") {
+      ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+    } else if (mark.kind === "battlefield") {
+      ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
+    } else {
+      ctx.rect(x - r * 0.8, y - r * 0.8, r * 1.6, r * 1.6);
+    }
+    if (mark.kind !== "holy_site" && mark.kind !== "battlefield") ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function regionAtCell(cell) {
@@ -335,7 +377,9 @@ function describeRegion(region) {
   if (!region) return "Water";
   const owner = S.world.owners[region.id];
   const p = owner ? peopleById().get(owner) : null;
-  return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}${ruinNote(region.id)}`;
+  const here = (S.world.places?.[region.id] ?? []).filter((x) => x.fell == null).map((x) => x.name);
+  const places = here.length ? ` · ${here.join(", ")}` : "";
+  return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}${ruinNote(region.id)}${places}`;
 }
 
 function setupMapEvents() {
@@ -408,7 +452,7 @@ function setupMapEvents() {
   });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
-  for (const id of ["show-owners", "show-borders", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
+  for (const id of ["show-owners", "show-borders", "show-places", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
 }
 
 // ---- timeline -------------------------------------------------------------------------------------------------
@@ -779,6 +823,19 @@ function rulerRow(ruler) {
   );
 }
 
+/** Cards for places (standing first, then ruins), or a note when there are none. */
+function placeRows(places) {
+  if (!places.length) return [h("p", { className: "muted" }, "No named places.")];
+  const regionName = (r) => S.regions?.regions[r]?.name ?? `region ${r}`;
+  const ordered = [...places].sort((a, b) => Number(a.fell != null) - Number(b.fell != null));
+  return ordered.map((place) => {
+    const { title, status, lines } = describePlace(place, regionName);
+    return h("div", { className: `relation place-${status}` },
+      h("strong", { className: status === "ruin" ? "dead" : "" }, title),
+      ...lines.map((line) => h("span", { className: "stats" }, line)));
+  });
+}
+
 function warCard(war) {
   const names = peopleById();
   const regionName = (r) => S.regions?.regions[r]?.name ?? `region ${r}`;
@@ -811,6 +868,7 @@ function renderDetails() {
     return;
   }
   const rulers = S.detail.rulers ?? [];
+  const places = S.detail.places ?? { held: [], ruins: [], founded: [] };
   const culture = describeCulture(S.detail.culture, nameOf);
   const cultureSteps = (S.detail.culture_history ?? []).map(describeCultureStep);
   const faith = describeFaith(S.detail.faith, nameOf);
@@ -836,6 +894,9 @@ function renderDetails() {
     h("h3", {}, "Relationships now"),
     ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
     past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
+    h("h3", {}, "Places"),
+    ...(places.held.length ? [h("p", { className: "muted" }, `Holds ${places.held.length} named place${places.held.length === 1 ? "" : "s"}; founded ${places.founded.length} in all.`), ...placeRows(places.held)] : [h("p", { className: "muted" }, "Holds no named places.")]),
+    ...(places.ruins.length ? [h("details", {}, h("summary", {}, `Ruins in its lands or of its making (${places.ruins.length})`), ...placeRows(places.ruins))] : []),
     h("h3", {}, "Culture"),
     h("strong", {}, culture.title),
     ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
@@ -1033,6 +1094,8 @@ function renderRegion() {
     S.regions.orphaned_names.length
       ? h("p", { className: "muted" }, `${S.regions.orphaned_names.length} of your region names no longer point at land.`)
       : null,
+    h("h3", {}, "Places here"),
+    ...placeRows(S.world.places?.[region.id] ?? []),
     h("h3", {}, "History here"),
     storySection(region.id),
   );

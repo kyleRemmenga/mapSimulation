@@ -78,7 +78,7 @@ class EditResult:
 # ---- public operations ------------------------------------------------------------------------
 
 
-_LORE_KINDS = frozenset({EventKind.SUCCESSION, EventKind.CULTURE, EventKind.FAITH})
+_LORE_KINDS = frozenset({EventKind.SUCCESSION, EventKind.CULTURE, EventKind.FAITH, EventKind.PLACE})
 
 
 def edit_event(
