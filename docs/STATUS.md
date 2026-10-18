@@ -1,8 +1,8 @@
 # Project status
 
-Last updated: 2026-10-16. PRs #1 (API hardening) and #2 (ruined regions) are merged into `main`.
-Current branch `feature/people-splits` carries region history, map generation, the seven trait axes
-and splitting (no PR yet; reviewed by code, simulation and security reviewers, findings addressed).
+Last updated: 2026-10-17. PRs #1 (API hardening), #2 (ruined regions) and #3 (region history, map
+generation, trait axes, splitting) are merged into `main`. PR #4 (DM-editable born peoples) is open on
+`feature/edit-born-peoples`, reviewed and green in CI; `main` does not have it yet.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -19,7 +19,7 @@ usage is in `README.md`.
 - History views: click a region to list every event touching it (`GET /events?region=`); a
   **People History** button opens the History tab filtered to that people; kind filters are
   Expansion/Military/Diplomacy/Disasters/Notes chips (the `kind` query parameter repeats).
-- Map generation (committed on this branch): `mapgen.py` templates (continent,
+- Map generation: `mapgen.py` templates (continent,
   islands, mountainous, river valley) rendered to a palette PNG at project creation, with a preview
   and re-roll in the New project dialog; `stamps.py` shaped features (mountains, lake, river, forest,
   desert, island) previewed by `POST .../terrain-stamp` and saved as terrain corrections.
@@ -32,6 +32,8 @@ usage is in `README.md`.
   (`model.derived_peoples`) and appear in the UI under "Born in the history". Balance over 24
   worlds of 8 peoples: at 3000 years 8.3 living (1.8 with splitting off), top land share 0.32
   (0.87 off); about 1% of new peoples die within a century.
+- Born peoples are editable (PR #4): `PATCH /peoples/{id}` on a split's child rewrites it inside its
+  birth event (record edit; the event is pinned so re-simulation keeps it); Edit button in the UI.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
@@ -40,17 +42,23 @@ usage is in `README.md`.
   (not part of `check.sh`; needs Playwright installed outside the repo).
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
 
+## Known gaps
+- Browser UI changes (generate+stamp section, the born-people Edit button) are not exercised by any
+  automated run here; `scripts/e2e.sh` needs Playwright.
+- No test for a pinned birth that becomes impossible after an earlier edit (the whole birth, siblings
+  included, is replaced by a warning note and the edit is lost).
+- `tests/test_sim_hardening.py::test_invariants_on_worlds_with_water` can fail a Hypothesis health check
+  (nested `@given`) when run together with `tests/test_edit*.py`; it passes in the full `check.sh` run.
+
 ## Open items (none block merging)
-1. **Warning payloads** (skipped pinned events) are larger than needed.
-2. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
+1. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
    (regenerated children get new names and ids); the warning now says so.
-3. The e2e script's generate+stamp section has not been run (Playwright not installed here).
-4. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
+2. The e2e script's generate+stamp section has not been run (Playwright not installed here).
+3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later
-- Children's traits are not DM-editable yet (edit the event payload).
 - Splits follow land borders only; a sea-settled holding is its own piece.
-- Relationship view between peoples; compare two seeds; clearer pinned-vs-simulated display.
+- Relationship view between peoples (next up); compare two seeds; clearer pinned-vs-simulated display.
 - Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
 
 ## Working agreements

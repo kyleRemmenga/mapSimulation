@@ -37,11 +37,11 @@ import random
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, replace
-from typing import Literal
+from typing import Any, Literal, cast
 
 from pydantic import TypeAdapter, ValidationError
 
-from mapsimulation.model import Event, EventKind, children_of
+from mapsimulation.model import Event, EventKind, People, children_of
 from mapsimulation.project import EventNotFoundError, Project, ProjectError
 from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, replay
@@ -113,6 +113,31 @@ def edit_event(
         detail = _short(exc) if isinstance(exc, ValidationError) else str(exc)
         raise ProjectError(f"invalid edit: {detail}") from exc
     return _change(project, remove=old, add=new, mode=chosen)
+
+
+def edit_born_people(project: Project, updated: People) -> EditResult:
+    """Replace a people born by a split with ``updated`` (same id) inside its birth event.
+
+    The child lives only in its event's payload, so this is a record edit of that event, which
+    is pinned as the DM's like any other edit (a re-simulation would otherwise regenerate the
+    child and lose the change). Refused unless the whole history still replays.
+    """
+    for event in sorted(project.events, key=lambda e: e.time):
+        if updated.id not in (c.id for c in children_of(event)):
+            continue
+        payload: dict[str, Any] = json.loads(json.dumps(event.payload))  # (a deep copy)
+        stored = TypeAdapter(People).dump_python(updated, mode="json")
+        if event.kind == EventKind.SPLIT:
+            payload["child"] = stored
+        else:
+            entry: dict[str, Any]
+            for entry in payload["children"]:
+                child = cast("dict[str, Any]", entry.get("child") or {})
+                if child.get("id") == updated.id:
+                    entry["child"] = stored
+        return edit_event(project, event.id, {"payload": payload}, mode="record")
+    msg = f"unknown people {updated.id!r}"
+    raise ProjectError(msg)
 
 
 def delete_event(project: Project, event_id: str, *, mode: Mode = "resimulate") -> EditResult:

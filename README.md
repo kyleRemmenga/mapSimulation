@@ -17,7 +17,7 @@ press **Simulate history**, drag the timeline, click regions to rename them, and
 from the **History** tab. Click a region to see everything that happened there, or press
 **History** on a people to see theirs; narrow either by Expansion, Military, Diplomacy, Upheaval, Disasters
 or Notes. Overextended peoples fracture: provinces secede, rebels start civil wars and great
-realms shatter into successor peoples (listed under "Born in the history"), so long runs
+realms shatter into successor peoples (listed under "Born in the history", where you can edit their name, colour and traits), so long runs
 keep several peoples instead of one empire. Each people has eight personality sliders, from
 belligerence and martial skill to cohesion (how large a realm it can hold together). No map handy? Choose **Generate one** when creating a project (continent, islands,
 mountainous or river valley; preview and re-roll before you commit), then use **Settings → Add

@@ -13,13 +13,21 @@ from mapsimulation.api.app import create_app
 from mapsimulation.edit import (
     EditConflictError,
     delete_event,
+    edit_born_people,
     edit_event,
     insert_event,
     new_event_id,
     reroll,
 )
 from mapsimulation.history import export_markdown, people_log, touches_region
-from mapsimulation.model import Event, EventKind, ProjectConfig, SimParams, derived_peoples
+from mapsimulation.model import (
+    Event,
+    EventKind,
+    ProjectConfig,
+    SimParams,
+    children_of,
+    derived_peoples,
+)
 from mapsimulation.project import Project, ProjectError
 from mapsimulation.sim.run import fill_peoples, simulate_project
 from mapsimulation.sim.state import SimContext, replay
@@ -304,13 +312,9 @@ def test_a_born_peoples_log_and_state_are_served(client: TestClient) -> None:
     assert body["derived_peoples"][0]["name"] in export
 
 
-def test_born_peoples_are_not_edited_as_if_they_were_the_dms(client: TestClient) -> None:
+def test_born_peoples_cannot_be_deleted_or_duplicated_like_the_dms(client: TestClient) -> None:
     body = splitting_world(client)
     child = body["derived_peoples"][0]
-    assert (
-        client.patch(f"/api/projects/aldoria/peoples/{child['id']}", json={"name": "X"}).status_code
-        == 400
-    )
     assert client.delete(f"/api/projects/aldoria/peoples/{child['id']}").status_code in (400, 404)
     clash = client.post(
         "/api/projects/aldoria/peoples", json={"id": "fresh", "name": child["name"].upper()}
@@ -350,3 +354,84 @@ def test_filling_in_random_peoples_after_a_simulation_never_clashes_with_born_pe
     assert len(ids) == len(set(ids)) == len(born) + 20
     names = [x.name.casefold() for x in filled.all_peoples()]
     assert len(names) == len(set(names))
+
+
+# ---- editing a born people ---------------------------------------------------------------------
+
+
+def test_a_born_peoples_traits_and_name_can_be_edited_in_place() -> None:
+    p = splitting()
+    child = derived_peoples(p.events)[0]
+    updated = replace(child, name="The Renamed", belligerence=0.99, color="#123456")
+    result = edit_born_people(p, updated)
+    q = result.project
+    assert result.warnings == ()
+    edited = next(x for x in derived_peoples(q.events) if x.id == child.id)
+    assert edited == updated
+    assert len(q.events) == len(p.events)  # a record edit: nothing regenerated
+    assert [e.id for e in q.events] == [e.id for e in p.events]
+    birth = next(e for e in q.events if child.id in (c.id for c in children_of(e)))
+    assert birth.pinned
+    assert birth.source == "dm"
+    others = [x for x in derived_peoples(q.events) if x.id != child.id]
+    assert others == [x for x in derived_peoples(p.events) if x.id != child.id]
+
+
+def test_editing_a_born_people_survives_a_resimulation() -> None:
+    p = splitting()
+    child = derived_peoples(p.events)[0]
+    q = edit_born_people(p, replace(child, name="The Renamed")).project
+    again = reroll(q, 0.0).project
+    assert "The Renamed" in {x.name for x in derived_peoples(again.events)}
+
+
+def test_editing_a_born_people_that_does_not_exist_is_refused() -> None:
+    p = splitting()
+    ghost = replace(derived_peoples(p.events)[0], id="ghost")
+    with pytest.raises(ProjectError, match="unknown people"):
+        edit_born_people(p, ghost)
+
+
+def test_a_collapse_successor_can_be_edited_too() -> None:
+    p = splitting()
+    config = replace(p.config, sim=replace(SPLITTING, collapse_share=0.1, split_chance=1.0))
+    p = simulate_project(fill_peoples(project(config=config), 3))
+    collapse = next((e for e in p.events if e.kind == K.COLLAPSE), None)
+    assert collapse is not None, "fixture must contain a collapse"
+    target = children_of(collapse)[-1]
+    q = edit_born_people(p, replace(target, martial=0.01)).project
+    after = {x.id: x for x in derived_peoples(q.events)}
+    assert after[target.id].martial == 0.01
+    assert all(after[c.id] == c for c in children_of(collapse)[:-1])
+
+
+def test_the_api_edits_a_born_people(client: TestClient) -> None:
+    body = splitting_world(client)
+    child = body["derived_peoples"][0]
+    patched = client.patch(
+        f"/api/projects/aldoria/peoples/{child['id']}",
+        json={"name": "Renamed Folk", "belligerence": 0.9},
+    )
+    assert patched.status_code == 200
+    after = next(b for b in patched.json()["derived_peoples"] if b["id"] == child["id"])
+    assert after["name"] == "Renamed Folk"
+    assert after["belligerence"] == 0.9
+    assert after["parent"] == child["parent"]
+    assert after["born"] == child["born"]
+    assert patched.json()["event_count"] == body["event_count"]
+
+
+def test_the_api_refuses_a_born_people_edit_that_clashes_or_is_invalid(client: TestClient) -> None:
+    body = splitting_world(client)
+    child = body["derived_peoples"][0]["id"]
+    url = f"/api/projects/aldoria/peoples/{child}"
+    taken = body["peoples"][0]["name"]
+    assert client.patch(url, json={"name": taken}).status_code == 400
+    others = [b for b in body["derived_peoples"] if b["id"] != child]
+    if others:  # (another born people's name is taken too, whatever the case)
+        assert client.patch(url, json={"name": others[0]["name"].upper()}).status_code == 400
+    assert client.patch(url, json={"belligerence": 7}).status_code == 400
+    assert client.patch(url, json={"origin": "dm"}).status_code == 400
+    assert (
+        client.patch("/api/projects/aldoria/peoples/ghost", json={"name": "x"}).status_code == 400
+    )
