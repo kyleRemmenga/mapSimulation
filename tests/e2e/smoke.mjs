@@ -12,6 +12,12 @@ const dir = process.env.DIR; // holds map.png; screenshots are written here too
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const problems = [];
+/** Opens the foldable section `id` (they remember being open, so only click if it is closed). */
+async function openFold(page, id) {
+  const open = await page.evaluate((i) => document.querySelector(`[data-fold="${i}"]`).open, id);
+  if (!open) await page.click(`[data-fold="${id}"] > summary`);
+  assert.ok(await page.evaluate((i) => document.querySelector(`[data-fold="${i}"]`).open, id), `${id} opens`);
+}
 /** No panel may show a stray "null" or "undefined" (an element that was meant to be left out). */
 async function assertNoStrayText(page, selector) {
   const text = await page.locator(selector).innerText();
@@ -42,6 +48,10 @@ const distinct = await page.evaluate(() => {
   return seen.size;
 });
 assert.ok(distinct >= 3, `expected several colours on the map, saw ${distinct}`);
+
+// with no peoples yet the forms to add some start open (and fold away once there are peoples)
+assert.equal(await page.evaluate(() => document.querySelector('[data-fold="peoples-add"]').open), true);
+assert.equal(await page.evaluate(() => document.querySelector('[data-fold="peoples-fill"]').open), true);
 
 // simulate (no peoples yet -> offers to add random ones)
 await page.click("#simulate");
@@ -88,6 +98,11 @@ assert.equal(await page.locator("#panel-log .event").count(), before);
 
 // settings: change a sim parameter and save
 await page.click("#tab-settings");
+const foldOpen = (page, id) => page.evaluate((i) => document.querySelector(`[data-fold="${i}"]`).open, id);
+assert.equal(await foldOpen(page, "settings-world"), true, "the World section starts open");
+assert.equal(await foldOpen(page, "settings-sim"), false, "the long tuning list starts folded");
+assert.match(await page.locator('[data-fold="settings-sim"] > summary .count').innerText(), /^\d+$/);
+await openFold(page, "settings-sim");
 await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
 await page.click('#panel-settings button.primary >> text=Save settings');
 await page.waitForSelector(".toast:has-text('Settings saved')");
@@ -119,6 +134,20 @@ await page.waitForFunction((n) => {
   return !panel.hidden && panel.textContent.includes(n) && panel.querySelector(".event") !== null;
 }, firstName);
 await assertNoStrayText(page, "#panel-details");
+// the long sections start folded (with counts), open on a click, and stay as left when the page redraws
+assert.equal(await foldOpen(page, "details-relations"), true);
+assert.equal(await foldOpen(page, "details-wars"), false);
+assert.equal(await foldOpen(page, "details-events"), false);
+assert.match(await page.locator('[data-fold="details-wars"] > summary .count').innerText(), /^\d+$/);
+assert.equal(await page.locator('[data-fold="details-wars"] .relation').first().isVisible(), false, "a folded section hides its body");
+await openFold(page, "details-wars");
+assert.equal(await page.locator('[data-fold="details-wars"] .relation').first().isVisible(), true);
+await page.click("#panel-details [data-fold='details-relations'] > summary"); // close one, then redraw the page
+await page.click("#tab-peoples");
+await page.click("#tab-details"); // (loads the details again, which redraws them)
+assert.equal(await foldOpen(page, "details-wars"), true, "an opened section stays open");
+assert.equal(await foldOpen(page, "details-relations"), false, "a closed section stays closed");
+await page.click("#panel-details [data-fold='details-relations'] > summary"); // and back to open
 const detailsText = await page.locator("#panel-details").innerText();
 assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Places") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Ruled by") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
 await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
@@ -213,6 +242,7 @@ assert.equal(await page.getAttribute("#play", "aria-label"), "Play");
 
 // terrain painting: pending corrections, consent to discard history, then apply
 await page.click("#tab-settings");
+await openFold(page, "settings-terrain");
 await page.click("text=Paint terrain");
 await page.waitForSelector("#mode-hint:not([hidden])");
 await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3);
@@ -244,6 +274,7 @@ await page.click('#new-form button[type="submit"]');
 await page.waitForSelector("#workspace:not([hidden])");
 assert.equal(await page.inputValue("#project-select"), "generated-world");
 await page.click("#tab-settings");
+await openFold(page, "settings-features");
 await page.selectOption('select[aria-label="Feature to place"]', "lake");
 await page.click("text=Place features");
 await page.waitForSelector("#mode-hint:not([hidden])");
@@ -321,6 +352,7 @@ const shownWidth = await page.getAttribute("#side-resizer", "aria-valuenow");
 await page.reload();
 await page.waitForSelector("#workspace:not([hidden])");
 assert.equal(await page.getAttribute("#side-resizer", "aria-valuenow"), shownWidth, "the width is remembered");
+assert.equal(await page.evaluate(() => localStorage.getItem("fold:details-wars")), "1", "an opened fold is remembered");
 assert.ok(Math.abs((await sideWidth()) - dragged) < 6, "the remembered width is applied");
 await page.keyboard.press("Escape");
 await page.focus("#side-resizer");

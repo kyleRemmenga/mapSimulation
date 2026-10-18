@@ -30,6 +30,29 @@ function setChildren(parent, ...children) {
   parent.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
 }
 
+/** Whether the fold `id` was left open (`fallback` if it was never toggled or storage is unavailable). */
+function readFold(id, fallback) {
+  try {
+    const stored = localStorage.getItem(`fold:${id}`);
+    return stored === null ? fallback : stored === "1";
+  } catch { return fallback; }
+}
+
+/**
+ * A foldable section: a native `<details>` whose summary is the heading (with a count when given).
+ * Whether it is open is remembered per `id`, so it survives re-renders and reloads. `children`
+ * may contain null (skipped). Headings keep their text, so tests and screen readers find them.
+ */
+function section(id, title, children, { open = true, count = null } = {}) {
+  const el = h("details", { className: "fold", open: readFold(id, open), "data-fold": id },
+    h("summary", {}, h("h3", {}, title), count === null ? null : h("span", { className: "count" }, String(count))),
+    h("div", { className: "fold-body" }, ...children));
+  el.addEventListener("toggle", () => {
+    try { localStorage.setItem(`fold:${id}`, el.open ? "1" : "0"); } catch { /* storage unavailable */ }
+  });
+  return el;
+}
+
 // ---- talking to the server ------------------------------------------------------------------------
 
 class ApiError extends Error {
@@ -731,21 +754,24 @@ function renderPeoples() {
       h("span", { className: "stats" }, `${p.temperament} · split from ${parent ? parent.name : p.parent} in ${formatYear(p.born)} · ${status}`),
     );
   });
+  const empty = allPeoples().length === 0; // (with none yet, the forms to add some start open)
   const add = h("form", { id: "add-people", onsubmit: (event) => { event.preventDefault(); addPeople(new FormData(event.target)); } },
-    h("h3", {}, "Add a people"),
-    h("label", {}, "Name", h("input", { name: "name", required: true, maxlength: 80, autocomplete: "off" })),
-    traitSliders("add", () => 0.5),
-    h("div", { className: "buttons left" }, h("button", { type: "submit" }, "Add people")),
+    section("peoples-add", "Add a people", [
+      h("label", {}, "Name", h("input", { name: "name", required: true, maxlength: 80, autocomplete: "off" })),
+      traitSliders("add", () => 0.5),
+      h("div", { className: "buttons left" }, h("button", { type: "submit" }, "Add people")),
+    ], { open: empty }),
   );
   const fill = h("form", { onsubmit: (event) => { event.preventDefault(); fillPeoples(Number(new FormData(event.target).get("count"))); } },
-    h("h3", {}, "Or add random peoples"),
-    h("label", { className: "inline" }, "How many", h("input", { name: "count", type: "number", min: 1, max: 50, value: 4 })),
-    h("button", { type: "submit" }, "Add"),
+    section("peoples-fill", "Or add random peoples", [
+      h("label", { className: "inline" }, "How many", h("input", { name: "count", type: "number", min: 1, max: 50, value: 4 })),
+      h("button", { type: "submit" }, "Add"),
+    ], { open: empty }),
   );
   setChildren(panel, 
     h("p", { className: "muted" }, `At ${formatYear(S.time)}.`),
     ...(items.length ? items : [h("p", { className: "muted" }, "No peoples yet. Add some, then simulate.")]),
-    ...(born.length ? [h("h3", {}, "Born in the history"), ...born] : []),
+    ...(born.length ? [section("peoples-born", "Born in the history", born, { count: born.length })] : []),
     add,
     fill,
   );
@@ -890,10 +916,11 @@ function renderLogPanel() {
     ? h("button", { type: "button", onclick: () => loadLog(false) }, `Load more (${S.log.total - S.log.events.length} left)`)
     : null;
   const addNote = h("form", { onsubmit: (event) => { event.preventDefault(); addNoteFrom(new FormData(event.target)); } },
-    h("h3", {}, "Add your own entry"),
-    h("label", { className: "inline" }, "Year", h("input", { name: "time", type: "number", step: "any", value: Math.round(S.time), required: true, style: "width:6rem" })),
-    h("label", {}, "What happened", h("textarea", { name: "text", rows: 2, required: true, maxlength: 2000 })),
-    h("button", { type: "submit" }, "Add to history"),
+    section("log-add", "Add your own entry", [
+      h("label", { className: "inline" }, "Year", h("input", { name: "time", type: "number", step: "any", value: Math.round(S.time), required: true, style: "width:6rem" })),
+      h("label", {}, "What happened", h("textarea", { name: "text", rows: 2, required: true, maxlength: 2000 })),
+      h("button", { type: "submit" }, "Add to history"),
+    ], { open: false }),
   );
   setChildren(panel, 
     h("div", { className: "filters" }, peopleSelect),
@@ -994,34 +1021,39 @@ function renderDetails() {
   );
   setChildren(panel, 
     ...head,
-    h("h3", {}, "Relationships now"),
-    ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
-    past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
-    h("h3", {}, "Places"),
-    ...(places.held.length ? [h("p", { className: "muted" }, `Holds ${places.held.length} named place${places.held.length === 1 ? "" : "s"}; founded ${places.founded.length} in all.`), ...placeRows(places.held)] : [h("p", { className: "muted" }, "Holds no named places.")]),
-    ...(places.ruins.length ? [h("details", {}, h("summary", {}, `Ruins in its lands or of its making (${places.ruins.length})`), ...placeRows(places.ruins))] : []),
-    h("h3", {}, "Culture"),
-    h("strong", {}, culture.title),
-    ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
-    ...(cultureSteps.length > 1
-      ? [h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...cultureSteps.map((step) => h("div", { className: "relation" },
-          h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
-      : []),
-    h("h3", {}, "Faith"),
-    h("strong", {}, faith.title),
-    ...faith.lines.map((line) => h("p", { className: "muted" }, line)),
-    ...(faithSteps.length > 1
-      ? [h("details", {}, h("summary", {}, `Religious history (${faithSteps.length} steps)`), ...faithSteps.map((step) => h("div", { className: "relation" },
-          h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
-      : []),
-    h("h3", {}, "Rulers"),
-    ...(rulers.length
-      ? [h("details", { open: rulers.length <= 3 }, h("summary", {}, `${rulers.length} ruler${rulers.length === 1 ? "" : "s"}, newest first`), ...[...rulers].reverse().map(rulerRow))]
-      : [h("p", { className: "muted" }, "No rulers are recorded.")]),
-    h("h3", {}, "Wars"),
-    ...(S.detail.wars.length ? S.detail.wars.map(warCard) : [h("p", { className: "muted" }, "No wars yet.")]),
-    h("h3", {}, "Key events"),
-    ...(S.detail.key_events.length ? S.detail.key_events.map(eventCard) : [h("p", { className: "muted" }, "Nothing notable yet.")]),
+    section("details-relations", "Relationships now", [
+      ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
+      past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
+    ], { count: current.length }),
+    section("details-places", "Places", [
+      ...(places.held.length ? [h("p", { className: "muted" }, `Holds ${places.held.length} named place${places.held.length === 1 ? "" : "s"}; founded ${places.founded.length} in all.`), ...placeRows(places.held)] : [h("p", { className: "muted" }, "Holds no named places.")]),
+      ...(places.ruins.length ? [h("details", {}, h("summary", {}, `Ruins in its lands or of its making (${places.ruins.length})`), ...placeRows(places.ruins))] : []),
+    ], { count: places.held.length }),
+    section("details-culture", "Culture", [
+      h("strong", {}, culture.title),
+      ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
+      ...(cultureSteps.length > 1
+        ? [h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...cultureSteps.map((step) => h("div", { className: "relation" },
+            h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
+        : []),
+    ]),
+    section("details-faith", "Faith", [
+      h("strong", {}, faith.title),
+      ...faith.lines.map((line) => h("p", { className: "muted" }, line)),
+      ...(faithSteps.length > 1
+        ? [h("details", {}, h("summary", {}, `Religious history (${faithSteps.length} steps)`), ...faithSteps.map((step) => h("div", { className: "relation" },
+            h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
+        : []),
+    ]),
+    section("details-rulers", "Rulers", rulers.length
+      ? [...rulers].reverse().map(rulerRow) // newest first
+      : [h("p", { className: "muted" }, "No rulers are recorded.")], { open: false, count: rulers.length }),
+    section("details-wars", "Wars", S.detail.wars.length
+      ? S.detail.wars.map(warCard)
+      : [h("p", { className: "muted" }, "No wars yet.")], { open: false, count: S.detail.wars.length }),
+    section("details-events", "Key events", S.detail.key_events.length
+      ? S.detail.key_events.map(eventCard)
+      : [h("p", { className: "muted" }, "Nothing notable yet.")], { open: false, count: S.detail.key_events.length }),
   );
 }
 
@@ -1197,10 +1229,8 @@ function renderRegion() {
     S.regions.orphaned_names.length
       ? h("p", { className: "muted" }, `${S.regions.orphaned_names.length} of your region names no longer point at land.`)
       : null,
-    h("h3", {}, "Places here"),
-    ...placeRows(S.world.places?.[region.id] ?? []),
-    h("h3", {}, "History here"),
-    storySection(region.id),
+    section("region-places", "Places here", placeRows(S.world.places?.[region.id] ?? []), { count: (S.world.places?.[region.id] ?? []).length }),
+    section("region-history", "History here", [storySection(region.id)]),
   );
 }
 
@@ -1225,7 +1255,9 @@ const SIM_LABELS = {
   alliance_chance: "Alliance chance", alliance_duration: "Alliance length (years)", betrayal_chance: "Betrayal chance",
   intervention_chance: "Allies joining wars", trade_chance: "Trade chance", trade_duration: "Trade route length (years)",
   trade_bonus: "Trade bonus", disaster_rate: "Disasters per century", cataclysm_chance: "Cataclysm chance",
-  ruin_years: "Ruin recovery (years)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
+  ruin_years: "Ruin recovery (years)", split_chance: "Chance an overextended people splits",
+  cohesion_share: "Share of the map a middling people holds", collapse_share: "Share of the map where a realm may shatter",
+  civil_war_share: "Share of its land that rebels take", max_peoples: "Most peoples alive (no splits above)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
 };
 
 function renderSettings() {
@@ -1236,17 +1268,20 @@ function renderSettings() {
   const simInputs = Object.entries(c.sim).map(([key, value]) =>
     h("label", {}, SIM_LABELS[key] ?? key, num(`sim.${key}`, value)));
   const form = h("form", { onsubmit: (event) => { event.preventDefault(); saveConfig(new FormData(event.target)); } },
-    h("h2", {}, "World"),
-    h("label", {}, "Name", h("input", { name: "name", value: c.name, required: true, maxlength: 100 })),
-    h("div", { className: "settings-grid" },
-      h("label", {}, "First year", num("start_year", c.start_year)),
-      h("label", {}, "Last year", num("end_year", c.end_year)),
-      h("label", {}, "Seed", num("seed", c.seed, { min: 0 })),
-      h("label", {}, "Region size (cells)", num("target_cells_per_region", c.target_cells_per_region, { min: 1 })),
-    ),
-    h("p", { className: "muted" }, "Changing the seed or region size redraws the regions and discards existing history."),
-    h("h3", {}, "How the world behaves"),
-    h("div", { className: "settings-grid" }, simInputs),
+    section("settings-world", "World", [
+      h("label", {}, "Name", h("input", { name: "name", value: c.name, required: true, maxlength: 100 })),
+      h("div", { className: "settings-grid" },
+        h("label", {}, "First year", num("start_year", c.start_year)),
+        h("label", {}, "Last year", num("end_year", c.end_year)),
+        h("label", {}, "Seed", num("seed", c.seed, { min: 0 })),
+        h("label", {}, "Region size (cells)", num("target_cells_per_region", c.target_cells_per_region, { min: 1 })),
+      ),
+      h("p", { className: "muted" }, "Changing the seed or region size redraws the regions and discards existing history."),
+    ]),
+    section("settings-sim", "How the world behaves", [
+      h("p", { className: "muted" }, "Rates and limits for wars, alliances, trade, disasters, splits, kinship and faith."),
+      h("div", { className: "settings-grid" }, simInputs),
+    ], { open: false, count: simInputs.length }),
     h("div", { className: "buttons left" }, h("button", { type: "submit", className: "primary" }, "Save settings")),
   );
   const brush = h("select", { "aria-label": "Terrain brush", onchange: (e) => { S.brush = e.target.value; } },
@@ -1258,19 +1293,21 @@ function renderSettings() {
   const stampSize = h("select", { "aria-label": "Feature size", onchange: (e) => { S.stampSize = Number(e.target.value); } },
     [3, 6, 10, 16, 24, 40].map((r) => h("option", { value: r, selected: r === S.stampSize }, `size ${r}`)));
   const terrain = h("div", {},
-    h("h2", {}, "Terrain"),
-    h("p", { className: "muted" }, "The picture is read automatically. Paint corrections where it guessed wrong."),
-    h("div", { className: "filters" },
-      brush, radius,
-      h("button", { type: "button", "aria-pressed": String(S.mode === "paint"), onclick: () => { S.mode = S.mode === "paint" ? null : "paint"; renderHint(); renderSettings(); } },
-        S.mode === "paint" ? "Stop painting" : "Paint terrain")),
-    h("h3", {}, "Add features"),
-    h("p", { className: "muted" }, "Stamp a shaped feature onto the map. Mountains and rivers follow a drag; the rest are placed with a click."),
-    h("div", { className: "filters" },
-      stampKind, stampSize,
-      h("button", { type: "button", "aria-pressed": String(S.mode === "stamp"), onclick: () => { S.mode = S.mode === "stamp" ? null : "stamp"; renderHint(); renderSettings(); } },
-        S.mode === "stamp" ? "Stop stamping" : "Place features"),
-      h("button", { type: "button", disabled: S.stamps.length === 0, title: "Hand-painting after a feature makes it permanent until you discard", onclick: undoLastStamp }, "Undo last feature")),
+    section("settings-terrain", "Terrain", [
+      h("p", { className: "muted" }, "The picture is read automatically. Paint corrections where it guessed wrong."),
+      h("div", { className: "filters" },
+        brush, radius,
+        h("button", { type: "button", "aria-pressed": String(S.mode === "paint"), onclick: () => { S.mode = S.mode === "paint" ? null : "paint"; renderHint(); renderSettings(); } },
+          S.mode === "paint" ? "Stop painting" : "Paint terrain")),
+    ], { open: false }),
+    section("settings-features", "Add features", [
+      h("p", { className: "muted" }, "Stamp a shaped feature onto the map. Mountains and rivers follow a drag; the rest are placed with a click."),
+      h("div", { className: "filters" },
+        stampKind, stampSize,
+        h("button", { type: "button", "aria-pressed": String(S.mode === "stamp"), onclick: () => { S.mode = S.mode === "stamp" ? null : "stamp"; renderHint(); renderSettings(); } },
+          S.mode === "stamp" ? "Stop stamping" : "Place features"),
+        h("button", { type: "button", disabled: S.stamps.length === 0, title: "Hand-painting after a feature makes it permanent until you discard", onclick: undoLastStamp }, "Undo last feature")),
+    ], { open: false }),
     h("div", { className: "buttons left" },
       h("button", { type: "button", className: "primary", disabled: S.paint.size === 0, onclick: applyTerrain }, `Apply ${S.paint.size} correction${S.paint.size === 1 ? "" : "s"}`),
       h("button", { type: "button", disabled: S.paint.size === 0, onclick: () => { S.paint.clear(); S.stamps = []; drawMap(); renderSettings(); } }, "Discard"),

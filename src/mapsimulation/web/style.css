@@ -180,3 +180,18 @@ button.link:hover, button.link:focus-visible { text-decoration: underline; color
 .place-key { margin-top: .35rem; align-items: center; }
 .place-key[hidden] { display: none; } /* (the flex layout above would otherwise win over `hidden`) */
 .place-key .key-mark { width: 26px; height: 26px; background: #b9b29c; border-radius: 4px; }
+
+/* foldable sections (main.js section()) */
+details.fold { border-bottom: 1px solid var(--line); padding: .15rem 0; }
+details.fold > summary {
+  display: flex; align-items: center; gap: .45rem; cursor: pointer; list-style: none; padding: .35rem 0; user-select: none;
+}
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: "\25B8"; font-size: .8rem; color: var(--muted); transition: transform .12s; }
+details.fold[open] > summary::before { transform: rotate(90deg); }
+details.fold > summary h3 { margin: 0; flex: 1; }
+details.fold > summary .count {
+  font-size: .75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 .5rem;
+}
+.fold-body { padding: .1rem 0 .55rem; }
+@media (prefers-reduced-motion: reduce) { details.fold > summary::before { transition: none; } }
