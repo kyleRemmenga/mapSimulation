@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -519,10 +519,12 @@ function setupTimeline() {
 
 // ---- tabs ------------------------------------------------------------------------------------------------------
 
-function selectTab(name) {
+function selectTab(name, { focus = false } = {}) {
   for (const tab of document.querySelectorAll('[role="tab"]')) {
     const active = tab.id === `tab-${name}`;
     tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1; // (only the selected tab is a tab stop; arrows move between tabs)
+    if (active && focus) tab.focus();
     $(`#${tab.getAttribute("aria-controls")}`).hidden = !active;
   }
   if (name === "relations" && S.summary) guard(loadRelations);
@@ -530,9 +532,83 @@ function selectTab(name) {
 }
 
 function setupTabs() {
-  for (const tab of document.querySelectorAll('[role="tab"]')) {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  tabs.forEach((tab, index) => {
     tab.addEventListener("click", () => selectTab(tab.id.replace("tab-", "")));
-  }
+    tab.addEventListener("keydown", (event) => {
+      const target = tabAfterKey(event.key, index, tabs.length);
+      if (target === null) return;
+      event.preventDefault();
+      selectTab(tabs[target].id.replace("tab-", ""), { focus: true });
+    });
+  });
+}
+
+// ---- the layout: a resizable side panel under a sticky header -----------------------------------------------------
+
+const remPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+
+function readSideWidth() {
+  try {
+    const stored = localStorage.getItem("sideWidth");
+    return stored === null ? null : clampSideWidth(Number(stored));
+  } catch { return null; /* storage unavailable */ }
+}
+
+function setSideWidth(rem, { remember = true } = {}) {
+  const shown = $("main").clientWidth; // (0 while the workspace is hidden: then there is no limit to apply)
+  const width = clampSideWidth(rem, shown ? shown / remPx() - 12 : SIDE_MAX_REM); // leave the map 12rem
+  document.documentElement.style.setProperty("--side-w", `${width}rem`);
+  const bar = $("#side-resizer");
+  bar.setAttribute("aria-valuenow", String(Math.round(width)));
+  bar.setAttribute("aria-valuetext", `${Math.round(width)} rem wide`);
+  if (remember) { try { localStorage.setItem("sideWidth", String(width)); } catch { /* storage unavailable */ } }
+  return width;
+}
+
+function setupLayout() {
+  const topbar = $(".topbar");
+  const syncTopbar = () => document.documentElement.style.setProperty("--topbar-h", `${topbar.offsetHeight}px`);
+  syncTopbar();
+  if (typeof ResizeObserver === "function") new ResizeObserver(syncTopbar).observe(topbar);
+  window.addEventListener("resize", syncTopbar);
+
+  const bar = $("#side-resizer");
+  const saved = readSideWidth();
+  if (saved !== null) setSideWidth(saved, { remember: false });
+  else bar.setAttribute("aria-valuenow", String(Math.round($(".side").getBoundingClientRect().width / remPx())));
+  const current = () => $(".side").getBoundingClientRect().width / remPx();
+  bar.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    bar.setPointerCapture(event.pointerId);
+    bar.classList.add("dragging");
+    const right = $("main").getBoundingClientRect().right - parseFloat(getComputedStyle($("main")).paddingRight);
+    const move = (e) => setSideWidth((right - e.clientX) / remPx(), { remember: false });
+    const stop = () => {
+      bar.classList.remove("dragging");
+      bar.removeEventListener("pointermove", move);
+      bar.removeEventListener("pointerup", stop);
+      bar.removeEventListener("pointercancel", stop);
+      setSideWidth(current()); // (remember where it ended)
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", stop);
+    bar.addEventListener("pointercancel", stop);
+  });
+  bar.addEventListener("keydown", (event) => {
+    const step = event.shiftKey ? 4 : 1;
+    if (event.key === "ArrowLeft") setSideWidth(current() + step);
+    else if (event.key === "ArrowRight") setSideWidth(current() - step);
+    else if (event.key === "Home") setSideWidth(SIDE_MIN_REM);
+    else if (event.key === "End") setSideWidth(SIDE_MAX_REM);
+    else if (event.key === "Enter") setSideWidth(SIDE_DEFAULT_REM); // back to the default
+    else return;
+    event.preventDefault();
+  });
+  window.addEventListener("resize", () => {
+    if ($("main").clientWidth) setSideWidth(current(), { remember: false }); // (stay within the window)
+  });
 }
 
 // ---- rendering the panels -----------------------------------------------------------------------------------------
@@ -1391,6 +1467,7 @@ function setupProjectControls() {
 }
 
 setupTabs();
+setupLayout();
 setupMapEvents();
 setupTimeline();
 setupProjectControls();

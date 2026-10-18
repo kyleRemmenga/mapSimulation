@@ -363,3 +363,32 @@ export function placeMark(places) {
   const fallen = (places ?? []).filter((p) => p.fell !== null && p.fell !== undefined);
   return fallen.length ? { kind: pick(fallen).kind, ruin: true } : null;
 }
+
+export const SIDE_MIN_REM = 24;
+export const SIDE_MAX_REM = 60;
+export const SIDE_DEFAULT_REM = 32;
+
+/**
+ * The side panel's width in rem kept within [`SIDE_MIN_REM`, `SIDE_MAX_REM`] (and no wider than
+ * `maxFit` rem, when the window is small), rounded to a quarter rem; anything that is not a finite
+ * number gives the default.
+ */
+export function clampSideWidth(rem, maxFit = SIDE_MAX_REM) {
+  const value = Number(rem);
+  if (!Number.isFinite(value)) return SIDE_DEFAULT_REM;
+  const ceiling = Math.max(SIDE_MIN_REM, Math.min(SIDE_MAX_REM, maxFit));
+  return Math.round(Math.min(ceiling, Math.max(SIDE_MIN_REM, value)) * 4) / 4;
+}
+
+/**
+ * The tab to select after pressing `key` on tab number `index` of `count` (Left/Right wrap around,
+ * Home/End jump to the ends), or null for a key that does not move between tabs.
+ */
+export function tabAfterKey(key, index, count) {
+  if (count <= 0) return null;
+  if (key === "ArrowRight") return (index + 1) % count;
+  if (key === "ArrowLeft") return (index - 1 + count) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}

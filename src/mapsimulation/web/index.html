@@ -44,15 +44,19 @@
       <p id="mode-hint" class="hint" hidden></p>
     </section>
 
+    <div id="side-resizer" class="resizer" role="separator" aria-orientation="vertical"
+         aria-label="Resize the side panel" aria-valuemin="24" aria-valuemax="60" aria-valuenow="32"
+         tabindex="0" title="Drag to resize (or use the arrow keys)"></div>
+
     <aside class="side">
       <div id="warnings" class="warnings" role="status" hidden></div>
-      <div class="tabs" role="tablist">
+      <div class="tabs" role="tablist" aria-orientation="horizontal" aria-label="Side panel">
         <button role="tab" id="tab-peoples" aria-controls="panel-peoples" aria-selected="true">Peoples</button>
-        <button role="tab" id="tab-log" aria-controls="panel-log" aria-selected="false">History</button>
-        <button role="tab" id="tab-details" aria-controls="panel-details" aria-selected="false">Details</button>
-        <button role="tab" id="tab-relations" aria-controls="panel-relations" aria-selected="false">Relations</button>
-        <button role="tab" id="tab-region" aria-controls="panel-region" aria-selected="false">Region</button>
-        <button role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false">Settings</button>
+        <button role="tab" tabindex="-1" id="tab-log" aria-controls="panel-log" aria-selected="false">History</button>
+        <button role="tab" tabindex="-1" id="tab-details" aria-controls="panel-details" aria-selected="false">Details</button>
+        <button role="tab" tabindex="-1" id="tab-relations" aria-controls="panel-relations" aria-selected="false">Relations</button>
+        <button role="tab" tabindex="-1" id="tab-region" aria-controls="panel-region" aria-selected="false">Region</button>
+        <button role="tab" tabindex="-1" id="tab-settings" aria-controls="panel-settings" aria-selected="false">Settings</button>
       </div>
       <section id="panel-peoples" role="tabpanel" aria-labelledby="tab-peoples"></section>
       <section id="panel-log" role="tabpanel" aria-labelledby="tab-log" hidden></section>

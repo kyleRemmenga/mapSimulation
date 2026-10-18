@@ -17,6 +17,11 @@ import {
   describeFaithStep,
   describePlace,
   placeMark,
+  clampSideWidth,
+  tabAfterKey,
+  SIDE_DEFAULT_REM,
+  SIDE_MAX_REM,
+  SIDE_MIN_REM,
   describeRelation,
   describeRuler,
   describeWar,
@@ -316,4 +321,27 @@ test("placeMark picks the most important standing place, else the most important
   assert.deepEqual(placeMark([p("city", 5), p("capital", 7)]), { kind: "capital", ruin: true });
   assert.equal(placeMark([]), null);
   assert.equal(placeMark(undefined), null);
+});
+
+test("clampSideWidth keeps the panel between its limits, fits small windows and rejects junk", () => {
+  assert.equal(clampSideWidth(36), 36);
+  assert.equal(clampSideWidth(5), SIDE_MIN_REM);
+  assert.equal(clampSideWidth(500), SIDE_MAX_REM);
+  assert.equal(clampSideWidth(50, 30), 30); // a small window leaves the map its room
+  assert.equal(clampSideWidth(50, 10), SIDE_MIN_REM); // but never below the minimum
+  assert.equal(clampSideWidth(30.13), 30.25); // quarter-rem steps
+  for (const junk of [NaN, Infinity, undefined, "wide", null]) {
+    assert.equal(clampSideWidth(junk), junk === null ? SIDE_MIN_REM : SIDE_DEFAULT_REM);
+  }
+});
+
+test("tabAfterKey moves between tabs the way the tabs pattern says", () => {
+  assert.equal(tabAfterKey("ArrowRight", 0, 6), 1);
+  assert.equal(tabAfterKey("ArrowRight", 5, 6), 0); // wraps
+  assert.equal(tabAfterKey("ArrowLeft", 0, 6), 5);
+  assert.equal(tabAfterKey("ArrowLeft", 3, 6), 2);
+  assert.equal(tabAfterKey("Home", 4, 6), 0);
+  assert.equal(tabAfterKey("End", 1, 6), 5);
+  assert.equal(tabAfterKey("Enter", 1, 6), null);
+  assert.equal(tabAfterKey("ArrowRight", 0, 0), null);
 });

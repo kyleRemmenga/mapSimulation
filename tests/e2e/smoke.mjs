@@ -257,6 +257,94 @@ await page.waitForFunction(() => /Apply [1-9]\d* correction/.test(document.query
 await page.click("#panel-settings button:has-text('Apply')");
 await page.waitForSelector(".toast:has-text('Terrain corrected')");
 
+{
+// ---- the layout: one row of tabs, a sticky resizable side panel, keyboard tabs -----------------
+await page.click("#tab-peoples");
+const tabBoxes = [];
+for (const name of ["peoples", "log", "details", "relations", "region", "settings"]) {
+  tabBoxes.push(await page.locator(`#tab-${name}`).boundingBox());
+}
+assert.ok(tabBoxes.every((b) => b && Math.abs(b.y - tabBoxes[0].y) < 1.5), "all six tabs share one row");
+for (let i = 0; i < tabBoxes.length - 1; i++) {
+  assert.ok(tabBoxes[i].x + tabBoxes[i].width <= tabBoxes[i + 1].x + 1, `tab ${i} overlaps the next`);
+}
+await page.screenshot({ path: `${dir}/layout.png`, fullPage: false });
+
+// the panel stays beside the map when the page is scrolled (use a short window so it scrolls)
+await page.setViewportSize({ width: 1280, height: 520 });
+await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+const stuck = await page.locator("aside.side").boundingBox();
+assert.ok(stuck.y >= 0 && stuck.y < 160, `the side panel scrolled away (top ${stuck.y})`);
+assert.ok(stuck.y + stuck.height <= 521, "the side panel is cut off by the window");
+await page.setViewportSize({ width: 1280, height: 900 });
+await page.evaluate(() => window.scrollTo(0, 0));
+
+// tabs: arrows, Home and End move between them, and only the selected tab is a tab stop
+await page.focus("#tab-peoples");
+await page.keyboard.press("ArrowRight");
+assert.equal(await page.getAttribute("#tab-log", "aria-selected"), "true");
+assert.equal(await page.evaluate(() => document.activeElement.id), "tab-log");
+assert.equal(await page.getAttribute("#tab-peoples", "tabindex"), "-1");
+assert.equal(await page.getAttribute("#tab-log", "tabindex"), "0");
+await page.keyboard.press("End");
+assert.equal(await page.getAttribute("#tab-settings", "aria-selected"), "true");
+await page.keyboard.press("ArrowRight"); // wraps round to the first
+assert.equal(await page.getAttribute("#tab-peoples", "aria-selected"), "true");
+await page.keyboard.press("ArrowLeft"); // and back to the last
+assert.equal(await page.getAttribute("#tab-settings", "aria-selected"), "true");
+await page.keyboard.press("Home");
+assert.equal(await page.getAttribute("#tab-peoples", "aria-selected"), "true");
+assert.equal(await page.isHidden("#panel-log"), true);
+
+// resizing: the arrow keys, then a drag, and the width is remembered across a reload
+const sideWidth = async () => (await page.locator("aside.side").boundingBox()).width;
+await page.focus("#side-resizer");
+await page.keyboard.press("Enter"); // the default width
+const defaultWidth = await sideWidth();
+await page.keyboard.press("ArrowLeft");
+await page.keyboard.press("ArrowLeft");
+const wider = await sideWidth();
+assert.ok(wider > defaultWidth + 25, `the arrow keys should widen the panel (${defaultWidth} -> ${wider})`);
+await page.keyboard.press("ArrowRight");
+assert.ok((await sideWidth()) < wider, "ArrowRight narrows it again");
+const handle = await page.locator("#side-resizer").boundingBox();
+const startX = handle.x + handle.width / 2;
+const startY = handle.y + 200;
+const before = await sideWidth();
+await page.mouse.move(startX, startY);
+await page.mouse.down();
+await page.mouse.move(startX - 90, startY, { steps: 6 });
+await page.mouse.up();
+const dragged = await sideWidth();
+assert.ok(dragged > before + 60, `dragging the handle left should widen the panel (${before} -> ${dragged})`);
+const shownWidth = await page.getAttribute("#side-resizer", "aria-valuenow");
+await page.reload();
+await page.waitForSelector("#workspace:not([hidden])");
+assert.equal(await page.getAttribute("#side-resizer", "aria-valuenow"), shownWidth, "the width is remembered");
+assert.ok(Math.abs((await sideWidth()) - dragged) < 6, "the remembered width is applied");
+await page.keyboard.press("Escape");
+await page.focus("#side-resizer");
+await page.keyboard.press("End");
+assert.ok((await sideWidth()) > dragged, "End goes to the widest the window allows");
+await page.keyboard.press("Home");
+assert.ok((await sideWidth()) < defaultWidth, "Home goes to the narrowest");
+await page.keyboard.press("Enter");
+await assertNoStrayText(page, "#panel-peoples");
+
+// a narrow window: the panel stacks under the map, the tabs are all reachable, nothing sticks or hides the handle
+await page.setViewportSize({ width: 700, height: 900 });
+assert.equal(await page.isHidden("#side-resizer"), true, "no resize handle when stacked");
+const narrowSide = await page.locator("aside.side").boundingBox();
+assert.ok(narrowSide.width <= 700, "the panel fits the narrow window");
+const narrowMap = await page.locator(".stage").boundingBox();
+assert.ok(narrowSide.y >= narrowMap.y + narrowMap.height - 2, "the panel sits below the map when stacked");
+await page.locator("#tab-settings").scrollIntoViewIfNeeded();
+await page.click("#tab-settings");
+assert.equal(await page.getAttribute("#tab-settings", "aria-selected"), "true");
+await page.screenshot({ path: `${dir}/narrow.png`, fullPage: true });
+await page.setViewportSize({ width: 1280, height: 900 });
+}
+
 await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
 await browser.close();
 assert.deepEqual(problems, [], problems.join("\n"));
