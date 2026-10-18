@@ -43,6 +43,14 @@ Python 3.12 map simulation. Managed with `uv`.
 
 - **API safety rules:** never let an exception become a 500 or echo user input in an error; bodies are limited while streaming (`SafetyMiddleware`); simulations are bounded by `MAX_STEPS` and a wall-clock budget (`SimulationTooLargeError`); mutations take a fail-fast per-project lock and heavy work a global slot; refuse to save anything larger than `MAX_JSON_BYTES`.
 
+## Ideas and todos
+`docs/TODO.md` is the shared list of things we will get around to. When a feature, fix or cleanup crosses your mind
+while working (something noticed in a review, a rough edge, a natural next step), add it there as one `- [ ]` line under
+the fitting heading (or **Inbox**) instead of building it unasked or letting it vanish; check for a duplicate first.
+Keep it to one line each, and mention in your reply what you added. The user adds items with `/todo <idea>`
+(`.claude/commands/todo.md`). Do not start an item just because it is listed: wait to be asked, and tick it off
+(`[x]`, moved under **Done**) when it ships.
+
 ## Agentic workflow
 1. Plan non-trivial work first (plan mode), then implement in small steps.
 2. Hooks auto-format/lint edited files and block finishing while `scripts/check.sh` fails. A second Stop hook (`docs-gate.sh`) nudges once when `src/` changed on the branch but README/`docs/`/`CLAUDE.md` did not.
