@@ -28,6 +28,10 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Simulation and tuning
 - [ ] Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
+- [ ] Geographic isolation as a reason to split or drift apart: a people whose holdings are cut off from its core
+      (by sea, mountains or a ruined or conquered gap) is likelier to secede or form a regional culture/faith,
+      instead of only splitting when overextended. (Asked for by the user; plan it as a rule change: re-pin
+      `GOLDEN`/`DECISIONS`, balance check.)
 - [ ] Splits follow land borders only; a sea-settled holding is its own piece.
 - [ ] Compare two seeds side by side.
 
