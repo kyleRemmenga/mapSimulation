@@ -42,8 +42,8 @@ Python 3.12 map simulation. Managed with `uv`.
 
 ## Agentic workflow
 1. Plan non-trivial work first (plan mode), then implement in small steps.
-2. Hooks auto-format/lint edited files and block finishing while `scripts/check.sh` fails.
-3. Before committing, run reviewers (as subagents): `code-reviewer` always; `simulation-reviewer` for simulation/geometry/RNG changes; `security-reviewer` for I/O or dependency changes. Address findings or explain why not.
+2. Hooks auto-format/lint edited files and block finishing while `scripts/check.sh` fails. A second Stop hook (`docs-gate.sh`) nudges once when `src/` changed on the branch but README/`docs/`/`CLAUDE.md` did not.
+3. Before committing, run the `docs-updater` subagent (edits only README.md, docs/STATUS.md, CLAUDE.md; verifies claims against the code), then run reviewers (as subagents): `code-reviewer` always; `simulation-reviewer` for simulation/geometry/RNG changes; `security-reviewer` for I/O or dependency changes. Address findings or explain why not.
 4. Use `/code-review` on the branch before opening a PR. Commit on feature branches, not `main`.
 
 ## CI on every commit
