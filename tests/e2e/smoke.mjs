@@ -214,11 +214,34 @@ for (const label of ["Capital", "City", "Port", "Fortress", "Holy site", "Monume
 }
 assert.equal(await page.locator("#place-key canvas").count(), 8, "one drawn mark per kind plus the ruin");
 await page.screenshot({ path: `${dir}/place-key.png`, fullPage: true });
+
+// the Layers menu: closed by default, opens on a click, closes on Escape or a click elsewhere
+assert.equal(await page.isVisible("#show-places"), false, "the layer checkboxes are tucked into the menu");
+await page.click("#layers > summary");
+assert.equal(await page.isVisible("#show-places"), true, "the menu opens");
+await page.screenshot({ path: `${dir}/layers.png`, fullPage: false });
+await page.keyboard.press("Escape");
+assert.equal(await page.isVisible("#show-places"), false, "Escape closes the menu");
+await page.click("#layers > summary");
+await page.click("#time-label"); // a click elsewhere
+assert.equal(await page.isVisible("#show-places"), false, "a click elsewhere closes the menu");
+await page.click("#layers > summary");
 await page.uncheck("#show-places");
 assert.ok(await page.locator("#place-key").isHidden(), "the key hides with the markers");
+assert.ok(await page.locator("#place-key-wrap").isHidden(), "and so does its heading");
 await page.check("#show-places");
 assert.ok(await page.locator("#show-places").isChecked(), "places toggle");
 assert.ok(await page.locator("#place-key").isVisible(), "the key returns with the markers");
+await page.uncheck("#show-borders"); // (the other layers draw without trouble)
+await page.check("#show-borders");
+await page.keyboard.press("Escape");
+
+// the key folds away on its own and remembers it
+await page.click("#place-key-wrap > summary");
+assert.equal(await page.isVisible("#place-key"), false, "the key folds");
+await page.waitForFunction(() => localStorage.getItem("fold:place-key") === "0"); // (the toggle event is async)
+await page.click("#place-key-wrap > summary");
+assert.equal(await page.isVisible("#place-key"), true, "and unfolds");
 
 // a failing history fetch shows an error once and does not loop; "Try again" recovers
 let failedCalls = 0;

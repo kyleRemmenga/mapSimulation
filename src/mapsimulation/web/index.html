@@ -22,10 +22,15 @@
   <main id="workspace" hidden>
     <section class="stage" aria-label="Map">
       <div class="map-tools">
-        <label><input type="checkbox" id="show-owners" checked> Show peoples</label>
-        <label><input type="checkbox" id="show-borders" checked> Region borders</label>
-        <label><input type="checkbox" id="show-places" checked> Places</label>
-        <label><input type="checkbox" id="show-backdrop"> Original map</label>
+        <details id="layers" class="menu">
+          <summary>Layers</summary>
+          <div class="menu-body" role="group" aria-label="What the map shows">
+            <label><input type="checkbox" id="show-owners" checked> Show peoples</label>
+            <label><input type="checkbox" id="show-borders" checked> Region borders</label>
+            <label><input type="checkbox" id="show-places" checked> Places</label>
+            <label><input type="checkbox" id="show-backdrop"> Original map</label>
+          </div>
+        </details>
         <span class="spacer"></span>
         <span id="hover-info" class="muted" aria-live="polite"></span>
       </div>
@@ -40,7 +45,10 @@
         <output id="time-label" for="time">Year 1000</output>
       </div>
       <div id="legend" class="legend" aria-label="Peoples alive at this year"></div>
-      <div id="place-key" class="legend place-key" aria-label="Key to the place markers on the map"></div>
+      <details id="place-key-wrap" class="key-fold" open>
+        <summary>Key to places</summary>
+        <div id="place-key" class="legend place-key" aria-label="Key to the place markers on the map"></div>
+      </details>
       <p id="mode-hint" class="hint" hidden></p>
     </section>
 

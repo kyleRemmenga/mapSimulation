@@ -345,7 +345,7 @@ function drawMap() {
   }
   ctx.putImageData(image, 0, 0);
   if ($("#show-places").checked) drawPlaces(ctx, scale);
-  $("#place-key").hidden = !$("#show-places").checked;
+  $("#place-key-wrap").hidden = !$("#show-places").checked;
   $("#backdrop").hidden = !$("#show-backdrop").checked;
   canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
 }
@@ -402,12 +402,11 @@ function renderPlaceKey() {
     return canvas;
   };
   key.replaceChildren(
-    h("span", { className: "muted" }, "Places:"),
     ...Object.entries(PLACE_LABELS).map(([kind, label]) =>
       h("span", { className: "legend-item" }, swatch(kind, false), label)),
     h("span", { className: "legend-item" }, swatch("city", true), "Ruin (hollow, grey)"),
   );
-  key.hidden = !$("#show-places").checked;
+  $("#place-key-wrap").hidden = !$("#show-places").checked;
 }
 
 function regionAtCell(cell) {
@@ -631,6 +630,18 @@ function setupLayout() {
   });
   window.addEventListener("resize", () => {
     if ($("main").clientWidth) setSideWidth(current(), { remember: false }); // (stay within the window)
+  });
+
+  // the Layers menu closes on Escape or a click elsewhere; the place key remembers whether it was folded
+  const layers = $("#layers");
+  document.addEventListener("click", (event) => { if (layers.open && !layers.contains(event.target)) layers.open = false; });
+  layers.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && layers.open) { layers.open = false; layers.querySelector("summary").focus(); }
+  });
+  const keyWrap = $("#place-key-wrap");
+  keyWrap.open = readFold("place-key", true);
+  keyWrap.addEventListener("toggle", () => {
+    try { localStorage.setItem("fold:place-key", keyWrap.open ? "1" : "0"); } catch { /* storage unavailable */ }
   });
 }
 

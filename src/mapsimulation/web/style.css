@@ -90,7 +90,6 @@ main {
 .resizer:hover::after, .resizer:focus-visible::after, .resizer.dragging::after { background: var(--accent); }
 .stage, .side { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: .7rem; }
 .map-tools { display: flex; gap: .9rem; align-items: center; flex-wrap: wrap; margin-bottom: .5rem; }
-.map-tools label { margin: 0; display: inline-flex; gap: .35rem; align-items: center; }
 .canvas-wrap { position: relative; background: var(--panel-2); border-radius: 6px; overflow: auto; text-align: center; }
 #map { display: block; margin: 0 auto; max-width: 100%; height: auto; image-rendering: pixelated; cursor: crosshair; }
 #backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
@@ -195,3 +194,22 @@ details.fold > summary .count {
 }
 .fold-body { padding: .1rem 0 .55rem; }
 @media (prefers-reduced-motion: reduce) { details.fold > summary::before { transition: none; } }
+
+/* the Layers menu: a button-like summary with a small popover */
+.menu { position: relative; }
+.menu > summary {
+  list-style: none; cursor: pointer; user-select: none; border: 1px solid var(--line); border-radius: 6px;
+  padding: .3rem .65rem; background: var(--panel);
+}
+.menu > summary::-webkit-details-marker { display: none; }
+.menu > summary::after { content: " \25BE"; color: var(--muted); }
+.menu[open] > summary { background: var(--panel-2); }
+.menu-body {
+  position: absolute; z-index: 15; top: calc(100% + .25rem); left: 0; min-width: 12rem; padding: .35rem .7rem;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgb(0 0 0 / .22);
+}
+.menu-body label { margin: .35rem 0; display: flex; gap: .45rem; align-items: center; }
+.key-fold { margin-top: .5rem; }
+.key-fold[hidden] { display: none; }
+.key-fold > summary { cursor: pointer; color: var(--muted); font-size: .88rem; user-select: none; }
+.key-fold > .place-key { margin-top: .3rem; }
