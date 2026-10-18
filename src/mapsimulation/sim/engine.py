@@ -26,12 +26,14 @@ import math
 import random
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import chain
 from typing import Literal
 
 from pydantic import JsonValue, TypeAdapter
 
+from mapsimulation import lore
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_ACTORS, TRAIT_FIELDS, Event, EventKind, People, children_of
 from mapsimulation.project import SimulationTooLargeError
@@ -160,6 +162,7 @@ def simulate(
     start: float,
     end: float,
     disaster_rng: random.Random | None = None,
+    lore_rng: random.Random | None = None,
     time_budget: float | None = DEFAULT_TIME_BUDGET,
 ) -> SimResult:
     """Found every people in ``homes`` at ``start`` and run history until ``end``.
@@ -182,7 +185,7 @@ def simulate(
     if len(set(homes.values())) != len(homes):
         msg = "two peoples share a homeland region"
         raise ValueError(msg)
-    return _Engine(ctx, rng, start, end, disaster_rng, time_budget).run(homes)
+    return _Engine(ctx, rng, start, end, disaster_rng, time_budget, lore_rng).run(homes)
 
 
 class _Engine:
@@ -194,11 +197,17 @@ class _Engine:
         end: float,
         disaster_rng: random.Random | None = None,
         time_budget: float | None = DEFAULT_TIME_BUDGET,
+        lore_rng: random.Random | None = None,
     ) -> None:
         self.time_budget = time_budget
         self.ctx = ctx
         self.rng = rng
         self.drng = disaster_rng or random.Random(rng.getrandbits(64))
+        # Lore (names, causes, battles) has its own stream, so it can never shift a decision. The
+        # default is fixed rather than drawn from ``rng`` for the same reason.
+        self.lrng = lore_rng or random.Random("lore")
+        self.war_names: set[str] = set()  # names taken so far (also those of a kept past)
+        self.past: tuple[Event, ...] = ()  # events before the cut when resuming (for war causes)
         self.end = end
         self.state = WorldState(ctx, start)
         self.events: list[Event] = []
@@ -249,6 +258,7 @@ class _Engine:
         from_time: float,
         reserved_ids: set[str],
         forced: Sequence[Event],
+        past: Sequence[Event] = (),
     ) -> SimResult:
         """Continue a history from ``state`` at ``from_time`` (new events only are returned).
 
@@ -256,8 +266,13 @@ class _Engine:
         the engine generates then. One that can no longer happen is not applied; a warning note
         carrying the original event takes its place. Everything else is generated afresh from
         ``state``: peoples' decisions, ongoing wars' endings, treaty and route lapses, disasters.
+        ``past`` is the history before the cut: it is read (never changed) so new wars take
+        names and causes that agree with it.
         """
         self.state = state
+        self.past = tuple(past)
+        for event in self.past:
+            self._take_war_name(event)
         self.used_ids = set(reserved_ids)
         self.id_counter = max(
             (int(i[1:]) for i in reserved_ids if re.fullmatch(r"e\d+", i)), default=0
@@ -346,8 +361,22 @@ class _Engine:
         if bucket is not None:
             (bucket.add if add else bucket.discard)(key)
 
+    def _take_war_name(self, event: Event) -> None:
+        """Remember the name a war-opening event carries, so no later war repeats it."""
+        opens = (
+            event.kind == EventKind.WAR_DECLARED and not event.payload.get("intervention")
+        ) or (event.kind == EventKind.SPLIT and event.payload.get("cause") == "civil_war")
+        name = lore.clean_name(event.payload.get("war_name"))
+        if opens and name:
+            self.war_names.add(name)
+
+    def _recent(self) -> Iterator[Event]:
+        """The history newest first: what this run produced, then what came before the cut."""
+        return chain(reversed(self.events), reversed(self.past))
+
     def _apply_forced(self, event: Event) -> None:
         self._reserve(event, add=False)
+        self._take_war_name(event)
         if event.kind == EventKind.WAR_DECLARED:
             if not self._war_is_possible(event):
                 return  # skipped into a warning, and nothing else was changed for its sake
@@ -646,10 +675,11 @@ class _Engine:
         if population * share < floor or population * (1.0 - share) < floor:
             return False  # neither side would survive
         child = self._new_people(parent)
+        name = lore.war_name(self.lrng, "secession", self.war_names) if civil_war else None
         if civil_war:
             text = (
                 f"Rebels rise against the {_p(pid)}: the {_p(child.id)} seize "
-                f"{_r(regions[0])} and civil war begins{_taking(regions[1:])}."
+                f"{_r(regions[0])} and the {name} begins{_taking(regions[1:])}."
             )
         else:
             text = (
@@ -662,6 +692,8 @@ class _Engine:
             "regions": list(regions),
             "population_share": share,
         }
+        if name:
+            payload["war_name"] = name
         self._emit(
             time,
             EventKind.SPLIT,
@@ -1074,6 +1106,8 @@ class _Engine:
     def _call_allies(self, aggressor: str, defender: str, time: float) -> None:
         """Allies of either side may join the war against the other principal."""
         chance = self.ctx.params.intervention_chance
+        war = self.state.wars.get(pair_key(aggressor, defender))
+        name = war.name if war is not None else None  # the war an ally joins keeps its name
         for principal, enemy in ((defender, aggressor), (aggressor, defender)):
             for ally in self.state.allies_of(principal):
                 key = pair_key(ally, enemy)
@@ -1084,12 +1118,15 @@ class _Engine:
                     continue
                 # a dishonourable ally is a poor friend: honor scales the call by 0.5x to 1.5x
                 if self.rng.random() < min(1.0, chance * (0.5 + self.state.person(ally).honor)):
+                    call: dict[str, JsonValue] = {"intervention": True, "on_behalf_of": principal}
+                    if name:
+                        call.update({"war_name": name, "cause": "ally_call"})
                     self._declare(
                         ally,
                         enemy,
                         time,
-                        {"intervention": True, "on_behalf_of": principal},
-                        text=f"The {_p(ally)} join the war against the {_p(enemy)}.",
+                        call,
+                        text=f"The {_p(ally)} join the {name or 'war'} against the {_p(enemy)}.",
                         call_allies=False,
                     )
 
@@ -1107,12 +1144,20 @@ class _Engine:
         target = self.rng.choices(candidates, weights=weights)[0]
         naval = rivals[target]
         how = " across the sea" if naval else ""
+        cause = lore.war_cause(self.state.person(pid), target, self._recent(), by_sea=naval)
+        name = lore.war_name(self.lrng, cause, self.war_names)
+        payload: dict[str, JsonValue] = {"war_name": name, "cause": cause}
+        if naval:
+            payload["by_sea"] = True
         self._declare(
             pid,
             target,
             time,
-            {"by_sea": True} if naval else None,
-            text=f"The {_p(pid)} declare war on the {_p(target)}{how}.",
+            payload,
+            text=(
+                f"In the {name}, the {_p(pid)} declare war on the {_p(target)}{how}, "
+                f"{lore.CAUSE_PHRASES[cause]}."
+            ),
         )
 
     def _declare(
@@ -1160,13 +1205,16 @@ class _Engine:
         winner: str | None = None
         loser: str | None = None
         taken: list[int] = []
+        battle: dict[str, JsonValue] | None = None
         if self.rng.random() < self.ctx.params.stalemate_chance:
             outcome = "stalemate"
             casualties = {
                 a: self.rng.uniform(*_STALEMATE_CASUALTIES),
                 d: self.rng.uniform(*_STALEMATE_CASUALTIES),
             }
-            text = f"The war between the {_p(a)} and the {_p(d)} ends in a stalemate."
+            text = (
+                f"The {war.name or 'war'} between the {_p(a)} and the {_p(d)} ends in a stalemate."
+            )
         else:
             attacker_wins = self.rng.random() < p_attacker
             outcome = "attacker_victory" if attacker_wins else "defender_victory"
@@ -1178,23 +1226,38 @@ class _Engine:
                 winner: self.rng.uniform(*_WAR_WINNER_CASUALTIES),
             }
             land = _taking(taken) or " but take no land"
-            text = f"The {_p(winner)} defeat the {_p(loser)}{land}."
-        self._emit(
-            time,
-            EventKind.WAR_ENDED,
-            (a, d),
-            text,
-            payload={
-                "outcome": outcome,
-                "winner": winner,
-                "loser": loser,
-                "regions_taken": list(taken),
-                "casualties": dict(casualties),
-            },
-        )
+            battle = self._battle(winner, loser, taken)
+            where = f" at {battle['name']}" if battle else ""
+            text = f"The {_p(winner)} defeat the {_p(loser)}{where}{land}."
+        payload: dict[str, JsonValue] = {
+            "outcome": outcome,
+            "winner": winner,
+            "loser": loser,
+            "regions_taken": list(taken),
+            "casualties": dict(casualties),
+        }
+        if war.name:
+            payload["war_name"] = war.name
+        if battle:
+            payload["battle"] = battle
+        self._emit(time, EventKind.WAR_ENDED, (a, d), text, payload=payload)
         for pid in (a, d):
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
+
+    def _battle(self, winner: str, loser: str, taken: list[int]) -> dict[str, JsonValue] | None:
+        """The deciding battle: fought in a region the victor took, else on the loser's border."""
+        if taken:
+            region = self.lrng.choice(sorted(taken))
+        else:
+            held = set(self.state.regions_of.get(winner, ()))
+            frontier = [
+                r for r in sorted(self.state.regions_of.get(loser, ())) if self.ctx.reach[r] & held
+            ]
+            if not frontier:
+                return None
+            region = self.lrng.choice(frontier)
+        return {"name": lore.battle_name(self.lrng), "region": region}
 
     def _take_regions(self, winner: str, loser: str, p_win: float) -> list[int]:
         """Regions the victor seizes, preferring those bordering its own land.

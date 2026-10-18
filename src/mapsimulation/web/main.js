@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeRelation, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
+  decodeRle, describeRelation, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -770,6 +770,16 @@ async function showPeopleDetails(id) {
   renderDetails();
 }
 
+function warCard(war) {
+  const names = peopleById();
+  const regionName = (r) => S.regions?.regions[r]?.name ?? `region ${r}`;
+  const { title, status, lines } = describeWar(war, S.detailId, (id) => names.get(id)?.name ?? id, regionName);
+  return h("div", { className: `relation war-${status}` },
+    h("strong", {}, title),
+    ...lines.map((line) => h("span", { className: "stats" }, line)),
+  );
+}
+
 function renderDetails() {
   const panel = $("#panel-details");
   if (!S.summary || panel.hidden) return;
@@ -800,6 +810,7 @@ function renderDetails() {
   const row = (d) => h("div", { className: "relation" },
     h("strong", {}, nameButton({ id: d.other, name: nameOf(d.other) })),
     h("span", { className: "stats" }, d.status),
+    d.war ? h("span", { className: "stats" }, `The ${d.war}`) : null,
     h("span", { className: "stats" }, d.history.join(" · ") || "—"),
   );
   panel.replaceChildren(
@@ -807,6 +818,8 @@ function renderDetails() {
     h("h3", {}, "Relationships now"),
     ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
     past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
+    h("h3", {}, "Wars"),
+    ...(S.detail.wars.length ? S.detail.wars.map(warCard) : [h("p", { className: "muted" }, "No wars yet.")]),
     h("h3", {}, "Key events"),
     ...(S.detail.key_events.length ? S.detail.key_events.map(eventCard) : [h("p", { className: "muted" }, "Nothing notable yet.")]),
   );
@@ -821,10 +834,11 @@ function renderRelations() {
     h("option", { value: "" }, "All peoples"),
     allPeoples().map((p) => h("option", { value: p.id, selected: p.id === S.relationsPeople }, p.name)));
   const rows = (S.relations ?? []).map((rel) => {
-    const { status, history } = describeRelation(rel, nameOf);
+    const { status, history, war } = describeRelation(rel, nameOf);
     return h("div", { className: "relation" },
       h("strong", {}, `${nameOf(rel.a)} & ${nameOf(rel.b)}`),
       h("span", { className: "stats" }, status),
+      war ? h("span", { className: "stats" }, `The ${war}`) : null,
       h("span", { className: "stats" }, history.join(" · ") || "—"),
       h("span", { className: "stats" }, `Dealings ${formatYear(rel.first_contact)} to ${formatYear(rel.last_contact)}`),
     );

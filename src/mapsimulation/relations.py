@@ -9,6 +9,7 @@ an event of their own, so only the reducer knows).
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from mapsimulation.lore import lore_of
 from mapsimulation.model import Event, EventKind
 from mapsimulation.sim.state import WorldState, pair_key
 
@@ -28,6 +29,8 @@ class Relation:
     alliances: int = 0
     betrayals: dict[str, int] = field(default_factory=lambda: {})  # betrayer -> times
     routes: int = 0
+    war_name: str | None = None  # of the war now open between them, when its events name it
+    war_cause: str | None = None
     first_contact: float | None = None
     last_contact: float | None = None
     event_ids: list[str] = field(default_factory=lambda: [])
@@ -70,7 +73,11 @@ def relations(
         rel = found[key]
         if kind == EventKind.WAR_DECLARED or civil_war:
             rel.wars += 1  # a civil war opens with the split itself
+            lore_ = lore_of(payload)
+            rel.war_name = lore_.get("name")
+            rel.war_cause = "secession" if civil_war else lore_.get("cause")
         elif kind == EventKind.WAR_ENDED:
+            rel.war_name = rel.war_cause = None
             winner = payload.get("winner")
             if payload.get("outcome") == "stalemate" or not isinstance(winner, str):
                 rel.stalemates += 1
@@ -87,6 +94,8 @@ def relations(
 
     for key, rel in found.items():
         rel.at_war = key in state.wars
+        if not rel.at_war:
+            rel.war_name = rel.war_cause = None  # (an extinction can end a war without an event)
         rel.allied = key in state.alliances
         rel.trading = key in state.trade
     chosen = [r for r in found.values() if people is None or people in (r.a, r.b)]

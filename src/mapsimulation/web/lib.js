@@ -190,5 +190,41 @@ export function describeRelation(rel, nameOf) {
   if (rel.alliances) history.push(plural(rel.alliances, "alliance"));
   for (const [id, n] of Object.entries(rel.betrayals)) history.push(`${nameOf(id)} betrayed the treaty${n > 1 ? ` ${n} times` : ""}`);
   if (rel.routes) history.push(plural(rel.routes, "trade route"));
-  return { status, history };
+  // the war now open, as the events name it ("War of the Broken Oath, to punish a broken oath")
+  const war = rel.at_war && rel.war_name ? [rel.war_name, rel.war_cause].filter(Boolean).join(", ") : null;
+  return { status, history, war };
+}
+
+/**
+ * One war of a people's, from `GET .../details` `wars`, as a card: a title (the war's name, or
+ * "War with X" when the events give none), a status (`ongoing`, `won`, `lost`, `stalemate`, `ended`) and
+ * plain-language lines. `selfId` is the people whose page it is; `regionName` names a region number.
+ */
+export function describeWar(war, selfId, nameOf, regionName = (r) => `region ${r}`) {
+  const other = nameOf(war.against);
+  const mine = war.aggressor === selfId;
+  const lines = [];
+  if (war.civil_war) lines.push(mine ? `Rebelled against ${other}` : `Faced a rebellion by ${other}`);
+  else if (war.intervention) lines.push(`Joined the war against ${other}`);
+  else lines.push(mine ? `Declared war on ${other}` : `${other} declared war`);
+  if (war.cause_text) lines.push(war.cause_text.charAt(0).toUpperCase() + war.cause_text.slice(1));
+  const began = war.started === null || war.started === undefined ? "an earlier time" : formatYear(war.started);
+  lines.push(war.ended === null || war.ended === undefined ? `${began} to the present` : `${began} to ${formatYear(war.ended)}`);
+  let status = "ongoing";
+  if (war.outcome === "extinction") {
+    status = "ended";
+    lines.push(war.ended_by === selfId ? "Ended with the fall of this people" : `Ended when ${nameOf(war.ended_by)} fell`);
+  } else if (war.outcome) {
+    if (war.outcome === "stalemate" || !war.winner) { status = "stalemate"; lines.push("Ended in a stalemate"); }
+    else {
+      status = war.winner === selfId ? "won" : "lost";
+      const land = war.regions_taken ? `, ${status === "won" ? "taking" : "losing"} ${war.regions_taken} region${war.regions_taken === 1 ? "" : "s"}` : "";
+      lines.push(`${status === "won" ? "Victory" : "Defeat"}${land}`);
+    }
+  }
+  if (war.battle && typeof war.battle.name === "string" && war.battle.name) {
+    const name = war.battle.name.charAt(0).toUpperCase() + war.battle.name.slice(1);
+    lines.push(`${name}${Number.isInteger(war.battle.region) ? ` (${regionName(war.battle.region)})` : ""} decided it`);
+  }
+  return { title: war.name || `War with ${other}`, status, lines };
 }

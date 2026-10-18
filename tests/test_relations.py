@@ -142,3 +142,34 @@ def test_key_events_keep_turning_points_and_drop_routine_ones() -> None:
     )
     kinds = [(e.kind, e.time) for e in key_events(tuple(events), "a")]
     assert kinds == [(K.FOUNDING, 0.0), (K.ALLIANCE, 2), (K.TREATY_BROKEN, 4), (K.DISASTER, 7)]
+
+
+def test_the_open_wars_name_and_cause_are_reported_until_it_ends() -> None:
+    declared = make_event(
+        K.WAR_DECLARED, ("a", "b"), time=2, war_name="War of Tests", cause="grudge"
+    )
+    events, state = run(*founded(), declared)
+    (rel,) = relations(events, state)
+    assert rel.at_war
+    assert rel.war_name == "War of Tests"
+    assert rel.war_cause == "grudge"
+    ended = make_event_with(
+        K.WAR_ENDED, ("a", "b"), 5.0, {"outcome": "stalemate", "winner": None, "loser": None}
+    )
+    events, state = run(*founded(), declared, ended)
+    (rel,) = relations(events, state)
+    assert not rel.at_war
+    assert rel.war_name is None
+    assert rel.war_cause is None
+
+
+def test_a_war_without_lore_has_no_name() -> None:
+    events, state = run(*founded(), make_event(K.WAR_DECLARED, ("a", "b"), time=2))
+    (rel,) = relations(events, state)
+    assert rel.at_war
+    assert rel.war_name is None
+
+
+def test_wars_are_key_events() -> None:
+    events, _ = run(*founded(), make_event(K.WAR_DECLARED, ("a", "b"), time=2))
+    assert [e.kind for e in key_events(tuple(events), "b")] == [K.FOUNDING, K.WAR_DECLARED]

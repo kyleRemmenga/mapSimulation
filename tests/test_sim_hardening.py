@@ -53,7 +53,32 @@ def reference_run() -> SimResult:
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "61a4a1ae18dc0dca192c07e787a36761ae7c3da933e9a61c3ca70df4c964009f"
+GOLDEN = "86e107de00c4731dbd94abf4e1980ea66a25d13d457a40149ee455c8256d1f52"
+
+
+LORE_KEYS = frozenset({"war_name", "cause", "battle"})
+# The digest of the reference run's decisions: the history with all lore (names, causes, battles,
+# and the text that mentions them) stripped. It was taken before lore existed and must never
+# change because of it: lore has its own random stream and decides nothing.
+DECISIONS = "7b5fd3941e6e2714884341c4770904927a3b809f0e25ba12a918da171169b861"
+
+
+def decisions_digest(events: tuple[Event, ...]) -> str:
+    rows = [
+        [
+            e.kind.value,
+            e.time,
+            list(e.actors),
+            e.region,
+            {k: v for k, v in e.payload.items() if k not in LORE_KEYS},
+        ]
+        for e in events
+    ]
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+
+
+def test_lore_never_changes_the_simulations_decisions() -> None:
+    assert decisions_digest(reference_run().events) == DECISIONS
 
 
 def test_reference_history_is_pinned() -> None:

@@ -644,8 +644,31 @@ def test_people_details_hold_highlights_and_relations(client: TestClient) -> Non
     assert all(e["rendered"] for e in body["key_events"])
     early = client.get(f"/api/projects/aldoria/peoples/{people}/details?time=-1000000").json()
     assert early["key_events"] == []
+    assert early["wars"] == []
     assert client.get("/api/projects/aldoria/peoples/nobody/details").status_code == 404
     assert client.get(f"/api/projects/aldoria/peoples/{people}/details?time=nan").status_code == 422
+
+
+def test_people_details_document_each_war_with_its_name_cause_and_result(
+    client: TestClient,
+) -> None:
+    simulated(client, peoples=10)
+    events = client.get("/api/projects/aldoria/events?limit=1000&kind=war_declared").json()[
+        "events"
+    ]
+    assert events, "the sample world should have wars"
+    war = events[0]
+    fighter = war["actors"][0]
+    body = client.get(f"/api/projects/aldoria/peoples/{fighter}/details").json()
+    mine = next(w for w in body["wars"] if w["event"] == war["id"])
+    assert mine["name"] == war["payload"]["war_name"]
+    assert mine["cause_text"]
+    assert mine["against"] == war["actors"][1]
+    assert mine["started"] == war["time"]
+    assert mine["ended"] is None or mine["ended"] >= mine["started"]
+    assert [w["started"] for w in body["wars"]] == sorted(w["started"] for w in body["wars"])
+    rel = [r for r in body["relations"] if r["at_war"] and r["war_name"]]
+    assert all(r["war_cause"] for r in rel)
 
 
 def _claimed(state: dict[str, Any]) -> int:

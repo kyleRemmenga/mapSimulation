@@ -321,9 +321,12 @@ def _change(
         from_time,
         project.config.end_year,
         random.Random(key + ":disasters"),
+        lore_rng=random.Random(key + ":lore"),
     )
     reserved = all_ids(project) | {e.id for e in forced}
-    result = engine.resume(state, from_time=from_time, reserved_ids=reserved, forced=forced)
+    result = engine.resume(
+        state, from_time=from_time, reserved_ids=reserved, forced=forced, past=past
+    )
     events = [*past, *result.events]
     if add is not None:
         for warning in _warnings(result.events):

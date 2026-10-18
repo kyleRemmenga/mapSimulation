@@ -37,6 +37,11 @@ usage is in `README.md`.
   (wars and winners, alliances, betrayals, routes) with current standing taken from the replayed state;
   `GET /relations`, `GET /peoples/{id}/details` (key events via `history.key_events`), a Relations tab and a
   Details page opened by clicking a people's name.
+- War lore (branch `feature/war-lore`): every war has a name and a cause (betrayal, grudge, sea rivalry,
+  glory, conquest, border, ally call, secession) and decisive wars a named battle; stored in event payloads
+  (`war_name`, `cause`, `battle`) and drawn from a separate lore RNG stream (`{seed}:lore`) so decisions never
+  change (`tests/test_sim_hardening.py::DECISIONS` pins that). The Details page has a Wars section. Next: rulers
+  and commanders (see the plan in the session notes: a `succession` event kind).
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify

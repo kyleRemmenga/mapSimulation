@@ -47,6 +47,10 @@ collapse   actors=(parent, child, child, ...) (two or more children), payload.ch
 note       ignored
 ========== ============================================================================
 
+Lore (never read by the rules, always optional): ``payload.war_name`` / ``cause`` on war_declared
+and on a civil-war split name the war and say why it began (kept as ``War.name``); war_ended may
+repeat ``war_name`` and carry ``battle`` {name, region}. See ``mapsimulation.lore``.
+
 Other kinds raise ``InvalidEventError`` until the simulation supports them. A child people
 exists only in its event's payload: the state keeps its definition in ``extra_peoples``.
 Coordinates and regions come from ``mapsimulation.regions``.
@@ -59,6 +63,7 @@ from dataclasses import dataclass, field
 
 from pydantic import JsonValue
 
+from mapsimulation.lore import clean_name
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
 from mapsimulation.regions import RegionMap
@@ -132,6 +137,7 @@ class War:
     aggressor: str
     defender: str
     started: float
+    name: str | None = None  # lore carried by the declaring event; never affects the rules
 
 
 class WorldState:
@@ -325,7 +331,7 @@ class WorldState:
         if principal is not None and (not isinstance(principal, str) or not self.knows(principal)):
             msg = f"event {e.id}: on_behalf_of must be a known people"
             raise InvalidEventError(msg)
-        self.wars[key] = War(aggressor=a, defender=d, started=e.time)
+        self.wars[key] = War(aggressor=a, defender=d, started=e.time, name=_war_name(e))
 
     def _alliance(self, e: Event) -> None:
         a, b = self._actors(e, 2)
@@ -537,7 +543,7 @@ class WorldState:
         self._commit(parent, e.time)
         self._spawn(parent, child, regions, share, e.time)
         if cause == "civil_war":
-            self.wars[pair_key(child.id, parent)] = War(child.id, parent, e.time)
+            self.wars[pair_key(child.id, parent)] = War(child.id, parent, e.time, _war_name(e))
 
     def _collapse(self, e: Event) -> None:
         if not 3 <= len(e.actors) <= MAX_SUCCESSORS + 1:
@@ -699,6 +705,11 @@ class WorldState:
         self._commit(pid, time)
         self.owner[region] = None
         self.regions_of[pid].discard(region)
+
+
+def _war_name(e: Event) -> str | None:
+    """The war's name from the event's lore, if it is a sensible one (lore is optional)."""
+    return clean_name(e.payload.get("war_name"))
 
 
 def _number(value: JsonValue | None, e: Event, name: str) -> float:

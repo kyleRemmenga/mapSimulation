@@ -1057,3 +1057,17 @@ def test_a_pinned_settlement_into_new_ruins_is_skipped_with_a_warning_then_retri
     assert retried.warnings == ()
     assert settle.id in ids(retried.project)
     assert_consistent(retried.project)
+
+
+def test_wars_keep_distinct_names_across_a_reroll() -> None:
+    p = busy()
+    cut = p.config.end_year / 3
+    names: list[str] = []
+    for event in reroll(p, cut).project.events:
+        opens = event.kind == K.WAR_DECLARED and not event.payload.get("intervention")
+        civil = event.kind == K.SPLIT and event.payload.get("cause") == "civil_war"
+        name = event.payload.get("war_name")
+        if (opens or civil) and isinstance(name, str):
+            names.append(name)
+    assert len(names) >= 3
+    assert len(set(names)) == len(names)
