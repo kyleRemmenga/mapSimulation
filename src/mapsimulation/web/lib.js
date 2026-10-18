@@ -91,6 +91,7 @@ export const EVENT_CATEGORIES = [
   { id: "military", label: "Military", kinds: ["war_declared", "war_ended"] },
   { id: "diplomacy", label: "Diplomacy", kinds: ["alliance", "treaty_broken", "trade"] },
   { id: "politics", label: "Upheaval", kinds: ["split", "collapse"] },
+  { id: "rulers", label: "Rulers", kinds: ["succession"] },
   { id: "disasters", label: "Disasters", kinds: ["disaster", "extinction"] },
   { id: "notes", label: "Notes", kinds: ["note"] },
 ];
@@ -222,9 +223,29 @@ export function describeWar(war, selfId, nameOf, regionName = (r) => `region ${r
       lines.push(`${status === "won" ? "Victory" : "Defeat"}${land}`);
     }
   }
+  if (war.commander && typeof war.commander.name === "string" && war.commander.name && status !== "ongoing") {
+    if (status === "won") lines.push(`Led by ${war.commander.name}${war.commander.ruler ? " (its ruler)" : ""}`);
+    else if (status === "lost") lines.push(`Beaten by an army under ${war.commander.name}`);
+  }
   if (war.battle && typeof war.battle.name === "string" && war.battle.name) {
     const name = war.battle.name.charAt(0).toUpperCase() + war.battle.name.slice(1);
     lines.push(`${name}${Number.isInteger(war.battle.region) ? ` (${regionName(war.battle.region)})` : ""} decided it`);
   }
   return { title: war.name || `War with ${other}`, status, lines };
+}
+
+const REIGN_NOTES = {
+  founding: "First ruler",
+  heir: "Came to power as heir",
+  usurpation: "Seized power",
+  secession: "Led the breakaway",
+};
+
+/**
+ * One reign from `GET .../details` `rulers`: `title` ("Doric II the Bold"), `span` ("Year 12 to
+ * Year 40", or "... to the present") and `note` (how they came to power; "" when unknown).
+ */
+export function describeRuler(ruler) {
+  const to = ruler.end === null || ruler.end === undefined ? "the present" : formatYear(ruler.end);
+  return { title: ruler.title, span: `${formatYear(ruler.start)} to ${to}`, note: REIGN_NOTES[ruler.reason] ?? "" };
 }

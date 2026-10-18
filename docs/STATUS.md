@@ -40,8 +40,10 @@ usage is in `README.md`.
 - War lore (branch `feature/war-lore`): every war has a name and a cause (betrayal, grudge, sea rivalry,
   glory, conquest, border, ally call, secession) and decisive wars a named battle; stored in event payloads
   (`war_name`, `cause`, `battle`) and drawn from a separate lore RNG stream (`{seed}:lore`) so decisions never
-  change (`tests/test_sim_hardening.py::DECISIONS` pins that). The Details page has a Wars section. Next: rulers
-  and commanders (see the plan in the session notes: a `succession` event kind).
+  change (`tests/test_sim_hardening.py::DECISIONS` pins that). The Details page has a Wars section. Rulers and
+  commanders (`succession` event kind): each people has a line of named rulers (regnal numbers, epithets from
+  its traits, a name palette per people); decisive wars name who led the victor. Details page shows the sitting
+  ruler, the rulers list and each war's commander.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify

@@ -44,6 +44,9 @@ collapse   actors=(parent, child, child, ...) (two or more children), payload.ch
            (same order as the actors) of {child (a People), regions, population_share}; regions
            are disjoint and the shares sum to at most 1. What the children do not take stays
            with the parent; a parent left with no regions dies out (like an extinction).
+succession actors=(people,), alive; payload.figure {id, name, number?, epithet?} (the new ruler)
+           and payload.reason (one of lore.SUCCESSION_REASONS). Replaces the people's ruler;
+           the rules never read it (rulers are lore), and an extinction clears it.
 note       ignored
 ========== ============================================================================
 
@@ -63,7 +66,7 @@ from dataclasses import dataclass, field
 
 from pydantic import JsonValue
 
-from mapsimulation.lore import clean_name
+from mapsimulation.lore import SUCCESSION_REASONS, clean_name
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
 from mapsimulation.regions import RegionMap
@@ -88,6 +91,7 @@ MAX_POPULATION = 1e12
 DISASTER_TYPES = (
     "flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor",
 )  # fmt: skip
+_FIGURE_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 OUTCOMES = ("attacker_victory", "defender_victory", "stalemate")
 SPLIT_CAUSES = ("secession", "civil_war")
 MAX_TOTAL_PEOPLES = 1_000  # peoples one history may hold (the DM's plus those born in it)
@@ -140,6 +144,17 @@ class War:
     name: str | None = None  # lore carried by the declaring event; never affects the rules
 
 
+@dataclass(frozen=True)
+class Ruler:
+    """A people's current ruler, as its last ``succession`` event named them."""
+
+    id: str
+    name: str
+    number: int
+    epithet: str | None
+    since: float
+
+
 class WorldState:
     def __init__(self, ctx: SimContext, start: float) -> None:
         self.ctx = ctx
@@ -154,6 +169,7 @@ class WorldState:
         self.last_treaty_end: dict[frozenset[str], float] = {}
         self.ruined_until: dict[int, float] = {}  # region -> year it recovers from a disaster
         self.extra_peoples: dict[str, People] = {}  # peoples born in the history (splits)
+        self.rulers: dict[str, Ruler] = {}  # living peoples' current rulers (lore only)
 
     # ---- queries -----------------------------------------------------------------------
 
@@ -237,6 +253,7 @@ class WorldState:
         clone.last_treaty_end = dict(self.last_treaty_end)
         clone.ruined_until = dict(self.ruined_until)
         clone.extra_peoples = dict(self.extra_peoples)
+        clone.rulers = dict(self.rulers)
         return clone
 
     # ---- reducer -----------------------------------------------------------------------
@@ -257,6 +274,7 @@ class WorldState:
             EventKind.EXTINCTION: self._extinction,
             EventKind.SPLIT: self._split,
             EventKind.COLLAPSE: self._collapse,
+            EventKind.SUCCESSION: self._succession,
             EventKind.NOTE: self._note,
         }.get(event.kind)
         if handler is None:
@@ -504,6 +522,37 @@ class WorldState:
         del self.wars[key]
         self.last_war_end[key] = e.time
 
+    def _succession(self, e: Event) -> None:
+        (pid,) = self._actors(e, 1)
+        self._require_alive(pid, e)
+        if e.payload.get("reason") not in SUCCESSION_REASONS:
+            msg = f"event {e.id}: reason must be one of {SUCCESSION_REASONS}"
+            raise InvalidEventError(msg)
+        figure = e.payload.get("figure")
+        if not isinstance(figure, dict):
+            msg = f"event {e.id}: a succession needs a figure"
+            raise InvalidEventError(msg)
+        ident, name, number, epithet = (
+            figure.get("id"),
+            clean_name(figure.get("name")),
+            figure.get("number", 1),
+            figure.get("epithet"),
+        )
+        if not (isinstance(ident, str) and _FIGURE_ID.fullmatch(ident)):
+            msg = f"event {e.id}: the figure needs an id of letters, digits, - or _"
+            raise InvalidEventError(msg)
+        if name is None:
+            msg = f"event {e.id}: the figure needs a name"
+            raise InvalidEventError(msg)
+        if not (isinstance(number, int) and not isinstance(number, bool) and 1 <= number <= 999):
+            msg = f"event {e.id}: the figure's number must be a whole number from 1 to 999"
+            raise InvalidEventError(msg)
+        kept = clean_name(epithet)
+        if epithet is not None and kept is None:
+            msg = f"event {e.id}: the figure's epithet must be short text"
+            raise InvalidEventError(msg)
+        self.rulers[pid] = Ruler(ident, name, number, kept, e.time)
+
     def _extinction(self, e: Event) -> None:
         (pid,) = self._actors(e, 1)
         self._require_alive(pid, e)
@@ -514,6 +563,7 @@ class WorldState:
         for region in sorted(self.regions_of.get(pid, ())):
             self._release(region, time)
         state = self.peoples[pid]
+        self.rulers.pop(pid, None)
         state.alive = False
         state.population = 0.0
         state.as_of = time

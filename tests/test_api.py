@@ -2,6 +2,7 @@
 
 import threading
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -711,3 +712,23 @@ def test_export_is_markdown_with_a_chronicle_and_a_section_per_people(client: Te
 def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
     make(client)
     assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text
+
+
+def test_people_details_list_the_line_of_rulers_and_each_wars_commander(
+    client: TestClient,
+) -> None:
+    simulated(client, peoples=10)
+    wars = client.get("/api/projects/aldoria/events?limit=1000&kind=war_ended").json()["events"]
+    won = next(e for e in wars if e["payload"].get("winner"))
+    winner = won["payload"]["winner"]
+    body = client.get(f"/api/projects/aldoria/peoples/{winner}/details").json()
+    rulers = body["rulers"]
+    assert rulers
+    assert rulers[0]["reason"] in ("founding", "secession")
+    assert [r["start"] for r in rulers] == sorted(r["start"] for r in rulers)
+    assert all(a["end"] == b["start"] for a, b in pairwise(rulers))
+    assert all(r["title"] for r in rulers)
+    record = next(w for w in body["wars"] if w.get("end_event") == won["id"])
+    assert record["commander"]["name"] == won["payload"]["commander"]["name"]
+    early = client.get(f"/api/projects/aldoria/peoples/{winner}/details?time=-1000000").json()
+    assert early["rulers"] == []

@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeRelation, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
+  decodeRle, describeRelation, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -770,6 +770,15 @@ async function showPeopleDetails(id) {
   renderDetails();
 }
 
+function rulerRow(ruler) {
+  const { title, span, note } = describeRuler(ruler);
+  return h("div", { className: "relation" },
+    h("strong", {}, title),
+    h("span", { className: "stats" }, span),
+    note ? h("span", { className: "stats" }, note) : null,
+  );
+}
+
 function warCard(war) {
   const names = peopleById();
   const regionName = (r) => S.regions?.regions[r]?.name ?? `region ${r}`;
@@ -801,6 +810,9 @@ function renderDetails() {
     panel.replaceChildren(...head, h("p", { className: "muted" }, "Loading…"));
     return;
   }
+  const rulers = S.detail.rulers ?? [];
+  const reigning = rulers.find((r) => r.end === null || r.end === undefined);
+  if (reigning) head.splice(2, 0, h("p", {}, `Ruled by ${reigning.title} since ${formatYear(reigning.start)}.`));
   const described = S.detail.relations.map((rel) => {
     const other = rel.a === people.id ? rel.b : rel.a;
     return { rel, other, ...describeRelation(rel, nameOf) };
@@ -818,6 +830,10 @@ function renderDetails() {
     h("h3", {}, "Relationships now"),
     ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
     past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
+    h("h3", {}, "Rulers"),
+    ...(rulers.length
+      ? [h("details", { open: rulers.length <= 3 }, h("summary", {}, `${rulers.length} ruler${rulers.length === 1 ? "" : "s"}, newest first`), ...[...rulers].reverse().map(rulerRow))]
+      : [h("p", { className: "muted" }, "No rulers are recorded.")]),
     h("h3", {}, "Wars"),
     ...(S.detail.wars.length ? S.detail.wars.map(warCard) : [h("p", { className: "muted" }, "No wars yet.")]),
     h("h3", {}, "Key events"),

@@ -120,6 +120,7 @@ class EventKind(StrEnum):
     COLLAPSE = "collapse"  # a great people shatters into successor peoples
     SPLIT = "split"  # a province breaks away (secession, or a rebel faction in a civil war)
     EXTINCTION = "extinction"
+    SUCCESSION = "succession"  # a new ruler takes charge of a people (lore: decides nothing)
     NOTE = "note"  # free-form DM entry
 
 

@@ -113,7 +113,7 @@ _DISASTER_PHRASES = {
     "blizzard": "blizzard buries",
     "plague": "plague breaks out in",
 }
-MAX_STEPS = 500_000  # scheduled occurrences one run may process (a typical 1,000-year world: ~3k)
+MAX_STEPS = 500_000  # scheduled occurrences one run may process (a typical 1,000-year world: ~4k)
 DEFAULT_TIME_BUDGET = 30.0  # seconds one run may take before it is refused
 _MAX_ALLIES = 3  # no people holds more alliances than this, which keeps blocs from swallowing all
 _SEA_SETTLER_BASE = (
@@ -122,6 +122,10 @@ _SEA_SETTLER_BASE = (
 # Trait scales: a middling people (every trait 0.5) behaves like the old three-trait average.
 _WAR_SCALE = 0.5  # belligerence -> share of SimParams.war_chance
 _BETRAYAL_SCALE = 0.5  # (1 - honor) -> share of SimParams.betrayal_chance
+# Lore constants (rulers and commanders); they shape the story only, never a decision.
+_REIGN = (20.0, 60.0)  # years a ruler reigns
+_USURPATION = 0.25  # chance a succession is a usurpation, times (1 - honor)
+_RULER_LEADS = 0.6  # chance a victorious people's ruler led its army in person
 # Splitting (SimParams has the main knobs): fraction of a split's regions, who breaks away how.
 _MIN_SPLIT_REGIONS = 3  # a people needs at least this many regions to fracture
 _SECESSION_SHARE = (0.15, 0.30)  # of its regions a seceding province takes
@@ -139,7 +143,7 @@ _STALEMATE_CASUALTIES = (0.05, 0.2)
 class _Scheduled:
     time: float
     seq: int
-    kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced"] = field(
+    kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced", "reign"] = field(
         compare=False
     )
     people: str = field(compare=False, default="")
@@ -206,6 +210,10 @@ class _Engine:
         # Lore (names, causes, battles) has its own stream, so it can never shift a decision. The
         # default is fixed rather than drawn from ``rng`` for the same reason.
         self.lrng = lore_rng or random.Random("lore")
+        self.figure_names: dict[
+            str, dict[str, int]
+        ] = {}  # people -> ruler names used -> highest no.
+        self.figure_ids: set[str] = set()  # ids of rulers already named (also those of a kept past)
         self.war_names: set[str] = set()  # names taken so far (also those of a kept past)
         self.past: tuple[Event, ...] = ()  # events before the cut when resuming (for war causes)
         self.end = end
@@ -281,6 +289,7 @@ class _Engine:
             self._push(event.time, "forced", event=event)
             self._reserve(event, add=True)
             self.reserved_peoples.extend(children_of(event))
+            self._take_war_name(event)  # (pinned figures and war names are taken before they fire)
         for pid in state.living():
             self._schedule_action(pid, from_time)
         # (a regenerated ending is not scheduled where a pinned one is waiting: it could fire first)
@@ -298,6 +307,15 @@ class _Engine:
             if key not in self.pending["trade_end"]:
                 span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
                 self._push(from_time + span, "trade_lapse", war=key, war_started=state.trade[key])
+        sitting = {pid: state.rulers[pid] for pid in sorted(state.rulers)}
+        for pid in sorted(state.living()):  # (a project from before rulers, or a DM-added people)
+            if pid not in sitting:
+                self._crown(pid, from_time, "heir")  # (it schedules its own reign)
+        for pid, ruler in sitting.items():  # sitting rulers' reigns end some time after the cut
+            end = max(
+                ruler.since + self.lrng.uniform(*_REIGN), from_time + self.lrng.uniform(1.0, 10.0)
+            )
+            self._push(end, "reign", people=pid, war_started=ruler.since)
         self._schedule_disaster(from_time)
         self._loop()
         return SimResult(tuple(self.events), self.state)
@@ -330,6 +348,8 @@ class _Engine:
                 self._trade_lapse(item)
             elif item.kind == "disaster":
                 self._natural_disaster(item.time)
+            elif item.kind == "reign":
+                self._reign(item)
             elif item.kind == "forced":
                 assert item.event is not None  # noqa: S101
                 self._apply_forced(item.event)
@@ -361,8 +381,87 @@ class _Engine:
         if bucket is not None:
             (bucket.add if add else bucket.discard)(key)
 
+    def _crown(self, pid: str, time: float, reason: str) -> None:
+        """A new ruler takes charge of ``pid`` (lore: draws only from the lore stream)."""
+        if not self.state.is_alive(pid):
+            return
+        people = self.state.person(pid)
+        name, number = lore.figure_name(self.lrng, pid, self.figure_names.setdefault(pid, {}))
+        figure: dict[str, JsonValue] = {
+            "id": self._next_figure_id(),
+            "name": name,
+            "epithet": lore.epithet_for(self.lrng, people),
+        }
+        if number > 1:
+            figure["number"] = number
+        title = lore.figure_title(figure)
+        before = self.state.rulers.get(pid)
+        was = (
+            lore.figure_title(
+                {"name": before.name, "number": before.number, "epithet": before.epithet}
+            )
+            if before
+            else ""
+        )
+        payload: dict[str, JsonValue] = {"figure": figure, "reason": reason}
+        if before:
+            payload["predecessor"] = before.id
+        if reason == "founding":
+            text = f"{title} is the first ruler of the {_p(pid)}."
+        elif reason == "secession":
+            text = f"{title} leads the breakaway {_p(pid)}."
+        elif reason == "usurpation" and was:
+            text = f"{title} seizes the rule of the {_p(pid)} from {was}."
+        elif was:
+            text = f"{title} succeeds {was} as ruler of the {_p(pid)}."
+        else:
+            text = f"{title} takes the rule of the {_p(pid)}."
+        self._emit(time, EventKind.SUCCESSION, (pid,), text, payload=payload)
+        self._push(time + self.lrng.uniform(*_REIGN), "reign", people=pid, war_started=time)
+
+    def _reign(self, item: _Scheduled) -> None:
+        """A reign ends: an heir (or, among the dishonourable, a usurper) takes over."""
+        ruler = self.state.rulers.get(item.people)
+        if ruler is None or ruler.since != item.war_started:
+            return  # the people died out, or a newer ruler (perhaps the DM's) replaced this one
+        honor = self.state.person(item.people).honor
+        usurped = self.lrng.random() < _USURPATION * (1.0 - honor)
+        self._crown(item.people, item.time, "usurpation" if usurped else "heir")
+
+    def _next_figure_id(self) -> str:
+        n = len(self.figure_ids)
+        while f"fig{n:05d}" in self.figure_ids:
+            n += 1
+        self.figure_ids.add(f"fig{n:05d}")
+        return f"fig{n:05d}"
+
+    def _commander(self, winner: str) -> dict[str, JsonValue]:
+        """Who led the victor's army: its ruler, or else a general of its own (lore)."""
+        ruler = self.state.rulers.get(winner)
+        if ruler is not None and self.lrng.random() < _RULER_LEADS:
+            title = lore.figure_title(
+                {"name": ruler.name, "number": ruler.number, "epithet": ruler.epithet}
+            )
+            return {"name": title, "ruler": True, "figure": ruler.id}
+        name, _ = lore.figure_name(self.lrng, winner, {})
+        epithet = lore.epithet_for(self.lrng, self.state.person(winner))
+        return {"name": f"{name} {epithet}", "ruler": False}
+
     def _take_war_name(self, event: Event) -> None:
-        """Remember the name a war-opening event carries, so no later war repeats it."""
+        """Remember the names a lore-carrying event uses, so none is given out twice.
+
+        A war-opening event's war name; a succession's figure id and name (with its number).
+        """
+        if event.kind == EventKind.SUCCESSION:
+            figure = event.payload.get("figure")
+            if isinstance(figure, dict):
+                ident, name, number = figure.get("id"), figure.get("name"), figure.get("number", 1)
+                if isinstance(ident, str):
+                    self.figure_ids.add(ident)
+                if isinstance(name, str) and isinstance(number, int) and event.actors:
+                    seen = self.figure_names.setdefault(event.actors[0], {})
+                    seen[name] = max(seen.get(name, 0), number)
+            return
         opens = (
             event.kind == EventKind.WAR_DECLARED and not event.payload.get("intervention")
         ) or (event.kind == EventKind.SPLIT and event.payload.get("cause") == "civil_war")
@@ -435,6 +534,11 @@ class _Engine:
         time = event.time
         if event.kind == EventKind.FOUNDING:
             self._schedule_action(event.actors[0], time)
+            self._crown(event.actors[0], time, "founding")
+        elif event.kind == EventKind.SUCCESSION:
+            self._push(
+                time + self.lrng.uniform(*_REIGN), "reign", people=event.actors[0], war_started=time
+            )
         elif event.kind == EventKind.WAR_DECLARED:
             duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
             key = pair_key(*event.actors)
@@ -455,6 +559,7 @@ class _Engine:
         elif event.kind in (EventKind.SPLIT, EventKind.COLLAPSE):
             for child in event.actors[1:]:
                 self._schedule_action(child, time)
+                self._crown(child, time, "secession")
             if event.kind == EventKind.SPLIT and event.payload.get("cause") == "civil_war":
                 key = pair_key(event.actors[0], event.actors[1])
                 if key not in self.pending["war_end"]:
@@ -513,11 +618,11 @@ class _Engine:
     def _push(
         self,
         time: float,
-        kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced"],
+        kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced", "reign"],
         *,
         people: str = "",
         war: frozenset[str] = frozenset(),
-        war_started: float = 0.0,
+        war_started: float = 0.0,  # (also a "reign" item's start: stale if the ruler changed since)
         event: Event | None = None,
     ) -> None:
         self.seq += 1
@@ -565,6 +670,7 @@ class _Engine:
             region=region,
             payload={"population": population},
         )
+        self._crown(pid, time, "founding")
 
     def _schedule_action(self, pid: str, now: float) -> None:
         people = self.state.person(pid)
@@ -703,6 +809,7 @@ class _Engine:
             payload=payload,
         )
         self._schedule_action(child.id, time)
+        self._crown(child.id, time, "secession")
         if civil_war:
             self._schedule_war_end(pair_key(child.id, pid), time)
         return True
@@ -744,6 +851,7 @@ class _Engine:
         )
         for child in children:
             self._schedule_action(child.id, time)
+            self._crown(child.id, time, "secession")
         return True
 
     def _breakaway(self, owned: list[int], count: int) -> list[int]:
@@ -1206,6 +1314,7 @@ class _Engine:
         loser: str | None = None
         taken: list[int] = []
         battle: dict[str, JsonValue] | None = None
+        commander: dict[str, JsonValue] | None = None
         if self.rng.random() < self.ctx.params.stalemate_chance:
             outcome = "stalemate"
             casualties = {
@@ -1228,7 +1337,10 @@ class _Engine:
             land = _taking(taken) or " but take no land"
             battle = self._battle(winner, loser, taken)
             where = f" at {battle['name']}" if battle else ""
-            text = f"The {_p(winner)} defeat the {_p(loser)}{where}{land}."
+            commander = self._commander(winner)
+            text = (
+                f"The {_p(winner)} defeat the {_p(loser)}{where} under {commander['name']}{land}."
+            )
         payload: dict[str, JsonValue] = {
             "outcome": outcome,
             "winner": winner,
@@ -1240,6 +1352,8 @@ class _Engine:
             payload["war_name"] = war.name
         if battle:
             payload["battle"] = battle
+        if commander:
+            payload["commander"] = commander
         self._emit(time, EventKind.WAR_ENDED, (a, d), text, payload=payload)
         for pid in (a, d):
             if self.state.is_alive(pid):

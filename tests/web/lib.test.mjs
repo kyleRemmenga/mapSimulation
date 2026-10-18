@@ -12,6 +12,7 @@ import {
   debounce,
   decodeRle,
   describeRelation,
+  describeRuler,
   describeWar,
   describeWarning,
   formatYear,
@@ -194,4 +195,23 @@ test("describeWar copes with missing lore, open wars, stalemates and civil wars"
   assert.equal(describeWar({ ...rebellion, aggressor: "p" }, "p", name).lines[0], "Rebelled against R");
   const unknownStart = describeWar({ started: null, ended: 3, against: "b", aggressor: "a", outcome: "stalemate" }, "a", name);
   assert.ok(unknownStart.lines.includes("an earlier time to Year 3"));
+});
+
+test("describeRuler gives a title, a span and how they came to power", () => {
+  const sitting = describeRuler({ title: "Doric II the Bold", start: 12, end: null, reason: "usurpation" });
+  assert.deepEqual(sitting, { title: "Doric II the Bold", span: "Year 12 to the present", note: "Seized power" });
+  assert.equal(describeRuler({ title: "X", start: -5, end: 3, reason: "founding" }).span, "5 BE to Year 3");
+  assert.equal(describeRuler({ title: "X", start: 1, end: 2, reason: "something new" }).note, "");
+  assert.equal(describeRuler({ title: "X", start: 1, reason: "secession" }).note, "Led the breakaway");
+});
+
+test("describeWar credits the victorious commander and names the one who beat you", () => {
+  const name = (id) => id.toUpperCase();
+  const war = { started: 1, ended: 3, against: "b", aggressor: "a", outcome: "attacker_victory", winner: "a", commander: { name: "Doric the Bold", ruler: true } };
+  assert.ok(describeWar(war, "a", name).lines.includes("Led by Doric the Bold (its ruler)"));
+  assert.ok(describeWar(war, "b", name).lines.includes("Beaten by an army under Doric the Bold"));
+  const general = describeWar({ ...war, commander: { name: "Aldis Ironhand", ruler: false } }, "a", name);
+  assert.ok(general.lines.includes("Led by Aldis Ironhand"));
+  const junk = describeWar({ ...war, commander: { name: 7 } }, "a", name);
+  assert.ok(!junk.lines.some((l) => l.startsWith("Led by")));
 });

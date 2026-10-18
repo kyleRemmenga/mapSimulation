@@ -285,3 +285,92 @@ def test_custom_params_change_capacity() -> None:
     small = make_ctx(peoples=(A,), params=SimParams(people_per_cell=1.0))
     big = make_ctx(peoples=(A,), params=SimParams(people_per_cell=100.0))
     assert big.capacity[0] == pytest.approx(100 * small.capacity[0])
+
+
+# ---- succession (lore: rulers) -------------------------------------------------------------
+
+
+def crown(pid: str = "a", time: float = 1.0, **figure: object) -> object:
+    fig = {"id": "f1", "name": "Doric", **figure}
+    return make_event_with(K.SUCCESSION, (pid,), time, {"figure": fig, "reason": "founding"})
+
+
+def test_a_succession_sets_the_current_ruler_and_a_later_one_replaces_it() -> None:
+    state = founded()
+    state.apply(crown(epithet="the Bold", number=2))  # type: ignore[arg-type]
+    ruler = state.rulers["a"]
+    assert (ruler.id, ruler.name, ruler.number, ruler.epithet, ruler.since) == (
+        "f1",
+        "Doric",
+        2,
+        "the Bold",
+        1.0,
+    )
+    state.apply(crown(time=5.0, id="f2", name="Edda"))  # type: ignore[arg-type]
+    assert state.rulers["a"].name == "Edda"
+    assert state.rulers["a"].number == 1
+    assert state.rulers["a"].epithet is None
+    assert "b" not in state.rulers
+
+
+def test_a_succession_changes_nothing_the_rules_read() -> None:
+    plain, crowned = founded(), founded()
+    crowned.apply(crown())  # type: ignore[arg-type]
+    assert crowned.owner == plain.owner
+    assert crowned.regions_of == plain.regions_of
+    assert crowned.wars == plain.wars
+    assert crowned.population_at("a", 50.0) == plain.population_at("a", 50.0)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"figure": None, "reason": "heir"},
+        {"figure": {"id": "f1", "name": "X"}, "reason": "coup"},
+        {"figure": {"id": "f1", "name": "X"}},
+        {"figure": {"id": "has space", "name": "X"}, "reason": "heir"},
+        {"figure": {"id": "x" * 41, "name": "X"}, "reason": "heir"},
+        {"figure": {"id": 5, "name": "X"}, "reason": "heir"},
+        {"figure": {"id": "f1", "name": ""}, "reason": "heir"},
+        {"figure": {"id": "f1", "name": "N" * 500}, "reason": "heir"},
+        {"figure": {"id": "f1", "name": "X", "number": 0}, "reason": "heir"},
+        {"figure": {"id": "f1", "name": "X", "number": True}, "reason": "heir"},
+        {"figure": {"id": "f1", "name": "X", "number": 1000}, "reason": "heir"},
+        {"figure": {"id": "f1", "name": "X", "epithet": 7}, "reason": "heir"},
+        {"figure": {"id": "f1", "name": "X", "epithet": "e" * 500}, "reason": "heir"},
+    ],
+)
+def test_a_malformed_succession_is_rejected_and_leaves_no_ruler(bad: dict[str, object]) -> None:
+    state = founded()
+    with pytest.raises(InvalidEventError):
+        state.apply(make_event_with(K.SUCCESSION, ("a",), 1.0, bad))
+    assert state.rulers == {}
+
+
+def test_only_a_living_people_can_have_a_ruler() -> None:
+    state = founded()
+    with pytest.raises(InvalidEventError, match="not a living people"):
+        state.apply(crown("zzz"))  # type: ignore[arg-type]
+    state.apply(crown())  # type: ignore[arg-type]
+    state.apply(make_event(K.EXTINCTION, ("a",), time=2.0))
+    assert "a" not in state.rulers
+    with pytest.raises(InvalidEventError):
+        state.apply(crown(time=3.0))  # type: ignore[arg-type]
+
+
+def test_a_succession_needs_exactly_one_people() -> None:
+    state = founded()
+    event = make_event_with(
+        K.SUCCESSION, ("a", "b"), 1.0, {"figure": {"id": "f", "name": "X"}, "reason": "heir"}
+    )
+    with pytest.raises(InvalidEventError):
+        state.apply(event)
+
+
+def test_the_ruler_survives_a_copy_without_sharing_it() -> None:
+    state = founded()
+    state.apply(crown())  # type: ignore[arg-type]
+    clone = state.copy()
+    clone.apply(crown(time=2.0, id="f2", name="Edda"))  # type: ignore[arg-type]
+    assert state.rulers["a"].name == "Doric"
+    assert clone.rulers["a"].name == "Edda"

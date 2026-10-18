@@ -1,6 +1,9 @@
 """War lore: causes, names, battles, and how they ride on events without deciding anything."""
 
 import random
+from itertools import pairwise
+
+from pydantic import JsonValue
 
 from mapsimulation import lore
 from mapsimulation.model import Event, EventKind, People
@@ -347,3 +350,271 @@ def test_a_resumed_run_remembers_the_names_and_the_past_it_continues() -> None:
     assert list(engine._recent())[-len(past) :] == list(reversed(past))  # pyright: ignore[reportPrivateUsage]
     engine.events.append(newer)
     assert next(iter(engine._recent())) is newer  # pyright: ignore[reportPrivateUsage]
+
+
+# ---- rulers: names and titles -----------------------------------------------------------------
+
+
+def test_roman_numerals() -> None:
+    assert [lore.roman(n) for n in (1, 4, 9, 14, 40, 90, 400, 1994, 3999)] == [
+        "I", "IV", "IX", "XIV", "XL", "XC", "CD", "MCMXCIV", "MMMCMXCIX",
+    ]  # fmt: skip
+    assert lore.roman(0) == "0"
+    assert lore.roman(4000) == "4000"
+
+
+def test_a_peoples_names_sound_like_it_and_not_like_others() -> None:
+    def names(pid: str) -> set[str]:
+        rng = random.Random(0)
+        taken: dict[str, int] = {}
+        return {lore.figure_name(rng, pid, taken)[0] for _ in range(200)}
+
+    a, b = names("aldoria"), names("brannock")
+    assert len(a) <= 4 * 3 * 4  # a small palette of sounds
+    assert a != b
+    assert names("aldoria") == a  # stable across calls (and runs: it is hashed, not hash())
+
+
+def test_a_repeated_name_gets_the_next_regnal_number() -> None:
+    rng = random.Random(3)
+    taken: dict[str, int] = {}
+    seen = [lore.figure_name(rng, "p", taken) for _ in range(300)]
+    for name, number in seen:
+        assert 1 <= number <= taken[name]
+    firsts = [n for n, k in seen if k == 1]
+    assert len(set(firsts)) == len(firsts)  # a name is "the first" only once
+    assert any(k > 1 for _, k in seen)
+
+
+def test_titles_carry_number_and_epithet_and_survive_junk() -> None:
+    assert lore.figure_title({"name": "Doric"}) == "Doric"
+    assert (
+        lore.figure_title({"name": "Doric", "number": 1, "epithet": "the Bold"}) == "Doric the Bold"
+    )
+    assert (
+        lore.figure_title({"name": "Doric", "number": 3, "epithet": "the Bold"})
+        == "Doric III the Bold"
+    )
+    assert lore.figure_title({"name": "Doric", "number": True}) == "Doric"
+    assert lore.figure_title({"name": "Doric", "epithet": 5}) == "Doric"
+    assert lore.figure_title({"name": 7}) == ""
+    assert lore.figure_title({}) == ""
+
+
+def test_epithets_lean_on_the_peoples_strongest_trait() -> None:
+    others = ("ambition", "seafaring", "sociability", "mercantilism", "honor", "cohesion")
+    quiet = dict.fromkeys(others, 0.1)
+    warlike = make_people("w", martial=1.0, belligerence=1.0, **quiet)
+    pool = {e for a in ("martial", "belligerence") for e in lore._EPITHETS[a]}  # pyright: ignore[reportPrivateUsage]
+    rng = random.Random(1)
+    picks = [lore.epithet_for(rng, warlike) for _ in range(300)]
+    assert sum(p in pool for p in picks) > 240
+
+
+def test_commanders_are_cleaned() -> None:
+    assert lore.clean_commander({"name": "X", "ruler": True, "figure": "f1"}) == {
+        "name": "X",
+        "ruler": True,
+        "figure": "f1",
+    }
+    assert lore.clean_commander({"name": "X", "ruler": "yes"}) == {"name": "X", "ruler": False}
+    assert lore.clean_commander({"name": 5}) is None
+    assert lore.clean_commander("x") is None
+    assert lore.clean_commander({"name": "X", "figure": 9}) == {"name": "X", "ruler": False}
+
+
+# ---- rulers: folding events -------------------------------------------------------------------
+
+
+def figure(e: Event) -> dict[str, JsonValue]:
+    fig = e.payload["figure"]
+    assert isinstance(fig, dict)
+    return fig
+
+
+def succession(pid: str, time: float, ident: str, name: str, reason: str = "heir") -> Event:
+    return make_event_with(
+        K.SUCCESSION, (pid,), time, {"figure": {"id": ident, "name": name}, "reason": reason}
+    )
+
+
+def test_rulers_of_lists_reigns_and_closes_each_when_the_next_begins() -> None:
+    events = [
+        succession("a", 0, "f1", "Doric", "founding"),
+        succession("b", 3, "f9", "Other"),
+        succession("a", 20, "f2", "Edda", "usurpation"),
+    ]
+    first, second = lore.rulers_of(events, "a")
+    assert (first["title"], first["start"], first["end"], first["reason"]) == (
+        "Doric",
+        0,
+        20,
+        "founding",
+    )
+    assert (second["title"], second["start"], second["end"]) == ("Edda", 20, None)
+    assert second["id"] == "f2"
+    assert len(lore.rulers_of(events, "b")) == 1
+    assert lore.rulers_of(events, "zzz") == []
+
+
+def test_a_reign_ends_with_the_people() -> None:
+    events = [
+        succession("a", 0, "f1", "Doric", "founding"),
+        make_event(K.EXTINCTION, ("a",), time=7),
+    ]
+    (only,) = lore.rulers_of(events, "a")
+    assert only["end"] == 7
+
+
+def test_rulers_of_skips_malformed_entries() -> None:
+    junk = [
+        make_event_with(K.SUCCESSION, ("a",), 1.0, {"figure": "nope", "reason": "heir"}),
+        make_event_with(K.SUCCESSION, ("a",), 2.0, {"figure": {"name": ""}, "reason": "heir"}),
+        make_event_with(
+            K.SUCCESSION, ("a",), 3.0, {"figure": {"id": 4, "name": "Ok"}, "reason": "??"}
+        ),
+    ]
+    (kept,) = lore.rulers_of(junk, "a")
+    assert kept["title"] == "Ok"
+    assert kept["id"] is None
+    assert kept["reason"] is None
+
+
+# ---- rulers: in a simulation ------------------------------------------------------------------
+
+
+def test_every_living_people_has_a_ruler_and_every_born_people_was_crowned_at_birth() -> None:
+    result = busy_run()
+    events = result.events
+    for pid, state in result.state.peoples.items():
+        assert (pid in result.state.rulers) == state.alive
+    births = {e.time: e.actors[1:] for e in events if e.kind in (K.SPLIT, K.COLLAPSE)}
+    assert births, "the busy run should see peoples born from splits"
+    crowned = {(e.time, e.actors[0]) for e in events if e.kind == K.SUCCESSION}
+    for time, children in births.items():
+        for child in children:
+            assert (time, child) in crowned
+
+
+def test_reigns_are_continuous_unique_and_within_bounds() -> None:
+    events = busy_run().events
+    successions = [e for e in events if e.kind == K.SUCCESSION]
+    assert len(successions) > 20
+    ids = [figure(e)["id"] for e in successions]
+    assert len(set(ids)) == len(ids)
+    by_people: dict[str, list[Event]] = {}
+    for e in successions:
+        by_people.setdefault(e.actors[0], []).append(e)
+    for line in by_people.values():
+        assert line[0].payload["reason"] in ("founding", "secession")
+        titles = [lore.figure_title(figure(e)) for e in line]
+        assert len(set(titles)) == len(titles)
+        for before, after in pairwise(line):
+            assert 20.0 <= after.time - before.time <= 60.0
+            assert after.payload["predecessor"] == figure(before)["id"]
+            assert after.payload["reason"] in ("heir", "usurpation")
+
+
+def test_a_ruler_dies_out_with_their_people_and_no_dead_people_is_crowned() -> None:
+    result = busy_run()
+    dead = {e.actors[0]: e.time for e in result.events if e.kind == K.EXTINCTION}
+    for e in result.events:
+        if e.kind == K.SUCCESSION and e.actors[0] in dead:
+            assert e.time <= dead[e.actors[0]]
+
+
+def test_victorious_commanders_are_named_and_rulers_match_the_throne() -> None:
+    events = busy_run().events
+    ends = [e for e in events if e.kind == K.WAR_ENDED and e.payload.get("winner")]
+    assert ends
+    led_by_ruler = 0
+    for e in ends:
+        commander = e.payload.get("commander")
+        assert isinstance(commander, dict)
+        assert isinstance(commander["name"], str)
+        assert commander["name"] in e.text
+        if commander["ruler"]:
+            led_by_ruler += 1
+            reigning = [
+                s
+                for s in events
+                if s.kind == K.SUCCESSION
+                and s.actors[0] == e.payload["winner"]
+                and s.time <= e.time
+            ][-1]
+            assert figure(reigning)["id"] == commander["figure"]
+    assert 0 < led_by_ruler < len(ends)  # some led by the ruler, some by generals
+    assert not any(
+        "commander" in e.payload
+        for e in events
+        if e.kind == K.WAR_ENDED and not e.payload.get("winner")
+    )
+
+
+def test_a_resumed_run_does_not_reuse_figure_ids_or_regnal_numbers() -> None:
+    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+
+    ctx = make_ctx(width=30, height=10, target=40, peoples=(people("a"), people("b")))
+    engine = _Engine(ctx, random.Random(1), 0.0, 10.0)
+    past = [
+        make_event_with(
+            K.SUCCESSION,
+            ("a",),
+            1.0,
+            {"figure": {"id": "fig00007", "name": "Doric", "number": 3}, "reason": "heir"},
+        ),
+    ]
+    engine.resume(WorldState(ctx, 0.0), from_time=5.0, reserved_ids=set(), forced=[], past=past)
+    assert "fig00007" in engine.figure_ids
+    assert engine.figure_names["a"]["Doric"] == 3
+    assert engine._next_figure_id() not in {"fig00007"}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_death_the_events_do_not_show_still_ends_reigns_and_wars() -> None:
+    reign = [succession("a", 0, "f1", "Doric", "founding")]
+    assert lore.rulers_of(reign, "a")[0]["end"] is None
+    assert lore.rulers_of(reign, "a", death=9.0)[0]["end"] == 9.0
+    events = [make_event(K.WAR_DECLARED, ("a", "b"), time=1, war_name="W")]
+    (open_war,) = lore.wars_of(events, "a")
+    assert open_war["ended"] is None
+    (record,) = lore.wars_of(events, "a", {"b": 6.0})
+    assert (record["ended"], record["outcome"], record["ended_by"]) == (6.0, "extinction", "b")
+    (mine,) = lore.wars_of(events, "b", {"b": 6.0, "a": 8.0})
+    assert mine["ended"] == 6.0  # whichever fell first ended it
+    (alive,) = lore.wars_of(events, "a", {"zzz": 1.0})
+    assert alive["ended"] is None
+
+
+def test_a_resumed_run_reserves_pinned_rulers_before_they_take_the_throne() -> None:
+    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+
+    ctx = make_ctx(width=30, height=10, target=40, peoples=(people("a"), people("b")))
+    engine = _Engine(ctx, random.Random(1), 0.0, 1.0)
+    pinned = make_event_with(
+        K.SUCCESSION,
+        ("a",),
+        900.0,  # far beyond the end of this run: it will be warned about, not applied
+        {"figure": {"id": "fig00042", "name": "Doric", "number": 2}, "reason": "heir"},
+    )
+    engine.resume(WorldState(ctx, 0.0), from_time=0.0, reserved_ids=set(), forced=[pinned], past=[])
+    assert "fig00042" in engine.figure_ids
+    assert engine.figure_names["a"]["Doric"] == 2
+
+
+def test_a_resumed_run_crowns_living_peoples_that_have_no_ruler() -> None:
+    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+
+    ctx = make_ctx(width=30, height=10, target=40, peoples=(people("a"), people("b")))
+    state = WorldState(ctx, 0.0)
+    for i, pid in enumerate("ab"):  # a history from before rulers existed
+        state.apply(make_event(K.FOUNDING, (pid,), region=i, population=500))
+    engine = _Engine(ctx, random.Random(1), 0.0, 200.0)
+    result = engine.resume(state, from_time=0.0, reserved_ids=set(), forced=[], past=[])
+    assert set(result.state.rulers) == {"a", "b"}
+    first = [e for e in result.events if e.kind == K.SUCCESSION and e.time == 0.0]
+    assert sorted(e.actors[0] for e in first) == ["a", "b"]
+    assert len({e.payload["figure"]["id"] for e in result.events if e.kind == K.SUCCESSION}) == len(  # type: ignore[index]
+        [e for e in result.events if e.kind == K.SUCCESSION]
+    )
+    for pid in "ab":  # and the reigns go on from there
+        assert len([e for e in result.events if e.kind == K.SUCCESSION and e.actors[0] == pid]) > 2

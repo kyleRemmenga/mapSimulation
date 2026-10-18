@@ -53,10 +53,10 @@ def reference_run() -> SimResult:
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "86e107de00c4731dbd94abf4e1980ea66a25d13d457a40149ee455c8256d1f52"
+GOLDEN = "6749458453cc810a12d8a0c921571517d2c0dc886db631be90f826341096e6cb"
 
 
-LORE_KEYS = frozenset({"war_name", "cause", "battle"})
+LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander"})
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never
 # change because of it: lore has its own random stream and decides nothing.
@@ -73,6 +73,7 @@ def decisions_digest(events: tuple[Event, ...]) -> str:
             {k: v for k, v in e.payload.items() if k not in LORE_KEYS},
         ]
         for e in events
+        if e.kind != K.SUCCESSION  # rulers are lore too
     ]
     return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
 
