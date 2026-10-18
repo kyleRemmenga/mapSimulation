@@ -11,6 +11,7 @@ import {
   cellAt,
   debounce,
   decodeRle,
+  describeRelation,
   describeWarning,
   formatYear,
   hexToRgb,
@@ -139,4 +140,16 @@ test("trait groups cover every axis once and readTraits reads them all", () => {
   const read = readTraits(data);
   assert.equal(Object.keys(read).length, TRAIT_KEYS.length);
   assert.equal(read[TRAIT_KEYS[3]], 0.3);
+});
+
+test("describeRelation ranks war over treaties over trade and tallies the history", () => {
+  const name = (id) => id.toUpperCase();
+  const base = { at_war: false, allied: false, trading: false, wars: 0, wins: {}, stalemates: 0, alliances: 0, betrayals: {}, routes: 0 };
+  assert.equal(describeRelation({ ...base, at_war: true, allied: true }, name).status, "At war");
+  assert.equal(describeRelation({ ...base, allied: true, trading: true }, name).status, "Allied, trading");
+  assert.equal(describeRelation({ ...base, trading: true }, name).status, "Trading");
+  assert.equal(describeRelation(base, name).status, "No standing ties");
+  assert.deepEqual(describeRelation(base, name).history, []);
+  const full = describeRelation({ ...base, wars: 3, wins: { a: 2 }, stalemates: 1, alliances: 1, betrayals: { b: 2 }, routes: 1 }, name);
+  assert.deepEqual(full.history, ["3 wars (A won 2, 1 stalemate)", "1 alliance", "B betrayed the treaty 2 times", "1 trade route"]);
 });

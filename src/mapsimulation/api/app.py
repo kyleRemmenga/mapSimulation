@@ -47,7 +47,13 @@ from mapsimulation.edit import (
     reroll,
     warnings_in,
 )
-from mapsimulation.history import export_markdown, people_log, render_events, touches_region
+from mapsimulation.history import (
+    export_markdown,
+    key_events,
+    people_log,
+    render_events,
+    touches_region,
+)
 from mapsimulation.mapgen import (
     DEFAULT_DIMENSION,
     MAX_DIMENSION,
@@ -67,8 +73,9 @@ from mapsimulation.model import (
     TerrainOverride,
 )
 from mapsimulation.project import EventNotFoundError, Project, ProjectError, short_error
+from mapsimulation.relations import Relation, relations
 from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
-from mapsimulation.sim.state import InvalidEventError, SimContext, replay
+from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, replay
 from mapsimulation.stamps import MAX_POINTS, MAX_SIZE, MIN_SIZE, StampError, StampKind, stamp_cells
 from mapsimulation.storage import MAX_MAP_BYTES
 from mapsimulation.traits import temperament
@@ -687,29 +694,50 @@ def create_app(
     def clear_history(slug: Slug) -> dict[str, Any]:
         return mutate(slug, lambda p: p.clear_history())
 
-    @router.get("/projects/{slug}/state")
-    def world_state(
-        slug: Slug, time: Annotated[float | None, Query(allow_inf_nan=False)] = None
-    ) -> dict[str, Any]:
-        """The world as it stood at ``time`` (default: the end): owners, populations, relations."""
-        project = store.load(slug)
+    def relation_view(r: Relation) -> dict[str, Any]:
+        return {
+            "a": r.a,
+            "b": r.b,
+            "at_war": r.at_war,
+            "allied": r.allied,
+            "trading": r.trading,
+            "wars": r.wars,
+            "wins": r.wins,
+            "stalemates": r.stalemates,
+            "alliances": r.alliances,
+            "betrayals": r.betrayals,
+            "routes": r.routes,
+            "first_contact": r.first_contact,
+            "last_contact": r.last_contact,
+            "events": r.event_ids,
+        }
+
+    def replayed_until(
+        project: Project, time: float | None
+    ) -> tuple[float, tuple[Event, ...], WorldState]:
+        """(time, events up to it, the world state then); the default time is the end."""
         at = project.config.end_year if time is None else time
         if not math.isfinite(at):
             msg = "time must be a finite number"
             raise ProjectError(msg)
+        chosen = tuple(e for e in project.ordered_events() if e.time <= at)
         try:
             with store.heavy():  # building the context and replaying costs real CPU
                 ctx = SimContext(
                     project.region_map(), {p.id: p for p in project.peoples}, project.config.sim
                 )
-                state = replay(
-                    ctx,
-                    [e for e in project.ordered_events() if e.time <= at],
-                    project.config.start_year,
-                )
+                state = replay(ctx, chosen, project.config.start_year)
         except InvalidEventError as exc:
             msg = f"the history does not replay cleanly: {exc}"
             raise ProjectError(msg) from exc
+        return at, chosen, state
+
+    @router.get("/projects/{slug}/state")
+    def world_state(
+        slug: Slug, time: Annotated[float | None, Query(allow_inf_nan=False)] = None
+    ) -> dict[str, Any]:
+        """The world as it stood at ``time`` (default: the end): owners, populations, relations."""
+        at, _, state = replayed_until(store.load(slug), time)
         peoples = {
             pid: {
                 "alive": s.alive,
@@ -733,6 +761,42 @@ def create_app(
             "alliances": pairs(state.alliances),
             "trade": pairs(state.trade),
             "ruined": {str(r): y for r, y in sorted(state.ruined_until.items()) if y > at},
+        }
+
+    @router.get("/projects/{slug}/relations")
+    def peoples_relations(
+        slug: Slug,
+        people: str | None = None,
+        time: Annotated[float | None, Query(allow_inf_nan=False)] = None,
+    ) -> dict[str, Any]:
+        """Who has dealt with whom up to ``time``: wars, treaties, betrayals and trade routes."""
+        project = store.load(slug)
+        if people is not None and people not in {p.id for p in project.all_peoples()}:
+            raise NotFoundError("people")
+        at, chosen, state = replayed_until(project, time)
+        return {
+            "time": at,
+            "relations": [relation_view(r) for r in relations(chosen, state, people)],
+        }
+
+    @router.get("/projects/{slug}/peoples/{people_id}/details")
+    def people_details(
+        slug: Slug,
+        people_id: str,
+        time: Annotated[float | None, Query(allow_inf_nan=False)] = None,
+    ) -> dict[str, Any]:
+        """A people's highlights and its relations as they stood at ``time`` (default: the end)."""
+        project = store.load(slug)
+        if people_id not in {p.id for p in project.all_peoples()}:
+            raise NotFoundError("people")
+        at, chosen, state = replayed_until(project, time)
+        highlights = key_events(chosen, people_id)
+        texts = render_events(project, highlights)
+        return {
+            "people": people_id,
+            "time": at,
+            "key_events": [event_view(e, t) for e, t in zip(highlights, texts, strict=True)],
+            "relations": [relation_view(r) for r in relations(chosen, state, people_id)],
         }
 
     @router.get("/projects/{slug}/events")

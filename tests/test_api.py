@@ -608,6 +608,46 @@ def test_world_state_rejects_non_finite_times_and_unknown_projects(client: TestC
     assert all(o is None for o in empty["owners"])
 
 
+def test_relations_summarise_dealings_and_agree_with_the_world_state(client: TestClient) -> None:
+    simulated(client)
+    body = client.get("/api/projects/aldoria/relations").json()
+    state = client.get("/api/projects/aldoria/state").json()
+    assert body["relations"]
+    wars = {frozenset((w["aggressor"], w["defender"])) for w in state["wars"]}
+    assert {frozenset((r["a"], r["b"])) for r in body["relations"] if r["at_war"]} == wars
+    allied = {frozenset(pair) for pair in state["alliances"]}
+    assert {frozenset((r["a"], r["b"])) for r in body["relations"] if r["allied"]} == allied
+    some = body["relations"][0]["a"]
+    mine = client.get(f"/api/projects/aldoria/relations?people={some}").json()["relations"]
+    assert mine
+    assert all(some in (r["a"], r["b"]) for r in mine)
+    early = client.get("/api/projects/aldoria/relations?time=-1000000").json()
+    assert early["relations"] == []
+
+
+def test_relations_reject_unknown_people_projects_and_bad_times(client: TestClient) -> None:
+    make(client)
+    assert client.get("/api/projects/aldoria/relations?people=nobody").status_code == 404
+    assert client.get("/api/projects/nope/relations").status_code == 404
+    assert client.get("/api/projects/aldoria/relations?time=nan").status_code == 422
+
+
+def test_people_details_hold_highlights_and_relations(client: TestClient) -> None:
+    simulated(client)
+    people = client.get("/api/projects/aldoria/relations").json()["relations"][0]["a"]
+    body = client.get(f"/api/projects/aldoria/peoples/{people}/details").json()
+    assert body["people"] == people
+    assert body["key_events"]
+    assert body["key_events"][0]["kind"] == "founding"
+    assert all(people in e["actors"] for e in body["key_events"])
+    assert all(people in (r["a"], r["b"]) for r in body["relations"])
+    assert all(e["rendered"] for e in body["key_events"])
+    early = client.get(f"/api/projects/aldoria/peoples/{people}/details?time=-1000000").json()
+    assert early["key_events"] == []
+    assert client.get("/api/projects/aldoria/peoples/nobody/details").status_code == 404
+    assert client.get(f"/api/projects/aldoria/peoples/{people}/details?time=nan").status_code == 422
+
+
 def _claimed(state: dict[str, Any]) -> int:
     return sum(o is not None for o in state["owners"])
 

@@ -145,3 +145,8 @@ label.inline input { width: auto; }
 .trait-row { display: grid; grid-template-columns: 7.5rem 1fr 2.2rem; gap: .5rem; align-items: center; }
 .trait-row label { margin: 0; font-size: .9rem; }
 .trait-value { font-variant-numeric: tabular-nums; font-size: .8rem; text-align: right; }
+
+button.link { background: none; border: 0; padding: 0; width: auto; font-weight: 600; color: inherit; text-align: left; text-decoration: underline dotted; cursor: pointer; }
+button.link:hover, button.link:focus-visible { text-decoration: underline; color: var(--accent); }
+.relation { display: grid; gap: .1rem; padding: .4rem 0; border-bottom: 1px solid var(--line); }
+.relation .stats { color: var(--muted); font-size: .85rem; }

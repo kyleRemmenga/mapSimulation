@@ -16,7 +16,7 @@ Open http://127.0.0.1:8000/ for the browser UI: upload a map, add peoples (or ra
 press **Simulate history**, drag the timeline, click regions to rename them, and edit any event
 from the **History** tab. Click a region to see everything that happened there, or press
 **History** on a people to see theirs; narrow either by Expansion, Military, Diplomacy, Upheaval, Disasters
-or Notes. Overextended peoples fracture: provinces secede, rebels start civil wars and great
+or Notes. Click a people's name for its **Details** page (key events and who it is at war, allied or trading with), or open the **Relations** tab for every pair's standing and history, both following the timeline. Overextended peoples fracture: provinces secede, rebels start civil wars and great
 realms shatter into successor peoples (listed under "Born in the history", where you can edit their name, colour and traits), so long runs
 keep several peoples instead of one empire. Each people has eight personality sliders, from
 belligerence and martial skill to cohesion (how large a realm it can hold together). No map handy? Choose **Generate one** when creating a project (continent, islands,
@@ -36,6 +36,8 @@ The UI is plain HTML/JS served by the same server (no build step).
 4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `start`, `end`),
    `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
+   `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
+   relationships and a people's highlights.
    Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
    kept, and any that can no longer happen come back as visible warnings).
 
