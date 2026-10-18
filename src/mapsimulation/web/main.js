@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
+  decodeRle, describeRelation, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -75,6 +75,8 @@ const S = {
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   log: { events: [], total: 0, people: "", categories: new Set() },
+  detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
+  relations: null, relationsPeople: "", // relations: rows for the Relations tab at S.time; null = not loaded
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
   generation: 0, // bumped whenever the project changes, so late responses about the old one are dropped
   logToken: 0, logMore: false,
@@ -140,6 +142,10 @@ async function loadProject(slug) {
   remember(slug);
   S.selected = null;
   S.story = null;
+  S.relations = null;
+  S.relationsPeople = "";
+  S.detailId = null;
+  S.detail = null;
   S.generation += 1;
   S.paint.clear();
   S.stamps = [];
@@ -178,6 +184,29 @@ async function loadRegions() {
 
 async function loadWorld() {
   S.world = await api(`/projects/${S.slug}/state?time=${S.time}`);
+  // (the open tab's own data follows the timeline; its failure must not break the world refresh)
+  if (!$("#panel-relations").hidden) guard(loadRelations);
+  if (!$("#panel-details").hidden) guard(loadDetails);
+}
+
+async function loadDetails() {
+  const id = S.detailId;
+  if (!id) return;
+  const { generation, time } = { generation: S.generation, time: S.time };
+  const body = await api(`/projects/${S.slug}/peoples/${encodeURIComponent(id)}/details?time=${time}`);
+  if (generation !== S.generation || id !== S.detailId || time !== S.time) return; // superseded in flight
+  S.detail = body;
+  renderDetails();
+}
+
+async function loadRelations() {
+  const { generation, time, relationsPeople: people } = { generation: S.generation, time: S.time, relationsPeople: S.relationsPeople };
+  const query = people ? `&people=${encodeURIComponent(people)}` : "";
+  const body = await api(`/projects/${S.slug}/relations?time=${time}${query}`);
+  // drop the answer if the project, the moment or the filter changed while it was in flight
+  if (generation !== S.generation || time !== S.time || people !== S.relationsPeople) return;
+  S.relations = body.relations;
+  renderRelations();
 }
 
 function configureTimeline() {
@@ -426,6 +455,8 @@ function selectTab(name) {
     tab.setAttribute("aria-selected", String(active));
     $(`#${tab.getAttribute("aria-controls")}`).hidden = !active;
   }
+  if (name === "relations" && S.summary) guard(loadRelations);
+  if (name === "details" && S.summary) guard(loadDetails);
 }
 
 function setupTabs() {
@@ -444,6 +475,8 @@ function renderAll() {
   renderPeoples();
   renderLogPanel();
   renderRegion();
+  renderRelations();
+  renderDetails();
   renderSettings();
   renderHint();
 }
@@ -521,7 +554,7 @@ function renderPeoples() {
     const status = !live ? "not yet founded" : live.alive ? `${Math.round(live.population).toLocaleString()} people · ${live.regions} regions` : "gone";
     const row = h("div", { className: "people" },
       h("span", { className: "swatch", style: `background:${p.color}` }),
-      h("strong", { className: live && !live.alive ? "dead" : "" }, p.name),
+      nameButton(p, live && !live.alive),
       h("span", {},
         h("button", { className: "small", type: "button", onclick: () => showPeopleHistory(p.id) }, "History"),
         " ",
@@ -542,7 +575,7 @@ function renderPeoples() {
     const status = live.alive ? `${Math.round(live.population).toLocaleString()} people · ${live.regions} regions` : "gone";
     return h("div", { className: "people" },
       h("span", { className: "swatch", style: `background:${p.color}` }),
-      h("strong", { className: live.alive ? "" : "dead" }, p.name),
+      nameButton(p, !live.alive),
       h("span", {},
         h("button", { className: "small", type: "button", onclick: () => showPeopleHistory(p.id) }, "History"),
         " ",
@@ -622,7 +655,7 @@ function editPeople(id) {
     h("h2", {}, "Edit people"),
     h("label", {}, "Name", name),
     h("label", {}, "Colour", color),
-    ...traits,
+    traits,
     ...(born ? [h("p", { className: "muted" }, "Born in the history: saving rewrites this people inside the split that created it and pins that split (with any siblings born in it), so re-simulating keeps it as a fixed fact.")] : []),
     h("div", { className: "buttons" },
       ...(born ? [] : [h("button", { type: "button", className: "danger", onclick: async () => {
@@ -722,6 +755,84 @@ function renderLogPanel() {
     ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
     more,
     addNote,
+  );
+}
+
+/** A people's name as a button that opens its Details tab. */
+function nameButton(p, gone = false) {
+  return h("button", { type: "button", className: `link${gone ? " dead" : ""}`, onclick: () => showPeopleDetails(p.id) }, p.name);
+}
+
+async function showPeopleDetails(id) {
+  S.detailId = id;
+  S.detail = null;
+  selectTab("details"); // (loads the data)
+  renderDetails();
+}
+
+function renderDetails() {
+  const panel = $("#panel-details");
+  if (!S.summary || panel.hidden) return;
+  const names = peopleById();
+  const people = names.get(S.detailId);
+  if (!people) {
+    panel.replaceChildren(h("p", { className: "muted" }, "Click a people's name to see its story."));
+    return;
+  }
+  const nameOf = (id) => names.get(id)?.name ?? id;
+  const live = S.world && Object.hasOwn(S.world.peoples, people.id) ? S.world.peoples[people.id] : null;
+  const status = !live ? "not yet founded" : live.alive ? `${Math.round(live.population).toLocaleString()} people · ${live.regions} regions` : "gone";
+  const head = [
+    h("h3", {}, h("span", { className: "swatch", style: `background:${people.color}` }), ` ${people.name}`),
+    h("p", { className: "muted" }, `${people.temperament ?? ""} · ${status} · at ${formatYear(S.time)}`),
+    h("button", { className: "small", type: "button", onclick: () => showPeopleHistory(people.id) }, "Full history"),
+  ];
+  if (!S.detail || S.detail.people !== people.id) {
+    panel.replaceChildren(...head, h("p", { className: "muted" }, "Loading…"));
+    return;
+  }
+  const described = S.detail.relations.map((rel) => {
+    const other = rel.a === people.id ? rel.b : rel.a;
+    return { rel, other, ...describeRelation(rel, nameOf) };
+  });
+  const current = described.filter((d) => d.rel.at_war || d.rel.allied || d.rel.trading);
+  const past = described.filter((d) => !current.includes(d));
+  const row = (d) => h("div", { className: "relation" },
+    h("strong", {}, nameButton({ id: d.other, name: nameOf(d.other) })),
+    h("span", { className: "stats" }, d.status),
+    h("span", { className: "stats" }, d.history.join(" · ") || "—"),
+  );
+  panel.replaceChildren(
+    ...head,
+    h("h3", {}, "Relationships now"),
+    ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
+    past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
+    h("h3", {}, "Key events"),
+    ...(S.detail.key_events.length ? S.detail.key_events.map(eventCard) : [h("p", { className: "muted" }, "Nothing notable yet.")]),
+  );
+}
+
+function renderRelations() {
+  const panel = $("#panel-relations");
+  if (!S.summary || panel.hidden) return;
+  const names = peopleById();
+  const nameOf = (id) => names.get(id)?.name ?? id;
+  const select = h("select", { "aria-label": "Filter by people", onchange: async (e) => { S.relationsPeople = e.target.value; await guard(loadRelations); } },
+    h("option", { value: "" }, "All peoples"),
+    allPeoples().map((p) => h("option", { value: p.id, selected: p.id === S.relationsPeople }, p.name)));
+  const rows = (S.relations ?? []).map((rel) => {
+    const { status, history } = describeRelation(rel, nameOf);
+    return h("div", { className: "relation" },
+      h("strong", {}, `${nameOf(rel.a)} & ${nameOf(rel.b)}`),
+      h("span", { className: "stats" }, status),
+      h("span", { className: "stats" }, history.join(" · ") || "—"),
+      h("span", { className: "stats" }, `Dealings ${formatYear(rel.first_contact)} to ${formatYear(rel.last_contact)}`),
+    );
+  });
+  panel.replaceChildren(
+    h("div", { className: "filters" }, select),
+    h("p", { className: "muted" }, `Standing at ${formatYear(S.time)}; the tallies cover everything up to then.`),
+    ...(rows.length ? rows : [h("p", { className: "muted" }, "No dealings between peoples yet.")]),
   );
 }
 

@@ -172,3 +172,23 @@ export const TRAIT_KEYS = TRAIT_GROUPS.flatMap((g) => g.traits.map((t) => t.key)
 export function readTraits(data) {
   return Object.fromEntries(TRAIT_KEYS.map((key) => [key, Number(data.get(key))]));
 }
+
+/**
+ * Plain-language summary of one relation from `GET /relations`: `status` is what holds right now
+ * (war outranks a treaty, which outranks trade), `history` the lifetime tally as short phrases.
+ * `nameOf` maps a people id to its display name.
+ */
+export function describeRelation(rel, nameOf) {
+  const status = rel.at_war ? "At war" : rel.allied && rel.trading ? "Allied, trading" : rel.allied ? "Allied" : rel.trading ? "Trading" : "No standing ties";
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const history = [];
+  if (rel.wars) {
+    const won = Object.entries(rel.wins).map(([id, n]) => `${nameOf(id)} won ${n}`);
+    if (rel.stalemates) won.push(`${plural(rel.stalemates, "stalemate")}`);
+    history.push(`${plural(rel.wars, "war")}${won.length ? ` (${won.join(", ")})` : ""}`);
+  }
+  if (rel.alliances) history.push(plural(rel.alliances, "alliance"));
+  for (const [id, n] of Object.entries(rel.betrayals)) history.push(`${nameOf(id)} betrayed the treaty${n > 1 ? ` ${n} times` : ""}`);
+  if (rel.routes) history.push(plural(rel.routes, "trade route"));
+  return { status, history };
+}

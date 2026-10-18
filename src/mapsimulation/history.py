@@ -20,6 +20,42 @@ def people_log(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:
     return tuple(sorted(mine, key=lambda e: e.time))
 
 
+# Kinds that mark a turning point in a people's story; expansions, trade and the like are routine.
+_KEY_KINDS = frozenset(
+    {
+        EventKind.FOUNDING,
+        EventKind.WAR_ENDED,
+        EventKind.ALLIANCE,
+        EventKind.SPLIT,
+        EventKind.COLLAPSE,
+        EventKind.EXTINCTION,
+    }
+)
+_KEY_SEVERITY = 0.5  # a disaster this severe (0..1) belongs in the highlights
+
+
+def is_key_event(event: Event) -> bool:
+    """Is ``event`` a highlight of the story of the peoples it names?"""
+    if event.kind in _KEY_KINDS:
+        return True
+    if event.kind == EventKind.TREATY_BROKEN:
+        return event.payload.get("reason") == "betrayal"
+    if event.kind == EventKind.DISASTER:
+        severity = event.payload.get("severity")
+        return (
+            isinstance(severity, int | float)
+            and not isinstance(severity, bool)
+            and severity >= _KEY_SEVERITY
+        )
+    return False
+
+
+def key_events(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:
+    """The highlights of ``people_id``'s log: founding, wars' outcomes, treaties and betrayals,
+    upheaval, great disasters and the end (in time order)."""
+    return tuple(e for e in people_log(events, people_id) if is_key_event(e))
+
+
 _REGION_LISTS = ("regions", "lost_regions", "regions_taken")  # payload lists of region numbers
 
 

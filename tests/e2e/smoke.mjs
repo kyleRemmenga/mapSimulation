@@ -98,14 +98,27 @@ assert.ok(!(await page.locator("#clear-history").isHidden()), "history must surv
 // ---- more of the UI -------------------------------------------------------------------------
 // filter the log by one people
 await page.click("#tab-peoples");
-const firstName = await page.locator("#panel-peoples .people strong >> nth=0").innerText();
+const firstName = await page.locator("#panel-peoples .people button.link >> nth=0").innerText();
 await page.click("#tab-log");
 await page.selectOption('#panel-log select[aria-label="Filter by people"] >> nth=0', { label: firstName });
 await page.waitForFunction((n) => { const rows = [...document.querySelectorAll("#panel-log .event")]; return rows.length > 0 && rows.length < 200; }, firstName);
 
+// relationships between peoples, and a people's details page
+await page.click("#tab-relations");
+await page.waitForFunction(() => document.querySelectorAll("#panel-relations .relation").length > 0);
+await page.click("#tab-peoples");
+await page.click("#panel-peoples .people button.link >> nth=0");
+await page.waitForFunction((n) => {
+  const panel = document.querySelector("#panel-details");
+  return !panel.hidden && panel.textContent.includes(n) && panel.querySelector(".event") !== null;
+}, firstName);
+const detailsText = await page.locator("#panel-details").innerText();
+assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Key events"), "details page sections");
+await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
+
 // edit a people (rename) from the Peoples tab
 await page.click("#tab-peoples");
-await page.click("#panel-peoples .people >> nth=0 >> text=Edit");
+await page.click("#panel-peoples .people >> nth=0 >> button:text-is(\"Edit\")");
 await page.fill('#edit-dialog input[name="name"]', "Renamed Folk");
 await page.click('#edit-dialog button[type="submit"]');
 await page.waitForFunction(() => document.querySelector("#panel-peoples").textContent.includes("Renamed Folk"));
@@ -121,7 +134,7 @@ await page.waitForSelector(".toast:has-text('Homeland set')");
 await page.click("#tab-log");
 await page.selectOption('#panel-log select[aria-label="Filter by people"] >> nth=0', { value: "" }); // clear the earlier filter
 await page.click("#tab-peoples");
-const secondName = await page.locator("#panel-peoples .people strong >> nth=1").innerText();
+const secondName = await page.locator("#panel-peoples .people button.link >> nth=1").innerText();
 await page.click("#panel-peoples .people >> nth=1 >> text=History");
 await page.waitForSelector("#panel-log:not([hidden])");
 await page.waitForFunction((n) => {

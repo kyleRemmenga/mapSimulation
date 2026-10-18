@@ -1,8 +1,7 @@
 # Project status
 
-Last updated: 2026-10-17. PRs #1 (API hardening), #2 (ruined regions) and #3 (region history, map
-generation, trait axes, splitting) are merged into `main`. PR #4 (DM-editable born peoples) is open on
-`feature/edit-born-peoples`, reviewed and green in CI; `main` does not have it yet.
+Last updated: 2026-10-18. PRs #1-#4 are merged into `main`. `feature/relationship-view` (not yet pushed)
+adds the Relations tab and per-people Details page.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -34,6 +33,10 @@ usage is in `README.md`.
   (0.87 off); about 1% of new peoples die within a century.
 - Born peoples are editable (PR #4): `PATCH /peoples/{id}` on a split's child rewrites it inside its
   birth event (record edit; the event is pinned so re-simulation keeps it); Edit button in the UI.
+- Relationships (branch `feature/relationship-view`): `relations.py` folds events into per-pair tallies
+  (wars and winners, alliances, betrayals, routes) with current standing taken from the replayed state;
+  `GET /relations`, `GET /peoples/{id}/details` (key events via `history.key_events`), a Relations tab and a
+  Details page opened by clicking a people's name.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
@@ -43,8 +46,8 @@ usage is in `README.md`.
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
 
 ## Known gaps
-- Browser UI changes (generate+stamp section, the born-people Edit button) are not exercised by any
-  automated run here; `scripts/e2e.sh` needs Playwright.
+- `scripts/e2e.sh` now passes locally (Playwright in `~/tools/pw`); it is not part of `check.sh` or CI. It found
+  that the people Edit button had been broken since the trait axes (`...traits` spread), now fixed.
 - No test for a pinned birth that becomes impossible after an earlier edit (the whole birth, siblings
   included, is replaced by a warning note and the edit is lost).
 - `tests/test_sim_hardening.py::test_invariants_on_worlds_with_water` can fail a Hypothesis health check
@@ -53,12 +56,12 @@ usage is in `README.md`.
 ## Open items (none block merging)
 1. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
    (regenerated children get new names and ids); the warning now says so.
-2. The e2e script's generate+stamp section has not been run (Playwright not installed here).
+2. Relationship view ideas: a graph drawing, and showing relations on the map.
 3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later
 - Splits follow land borders only; a sea-settled holding is its own piece.
-- Relationship view between peoples (next up); compare two seeds; clearer pinned-vs-simulated display.
+- Compare two seeds; clearer pinned-vs-simulated display.
 - Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
 
 ## Working agreements
