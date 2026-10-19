@@ -145,7 +145,7 @@ usage is in `README.md`.
 
 ## How to verify
 - `./scripts/check.sh` (format, ruff, pyright strict, 1190 tests collected; runs in the pre-commit hook, ~150 s).
-- Last recorded run (the UI branch, before the geography work; not re-run for this edit): `./scripts/check.sh` passed (1143 tests) and `scripts/e2e.sh` passed, including new checks for
+- Last recorded run (the geography branch, phases 1-4): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
   was confirmed to fail when its feature was broken.

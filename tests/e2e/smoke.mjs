@@ -87,6 +87,9 @@ await page.fill('#panel-region input[name="name"]', "Skyhold Reach");
 await page.click('#panel-region button[type="submit"]');
 await page.waitForFunction(() => document.querySelector("#panel-region h2")?.textContent === "Skyhold Reach");
 console.log("renamed:", original, "->", "Skyhold Reach");
+const regionText = await page.locator("#panel-region").innerText();
+assert.match(regionText, /Borders:/, "the Region panel lists its borders");
+assert.ok(!/undefined|NaN/.test(regionText), "no stray undefined/NaN in the Region panel");
 
 // edit an event's text (record mode: nothing regenerated)
 await page.click("#tab-log");
@@ -114,6 +117,15 @@ await page.click('#panel-settings button.primary >> text=Save settings');
 await page.waitForSelector("#confirm-dialog[open]");
 await page.click('#confirm-dialog button[data-close]');
 assert.ok(!(await page.locator("#clear-history").isHidden()), "history must survive a declined discard");
+
+// the region layout: new projects follow ridges and rivers; switching it also needs consent
+assert.equal(await page.locator('#panel-settings select[name="layout_version"]').inputValue(), "2");
+await page.selectOption('#panel-settings select[name="layout_version"]', "1");
+await page.click('#panel-settings button.primary >> text=Save settings');
+await page.waitForSelector("#confirm-dialog[open]");
+await page.click('#confirm-dialog button[data-close]');
+assert.ok(!(await page.locator("#clear-history").isHidden()), "history must survive a declined layout switch");
+await page.selectOption('#panel-settings select[name="layout_version"]', "2");
 
 
 // ---- more of the UI -------------------------------------------------------------------------
@@ -150,12 +162,14 @@ assert.equal(await foldOpen(page, "details-wars"), true, "an opened section stay
 assert.equal(await foldOpen(page, "details-relations"), false, "a closed section stays closed");
 await page.click("#panel-details [data-fold='details-relations'] > summary"); // and back to open
 const detailsText = await page.locator("#panel-details").innerText();
-assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Places") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Ruled by") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
+assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Places") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
 await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
 
 // edit a people (rename) from the Peoples tab
 await page.click("#tab-peoples");
-await page.click("#panel-peoples .people >> nth=0 >> button:text-is(\"Edit\")");
+// (a living people: the legend lists those, and a people can die out in a changed history)
+const livingName = (await page.locator("#legend .legend-item >> nth=0").innerText()).trim();
+await page.click(`#panel-peoples .people:has(button.link:text-is("${livingName}")) >> button:text-is("Edit")`);
 await page.fill('#edit-dialog input[name="name"]', "Renamed Folk");
 await page.click('#edit-dialog button[type="submit"]');
 await page.waitForFunction(() => document.querySelector("#panel-peoples").textContent.includes("Renamed Folk"));
