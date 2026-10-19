@@ -84,11 +84,21 @@ def _migrate_1_to_2(data: dict[str, Any]) -> dict[str, Any]:
 
 # Schema 3 added ``config.layout_version`` (how regions are drawn). Every earlier project keeps its
 # classic regions, so its stored region ids stay valid; new projects are made with natural ones.
+# The geography effects (land value, barriers, isolation) are switched off for it too, so
+# re-simulating an old project keeps the rules it was made under.
+_GEOGRAPHY_EFFECTS = ("land_value", "barrier_effect", "isolation_effect")
+
+
 def _migrate_2_to_3(data: dict[str, Any]) -> dict[str, Any]:
     config: object = data.get("config")
-    if isinstance(config, dict) and "layout_version" not in config:
+    if isinstance(config, dict):
         typed = cast("dict[str, Any]", config)  # a parsed JSON object: str keys
-        typed["layout_version"] = 1
+        typed.setdefault("layout_version", 1)
+        sim: object = typed.get("sim")
+        if isinstance(sim, dict):
+            typed_sim = cast("dict[str, Any]", sim)
+            for name in _GEOGRAPHY_EFFECTS:
+                typed_sim.setdefault(name, 0.0)
     return data
 
 

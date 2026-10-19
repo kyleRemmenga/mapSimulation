@@ -519,3 +519,16 @@ def test_a_version_2_project_keeps_the_classic_region_layout(tmp_path: Path) -> 
     assert loaded.config.layout_version == 1  # saved region ids must keep meaning the same cells
     save_project(loaded, tmp_path)
     assert read_doc(tmp_path)["schema_version"] == storage.SCHEMA_VERSION
+
+
+def test_a_version_2_project_keeps_the_rules_it_was_made_under(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 2
+    for name in ("land_value", "barrier_effect", "isolation_effect"):
+        doc["config"]["sim"].pop(name, None)
+    write_doc(tmp_path, doc)
+
+    sim = load_project(tmp_path).config.sim
+
+    assert (sim.land_value, sim.barrier_effect, sim.isolation_effect) == (0.0, 0.0, 0.0)

@@ -1304,9 +1304,7 @@ class _Engine:
         rate = params.split_chance * params.isolation_effect * away * (1.0 - 0.5 * parent.cohesion)
         if self.rng.random() >= min(1.0, rate):
             return False
-        return self._split(
-            pid, parent, owned, time, civil_war=False, cut_off=max(cut_off, key=weight)
-        )
+        return self._split(pid, parent, owned, time, civil_war=False, cut_off=leaving)
 
     def _split(
         self,

@@ -1,8 +1,8 @@
 # Project status
 
-Last updated: 2026-10-18. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
-Layers menu and map zoom). Work on `feature/geography` is complete (phases 1-4: border strength, a versioned natural region
-layout for new projects, land value and travel cost, isolation splits) but uncommitted; no PR yet.
+Last updated: 2026-10-19. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
+Layers menu and map zoom). Work on `feature/geography` is complete and committed (phases 1-4: border strength, a
+versioned natural region layout for new projects, land value and travel cost, isolation splits); a PR is about to be opened.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -27,7 +27,7 @@ usage is in `README.md`.
 - Personality (committed): seven independent trait axes
   (belligerence, martial, ambition, seafaring, sociability, mercantilism, honor) plus `cohesion`,
   archetype-seeded generation and a derived temperament label; schema 2 migrates old projects.
-- Splitting (branch `feature/people-splits`): overextended peoples lose provinces to secession,
+- Splitting (PR #3): overextended peoples lose provinces to secession,
   civil war or collapse into successors; born peoples live only in event payloads
   (`model.derived_peoples`) and appear in the UI under "Born in the history". Balance over 24
   worlds of 8 peoples: at 3000 years 8.3 living (1.8 with splitting off), top land share 0.32
@@ -78,7 +78,7 @@ usage is in `README.md`.
   0.30 -> 0.37 (a label). A history that already holds a faith never gets one retroactively (`resume` offers a
   pre-faith history faiths once, only when none exists; a world where nobody rolled one looks the same). Flavour
   (names, rulers' epithets) can never change a war; the fate stream does, through faith and culture.
-- Places (branch `feature/places`, uncommitted): a `place` event kind (actions found, fall; kinds capital, city, port,
+- Places (PR #9): a `place` event kind (actions found, fall; kinds capital, city, port,
   fortress, holy_site, monument, battlefield; fall causes war, disaster, abandonment). `event.region` carries the
   region, so region history and the layout guard pick places up; at most 12 per region. Reducer state
   `WorldState.places` (a `Place` record: founder, founded, fell, fell_cause; `places_in`, `standing_in`). The holder is
@@ -97,7 +97,7 @@ usage is in `README.md`.
   map markers (star capital, square city, circle port, triangle fortress, plus holy site, diamond monument, cross
   battlefield; hollow = ruin) behind a **Places** checkbox, a History **Places** filter. `edit._LORE_KINDS` and the
   hardening test's `LORE_KINDS` include PLACE.
-- UI layout (branch `feature/ui-spread-out`, stacked on `feature/places`, uncommitted): a wider side panel
+- UI layout (PR #10): a wider side panel
   (default `clamp(32rem, 38vw, 46rem)`) that is sticky under a sticky header and is the only inner scroller; six tabs on one
   non-wrapping row following the tabs pattern (arrows/Home/End, roving tabindex); a drag handle (`role=separator`, arrows,
   Home/End/Enter) resizes it, width kept in localStorage (24-60rem); below 62rem it stacks. Foldable sections via
@@ -107,7 +107,7 @@ usage is in `README.md`.
   keys, +/Fit/- buttons, middle-drag or Space-drag pan). `setChildren(panel, ...)` replaced `replaceChildren` (a null
   entry showed as the text "null" in the Region panel). Pure helpers in `lib.js` (`clampZoom`, `zoomStep`, `scrollForZoom`,
   `panStep`, `clampSideWidth`, `tabAfterKey`) are unit tested. Also new: `docs/TODO.md` and `.claude/commands/todo.md`.
-- Geography, phase 1 (branch `feature/geography`, uncommitted): `RegionMap.barriers` (derived border strength per
+- Geography, phase 1 (branch `feature/geography`, committed): `RegionMap.barriers` (derived border strength per
   neighbouring pair, 0 open .. 1 a wall, from the terrain either side via `regions.BARRIER`; not in the fingerprint).
   `ProjectConfig.layout_version`: 1 classic (default, what every saved project keeps) or 2 natural (watershed growth so
   borders settle on ridges and river banks, seeds on passable land, regions across a single-cell river become
@@ -115,7 +115,7 @@ usage is in `README.md`.
   for new ones; layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
   (neighbour id string -> strength). UI: Settings "Region layout" select, Region panel lists borders with a word from
   `lib.js borderWord`. Phase 3 (below) makes the rules read barriers; phase 4 adds isolation splits.
-- Geography, phase 2 (branch `feature/geography`, uncommitted): land value. `state.region_value(region, land_value)` =
+- Geography, phase 2 (branch `feature/geography`, committed): land value. `state.region_value(region, land_value)` =
   1 + land_value x (0.5 coast + 1.0 mountain/snow share + 0.5 plains share); exactly 1.0 when `land_value` is 0.
   `SimContext.value` holds it per region. `SimParams.land_value` (default 0.3; 0 = off) acts as a draw-count-neutral
   modifier: `engine._appeal` (capacity x value) weights free-region and sea settlement, `engine._prize` (mean value of the
@@ -124,7 +124,7 @@ usage is in `README.md`.
   the Region panel shows "Worth N x an ordinary region" when above 1; a Settings label. `DECISIONS` is pinned with
   `NO_LORE_RULES` (now also `land_value=0`); `GOLDEN` re-pinned. New `tests/test_land_value.py`. Balance check
   (wars per century, extinction rate) with the effect on has not been re-run for this edit.
-- Geography, phase 3 (branch `feature/geography`, uncommitted): travel cost. `SimParams.barrier_effect` (default 0.5; 0 = off)
+- Geography, phase 3 (branch `feature/geography`, committed): travel cost. `SimParams.barrier_effect` (default 0.5; 0 = off)
   weights existing odds by `engine._ease(a, b)` = 1 / (1 + effect x `regions.barrier(a, b)`), with no extra draws:
   `_route_ease` (easiest land border into a region from the land a people holds) weights free-region settlement and
   scales the expansion gate (by the best way in); `_border_ease` (easiest land crossing between two peoples) multiplies
@@ -132,7 +132,7 @@ usage is in `README.md`.
   border (sea links and sea settlement are unaffected). `NO_LORE_RULES` now also sets `barrier_effect=0`; `GOLDEN` is
   unchanged (the flat reference map has no barriers). New `tests/test_barrier_effect.py`. Reported balance check on 4
   map templates stayed within noise (numbers not recorded here; not re-run by me). Settings label added.
-- Geography, phase 4 (branch `feature/geography`, uncommitted): isolation splits. `SimParams.isolation_effect` (default 0.15;
+- Geography, phase 4 (branch `feature/geography`, committed): isolation splits. `SimParams.isolation_effect` (default 0.15;
   0 = off; tuned down from 0.3 after the balance check, which gave about 0.1-0.25 isolation splits per century (reported,
   not re-run by me)). `engine._holding_pieces` splits a people's regions into land-connected pieces over borders with barrier
   below `_ISOLATION_BARRIER` (0.5); sea links and gaps cut. `_try_isolation` (called after `_try_split` in `_act`) takes no draw
@@ -144,7 +144,7 @@ usage is in `README.md`.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1190 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1191 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (the geography branch, phases 1-4): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

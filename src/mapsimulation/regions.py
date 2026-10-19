@@ -65,7 +65,8 @@ LAYOUTS = (LAYOUT_CLASSIC, LAYOUT_NATURAL)
 # The natural layout floods like a watershed: a region grows through everything it can reach
 # before crossing a ridge or a river bank, and the highest such obstacle crossed so far (the
 # "level") orders growth, with distance breaking ties. Two valleys' floods therefore meet on
-# the ridge between them, and a river's two banks are claimed from their own sides.
+# the ridge between them. Banks cost nothing today (a river is joined by ``_river_crossings``
+# instead); giving ``LEVEL_BANK`` a value would change the layout, so it needs a new layout number.
 LEVEL_OPEN = 0.0
 LEVEL_BANK = 0.0  # a cell beside water (a river bank or a coast)
 LEVEL_RIDGE = 1.0  # mountains and snow
