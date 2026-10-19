@@ -23,7 +23,7 @@ belligerence and martial skill to cohesion (how large a realm it can hold togeth
 mountainous or river valley; preview and re-roll before you commit), then use **Settings → Add
 features** to stamp mountain ranges, lakes, rivers, forests, deserts or islands wherever you
 want them. Features are previewed, can be undone, and are saved as ordinary terrain corrections.
-New projects draw their regions so borders follow ridges and rivers; **Settings → Region layout** switches between that and the classic even blobs (changing it redraws the regions and discards history). Projects made earlier keep the classic layout. Border strength is for display so far; the simulation does not use it yet.
+New projects draw their regions so borders follow ridges and rivers; **Settings → Region layout** switches between that and the classic even blobs (changing it redraws the regions and discards history). Projects made earlier keep the classic layout. Border strength is for display so far; the simulation does not use it yet. Regions are not all worth the same: coasts (fresh water), mountains (ore) and plains (grain) make a region worth more, which draws settlers and wars and gets richer border land seized first (**Worth of coasts, ore and good soil**, 0 turns it off); the Region panel shows a region's worth.
 The UI is plain HTML/JS served by the same server (no build step).
 
 Getting around the UI: the side panel is sticky and scrolls on its own, with its six tabs on one row (arrow keys, Home and End
@@ -39,7 +39,7 @@ the map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by mid
 1. `POST /api/projects` (multipart: `slug`, `name`, then either a `map` image or a `template`
    (`continent`, `islands`, `mountainous`, `river_valley`) with optional `width`, `height`,
    `map_seed`; optional `seed`). `POST /api/map-templates/preview` shows a template without saving;
-   `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
+   `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
 3. `POST /api/projects/{slug}/simulate`
 4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `start`, `end`),

@@ -55,14 +55,14 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "7d24c2f2ee12929741da83fc17dbb4a35448e6ff3171c7010df9bbff7ef428a2"
+GOLDEN = "491c1b44ef6e8f0bab257b6bf3aa68b2fb9a446c5ba5f57abb93af4210302970"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander"})
 LORE_KINDS = frozenset({K.SUCCESSION, K.CULTURE, K.FAITH, K.PLACE})
 # Rules that read lore (kinship) are switched off for the decisions pin, which therefore holds the
 # history exactly as it was before cultures existed.
-NO_LORE_RULES = SimParams(culture_affinity=0.0, faith_effect=0.0)
+NO_LORE_RULES = SimParams(culture_affinity=0.0, faith_effect=0.0, land_value=0.0)
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never
 # change because of it: with the rules that read lore switched off, lore decides nothing.

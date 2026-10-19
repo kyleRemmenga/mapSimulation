@@ -8,6 +8,8 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Map layers: colour the map by culture or faith, not only by people (kinship and holy-war lines at a glance).
 - [ ] Place names as labels on the map (hover or zoom), not only markers; click a marker to open its region.
 - [ ] Clearer display of pinned (DM) facts versus simulated ones.
+- [ ] Map filters by location (a region, landmass or people's holdings) and by time period (a span of years), to show
+      or highlight only what happened there and then.
 
 ## Lore
 - [ ] Eras and legends: named ages after great events (a meteor, a collapse), epithets for peoples, myths grown from
@@ -33,10 +35,6 @@ Add one with `/todo <idea>` or by editing this file.
       that actually affect how easily peoples can travel: region boundaries, adjacency, expansion, war and trade
       reach would follow terrain and travel cost, not just which cells touch. (Related to the isolation item above;
       a rule and map-layout change, so it re-pins `GOLDEN`/`DECISIONS` and changes the regions new projects get.)
-- [ ] Natural resources: make land worth more where there is something to want (fresh water, coasts and rivers,
-      mountains and their ore, fertile plains), so such regions are settled sooner and fought and traded over more
-      often. Today a region's value is just its terrain density (`capacity`). (A rule change: re-pin
-      `GOLDEN`/`DECISIONS` and do a balance check; pairs well with the geographic-barriers item above.)
 - [ ] Splits follow land borders only; a sea-settled holding is its own piece.
 - [ ] Compare two seeds side by side.
 
@@ -55,3 +53,4 @@ Add one with `/todo <idea>` or by editing this file.
 ## Done
 - [x] Spread the UI out: one row of tabs, a wider sticky resizable side panel, foldable sections, a Layers menu, keyboard tabs (PR pending).
 - [x] Zoom and pan on the map (scroll wheel, +/-/0, arrow keys, middle-drag or Space-drag).
+- [x] Land value: coasts, ore and good soil make land worth more to settle and fight over (`land_value`, geography phase 2).

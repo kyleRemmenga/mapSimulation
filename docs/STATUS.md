@@ -2,7 +2,7 @@
 
 Last updated: 2026-10-18. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
 Layers menu and map zoom). Work in progress on `feature/geography`: border strength, a versioned natural region
-layout (new projects only), and, still to come, land value, travel cost and isolation splits.
+layout (new projects only), and land value (uncommitted); still to come: travel cost and isolation splits.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -114,12 +114,21 @@ usage is in `README.md`.
   neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects); `POST /projects` sets 2
   for new ones; layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
   (neighbour id string -> strength). UI: Settings "Region layout" select, Region panel lists borders with a word from
-  `lib.js borderWord`. Nothing in the simulation reads barriers yet; land value, barrier effect on rules and isolation
+  `lib.js borderWord`. Nothing in the simulation reads barriers yet; a barrier effect on rules and isolation
   splits (later phases) do not exist.
+- Geography, phase 2 (branch `feature/geography`, uncommitted): land value. `state.region_value(region, land_value)` =
+  1 + land_value x (0.5 coast + 1.0 mountain/snow share + 0.5 plains share); exactly 1.0 when `land_value` is 0.
+  `SimContext.value` holds it per region. `SimParams.land_value` (default 0.3; 0 = off) acts as a draw-count-neutral
+  modifier: `engine._appeal` (capacity x value) weights free-region and sea settlement, `engine._prize` (mean value of the
+  rival's land within reach) multiplies the war-target weight, and `_take_regions` seizes richer border regions first
+  (weighted choice; the uniform draw when off). Population capacity is unaffected. `GET .../regions` rows add `value`;
+  the Region panel shows "Worth N x an ordinary region" when above 1; a Settings label. `DECISIONS` is pinned with
+  `NO_LORE_RULES` (now also `land_value=0`); `GOLDEN` re-pinned. New `tests/test_land_value.py`. Balance check
+  (wars per century, extinction rate) with the effect on has not been re-run for this edit.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1160 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1173 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (the UI branch, before the geography work; not re-run for this edit): `./scripts/check.sh` passed (1143 tests) and `scripts/e2e.sh` passed, including new checks for
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

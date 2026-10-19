@@ -332,6 +332,10 @@ class SimParams:
     # of different faiths (bitterest between a faith and the heresy that split from it) do the
     # opposite. Like culture_affinity, a modifier on existing odds, never an extra draw; 0 = off.
     faith_effect: _Fraction = 0.3
+    # Land value: fresh water (a coast), ore (mountains) and fertile plains make a region worth more
+    # to settle and fight over. A modifier on existing odds (every region is worth exactly 1 at 0),
+    # never an extra draw; 0 = off. Population capacity is unaffected.
+    land_value: _Fraction = 0.3
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

@@ -84,7 +84,14 @@ from mapsimulation.project import EventNotFoundError, Project, ProjectError, sho
 from mapsimulation.regions import LAYOUT_NATURAL
 from mapsimulation.relations import Relation, relations
 from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
-from mapsimulation.sim.state import InvalidEventError, Place, SimContext, WorldState, replay
+from mapsimulation.sim.state import (
+    InvalidEventError,
+    Place,
+    SimContext,
+    WorldState,
+    region_value,
+    replay,
+)
 from mapsimulation.stamps import MAX_POINTS, MAX_SIZE, MIN_SIZE, StampError, StampKind, stamp_cells
 from mapsimulation.storage import MAX_MAP_BYTES
 from mapsimulation.traits import temperament
@@ -613,6 +620,7 @@ def create_app(
                     "centroid": list(r.centroid),
                     "dominant_terrain": r.dominant_terrain.name.lower(),
                     "coastal": r.coastal,
+                    "value": region_value(r, project.config.sim.land_value),
                     "neighbors": sorted(regions.neighbors[r.id]),
                     "barriers": {
                         str(n): regions.barrier(r.id, n) for n in sorted(regions.neighbors[r.id])

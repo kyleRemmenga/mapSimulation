@@ -1368,6 +1368,7 @@ function renderRegion() {
     choose,
     h("h2", {}, region.name),
     h("p", {}, `${region.dominant_terrain}${region.coastal ? ", coastal" : ""} · ${region.cells} cells · landmass ${region.landmass}`),
+    region.value > 1 ? h("p", { className: "muted" }, `Worth ${region.value.toFixed(2)}× an ordinary region${region.coastal ? " (fresh water)" : ""}.`) : null,
     h("p", {}, owner ? `Held by ${people.get(owner)?.name ?? owner} at ${formatYear(S.time)}.` : `Unclaimed at ${formatYear(S.time)}${ruinNote(region.id)}.`),
     h("p", { className: "muted" }, region.neighbors.length ? "Borders:" : "Borders: none (an island)"),
     region.neighbors.length ? h("ul", { className: "muted" }, ...region.neighbors.map((n) =>
@@ -1410,6 +1411,7 @@ const SIM_LABELS = {
   ruin_years: "Ruin recovery (years)", split_chance: "Chance an overextended people splits",
   cohesion_share: "Share of the map a middling people holds", collapse_share: "Share of the map where a realm may shatter",
   civil_war_share: "Share of its land that rebels take", max_peoples: "Most peoples alive (no splits above)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
+  land_value: "Worth of coasts, ore and good soil (0 = none)",
 };
 
 function renderSettings() {

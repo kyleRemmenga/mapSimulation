@@ -905,3 +905,18 @@ def test_a_river_shows_up_as_a_barrier_on_the_regions_endpoint(client: TestClien
     )
     regions = client.get("/api/projects/aldoria/regions").json()["regions"]
     assert any(v > 0 for r in regions for v in r["barriers"].values())
+
+
+def test_regions_report_their_value_and_the_setting_is_validated(client: TestClient) -> None:
+    make(client)
+    regions = client.get("/api/projects/aldoria/regions").json()["regions"]
+    assert all(r["value"] >= 1.0 for r in regions)
+    assert any(r["value"] > 1.0 for r in regions)
+    config = client.get("/api/projects/aldoria").json()["config"]
+    assert config["sim"]["land_value"] == 0.3
+    config["sim"]["land_value"] = 0.0
+    assert client.put("/api/projects/aldoria/config", json={"config": config}).status_code == 200
+    regions = client.get("/api/projects/aldoria/regions").json()["regions"]
+    assert {r["value"] for r in regions} == {1.0}
+    config["sim"]["land_value"] = 1.5
+    assert client.put("/api/projects/aldoria/config", json={"config": config}).status_code == 400

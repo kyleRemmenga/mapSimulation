@@ -1146,7 +1146,7 @@ class _Engine:
             return
 
         if free and crowded and self.rng.random() < 0.2 + 0.7 * people.ambition:
-            region = self.rng.choices(free, weights=[self.ctx.capacity[r] for r in free])[0]
+            region = self.rng.choices(free, weights=[self._appeal(r) for r in free])[0]
             self._emit(
                 time,
                 EventKind.EXPANSION,
@@ -1478,7 +1478,7 @@ class _Engine:
         if self.rng.random() >= chance:
             return False
         options = sorted(targets)
-        target = self.rng.choices(options, weights=[self.ctx.capacity[r] for r in options])[0]
+        target = self.rng.choices(options, weights=[self._appeal(r) for r in options])[0]
         origin = targets[target]
         self._emit(
             time,
@@ -1519,6 +1519,26 @@ class _Engine:
                     if other is not None and other != pid:
                         found.add(other)
         return by_land, by_sea
+
+    def _appeal(self, region: int) -> float:
+        """How attractive a free region is to settle: its capacity, scaled by its value."""
+        return self.ctx.capacity[region] * self.ctx.value[region]
+
+    def _prize(self, pid: str, rival: str) -> float:
+        """How much the land ``rival`` holds within ``pid``'s reach is worth fighting for.
+
+        The mean value of those regions: exactly 1.0 when ``land_value`` is 0 (all regions equal).
+        """
+        if self.ctx.params.land_value <= 0.0:
+            return 1.0
+        mine = self.state.regions_of.get(pid, ())
+        reach: set[int] = set()
+        for r in sorted(mine):
+            reach |= self.ctx.reach[r]
+        theirs = [r for r in sorted(self.state.regions_of.get(rival, ())) if r in reach]
+        if not theirs:
+            return 1.0
+        return sum(self.ctx.value[r] for r in theirs) / len(theirs)
 
     def _rival_peoples(self, pid: str, time: float) -> dict[str, bool]:
         """Peoples ``pid`` could attack now, mapped to whether contact is by sea only."""
@@ -1724,6 +1744,7 @@ class _Engine:
                 * (_SEA_WAR_WEIGHT if rivals[rival] else 1.0)
                 / self._kin(pid, rival)
                 * self._zeal(pid, rival)
+                * self._prize(pid, rival)
             )
         target = self.rng.choices(candidates, weights=weights)[0]
         naval = rivals[target]
@@ -1887,8 +1908,14 @@ class _Engine:
         border = [r for r in owned if neighbors[r] & held]
         queued = set(border)
         taken: list[int] = []
+        rich = self.ctx.params.land_value > 0.0
         while len(taken) < count and border:
-            i = self.rng.randrange(len(border))
+            if rich:  # richer border land is seized first (value 1 everywhere would be uniform)
+                i = self.rng.choices(
+                    range(len(border)), weights=[self.ctx.value[r] for r in border]
+                )[0]
+            else:
+                i = self.rng.randrange(len(border))
             border[i], border[-1] = border[-1], border[i]
             pick = border.pop()
             queued.discard(pick)
