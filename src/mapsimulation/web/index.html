@@ -22,15 +22,26 @@
   <main id="workspace" hidden>
     <section class="stage" aria-label="Map">
       <div class="map-tools">
-        <label><input type="checkbox" id="show-owners" checked> Show peoples</label>
-        <label><input type="checkbox" id="show-borders" checked> Region borders</label>
-        <label><input type="checkbox" id="show-places" checked> Places</label>
-        <label><input type="checkbox" id="show-backdrop"> Original map</label>
+        <details id="layers" class="menu">
+          <summary>Layers</summary>
+          <div class="menu-body" role="group" aria-label="What the map shows">
+            <label><input type="checkbox" id="show-owners" checked> Show peoples</label>
+            <label><input type="checkbox" id="show-borders" checked> Region borders</label>
+            <label><input type="checkbox" id="show-places" checked> Places</label>
+            <label><input type="checkbox" id="show-backdrop"> Original map</label>
+          </div>
+        </details>
+        <div class="zoom-controls" role="group" aria-label="Zoom the map">
+          <button id="zoom-out" type="button" class="small" aria-label="Zoom out" title="Zoom out (-)">&minus;</button>
+          <button id="zoom-fit" type="button" class="small" aria-label="Fit the whole map" title="Fit the whole map (0)">Fit</button>
+          <button id="zoom-in" type="button" class="small" aria-label="Zoom in" title="Zoom in (+, or the scroll wheel)">+</button>
+          <output id="zoom-label" for="map" aria-live="polite">100%</output>
+        </div>
         <span class="spacer"></span>
         <span id="hover-info" class="muted" aria-live="polite"></span>
       </div>
       <div class="canvas-wrap">
-        <canvas id="map" tabindex="0" aria-label="World map; click a region to select it"></canvas>
+        <canvas id="map" tabindex="0" aria-label="World map; click a region to select it. Scroll or press plus and minus to zoom, arrow keys to pan"></canvas>
         <img id="backdrop" alt="" hidden>
       </div>
       <div class="timeline">
@@ -40,19 +51,26 @@
         <output id="time-label" for="time">Year 1000</output>
       </div>
       <div id="legend" class="legend" aria-label="Peoples alive at this year"></div>
-      <div id="place-key" class="legend place-key" aria-label="Key to the place markers on the map"></div>
+      <details id="place-key-wrap" class="key-fold" open>
+        <summary>Key to places</summary>
+        <div id="place-key" class="legend place-key" aria-label="Key to the place markers on the map"></div>
+      </details>
       <p id="mode-hint" class="hint" hidden></p>
     </section>
 
+    <div id="side-resizer" class="resizer" role="separator" aria-orientation="vertical"
+         aria-label="Resize the side panel" aria-valuenow="32"
+         tabindex="0" title="Drag to resize. Keys: Left widens, Right narrows, Shift for bigger steps, Home and End for the limits, Enter for the default"></div>
+
     <aside class="side">
       <div id="warnings" class="warnings" role="status" hidden></div>
-      <div class="tabs" role="tablist">
+      <div class="tabs" role="tablist" aria-orientation="horizontal" aria-label="Side panel">
         <button role="tab" id="tab-peoples" aria-controls="panel-peoples" aria-selected="true">Peoples</button>
-        <button role="tab" id="tab-log" aria-controls="panel-log" aria-selected="false">History</button>
-        <button role="tab" id="tab-details" aria-controls="panel-details" aria-selected="false">Details</button>
-        <button role="tab" id="tab-relations" aria-controls="panel-relations" aria-selected="false">Relations</button>
-        <button role="tab" id="tab-region" aria-controls="panel-region" aria-selected="false">Region</button>
-        <button role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false">Settings</button>
+        <button role="tab" tabindex="-1" id="tab-log" aria-controls="panel-log" aria-selected="false">History</button>
+        <button role="tab" tabindex="-1" id="tab-details" aria-controls="panel-details" aria-selected="false">Details</button>
+        <button role="tab" tabindex="-1" id="tab-relations" aria-controls="panel-relations" aria-selected="false">Relations</button>
+        <button role="tab" tabindex="-1" id="tab-region" aria-controls="panel-region" aria-selected="false">Region</button>
+        <button role="tab" tabindex="-1" id="tab-settings" aria-controls="panel-settings" aria-selected="false">Settings</button>
       </div>
       <section id="panel-peoples" role="tabpanel" aria-labelledby="tab-peoples"></section>
       <section id="panel-log" role="tabpanel" aria-labelledby="tab-log" hidden></section>

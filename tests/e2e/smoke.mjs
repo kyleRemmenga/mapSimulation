@@ -12,6 +12,12 @@ const dir = process.env.DIR; // holds map.png; screenshots are written here too
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const problems = [];
+/** Opens the foldable section `id` (they remember being open, so only click if it is closed). */
+async function openFold(page, id) {
+  const open = await page.evaluate((i) => document.querySelector(`[data-fold="${i}"]`).open, id);
+  if (!open) await page.click(`[data-fold="${id}"] > summary`);
+  assert.ok(await page.evaluate((i) => document.querySelector(`[data-fold="${i}"]`).open, id), `${id} opens`);
+}
 /** No panel may show a stray "null" or "undefined" (an element that was meant to be left out). */
 async function assertNoStrayText(page, selector) {
   const text = await page.locator(selector).innerText();
@@ -23,6 +29,7 @@ page.on("response", (r) => { if (r.status() >= 500) problems.push(`HTTP ${r.stat
 
 await page.goto(base);
 await page.waitForSelector("#welcome:not([hidden])");
+assert.equal(await page.isVisible("#workspace"), false, "with no projects only the welcome shows (not an empty workspace)");
 await page.click("#welcome-new");
 await page.fill('#new-form input[name="name"]', "Test World");
 await page.setInputFiles('#new-form input[name="map"]', `${dir}/map.png`);
@@ -42,6 +49,10 @@ const distinct = await page.evaluate(() => {
   return seen.size;
 });
 assert.ok(distinct >= 3, `expected several colours on the map, saw ${distinct}`);
+
+// with no peoples yet the forms to add some start open (and fold away once there are peoples)
+assert.equal(await page.evaluate(() => document.querySelector('[data-fold="peoples-add"]').open), true);
+assert.equal(await page.evaluate(() => document.querySelector('[data-fold="peoples-fill"]').open), true);
 
 // simulate (no peoples yet -> offers to add random ones)
 await page.click("#simulate");
@@ -88,6 +99,11 @@ assert.equal(await page.locator("#panel-log .event").count(), before);
 
 // settings: change a sim parameter and save
 await page.click("#tab-settings");
+const foldOpen = (page, id) => page.evaluate((i) => document.querySelector(`[data-fold="${i}"]`).open, id);
+assert.equal(await foldOpen(page, "settings-world"), true, "the World section starts open");
+assert.equal(await foldOpen(page, "settings-sim"), false, "the long tuning list starts folded");
+assert.match(await page.locator('[data-fold="settings-sim"] > summary .count').innerText(), /^\d+$/);
+await openFold(page, "settings-sim");
 await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
 await page.click('#panel-settings button.primary >> text=Save settings');
 await page.waitForSelector(".toast:has-text('Settings saved')");
@@ -119,6 +135,20 @@ await page.waitForFunction((n) => {
   return !panel.hidden && panel.textContent.includes(n) && panel.querySelector(".event") !== null;
 }, firstName);
 await assertNoStrayText(page, "#panel-details");
+// the long sections start folded (with counts), open on a click, and stay as left when the page redraws
+assert.equal(await foldOpen(page, "details-relations"), true);
+assert.equal(await foldOpen(page, "details-wars"), false);
+assert.equal(await foldOpen(page, "details-events"), false);
+assert.match(await page.locator('[data-fold="details-wars"] > summary .count').innerText(), /^\d+$/);
+assert.equal(await page.locator('[data-fold="details-wars"] .relation').first().isVisible(), false, "a folded section hides its body");
+await openFold(page, "details-wars");
+assert.equal(await page.locator('[data-fold="details-wars"] .relation').first().isVisible(), true);
+await page.click("#panel-details [data-fold='details-relations'] > summary"); // close one, then redraw the page
+await page.click("#tab-peoples");
+await page.click("#tab-details"); // (loads the details again, which redraws them)
+assert.equal(await foldOpen(page, "details-wars"), true, "an opened section stays open");
+assert.equal(await foldOpen(page, "details-relations"), false, "a closed section stays closed");
+await page.click("#panel-details [data-fold='details-relations'] > summary"); // and back to open
 const detailsText = await page.locator("#panel-details").innerText();
 assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Places") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Ruled by") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
 await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
@@ -185,11 +215,39 @@ for (const label of ["Capital", "City", "Port", "Fortress", "Holy site", "Monume
 }
 assert.equal(await page.locator("#place-key canvas").count(), 8, "one drawn mark per kind plus the ruin");
 await page.screenshot({ path: `${dir}/place-key.png`, fullPage: true });
+
+// the Layers menu: closed by default, opens on a click, closes on Escape or a click elsewhere
+assert.equal(await page.isVisible("#show-places"), false, "the layer checkboxes are tucked into the menu");
+await page.click("#layers > summary");
+assert.equal(await page.isVisible("#show-places"), true, "the menu opens");
+await page.screenshot({ path: `${dir}/layers.png`, fullPage: false });
+await page.keyboard.press("Escape");
+assert.equal(await page.isVisible("#show-places"), false, "Escape closes the menu");
+await page.click("#layers > summary");
+await page.click("#time-label"); // a click elsewhere
+assert.equal(await page.isVisible("#show-places"), false, "a click elsewhere closes the menu");
+await page.click("#layers > summary");
+await page.focus("#show-places");
+assert.equal(await page.isVisible("#show-places"), true, "focus inside keeps the menu open");
+await page.focus("#play"); // focus moves out of the menu
+assert.equal(await page.isVisible("#show-places"), false, "moving focus out closes the menu");
+await page.click("#layers > summary");
 await page.uncheck("#show-places");
 assert.ok(await page.locator("#place-key").isHidden(), "the key hides with the markers");
+assert.ok(await page.locator("#place-key-wrap").isHidden(), "and so does its heading");
 await page.check("#show-places");
 assert.ok(await page.locator("#show-places").isChecked(), "places toggle");
 assert.ok(await page.locator("#place-key").isVisible(), "the key returns with the markers");
+await page.uncheck("#show-borders"); // (the other layers draw without trouble)
+await page.check("#show-borders");
+await page.keyboard.press("Escape");
+
+// the key folds away on its own and remembers it
+await page.click("#place-key-wrap > summary");
+assert.equal(await page.isVisible("#place-key"), false, "the key folds");
+await page.waitForFunction(() => localStorage.getItem("fold:place-key") === "0"); // (the toggle event is async)
+await page.click("#place-key-wrap > summary");
+assert.equal(await page.isVisible("#place-key"), true, "and unfolds");
 
 // a failing history fetch shows an error once and does not loop; "Try again" recovers
 let failedCalls = 0;
@@ -213,6 +271,7 @@ assert.equal(await page.getAttribute("#play", "aria-label"), "Play");
 
 // terrain painting: pending corrections, consent to discard history, then apply
 await page.click("#tab-settings");
+await openFold(page, "settings-terrain");
 await page.click("text=Paint terrain");
 await page.waitForSelector("#mode-hint:not([hidden])");
 await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3);
@@ -244,6 +303,7 @@ await page.click('#new-form button[type="submit"]');
 await page.waitForSelector("#workspace:not([hidden])");
 assert.equal(await page.inputValue("#project-select"), "generated-world");
 await page.click("#tab-settings");
+await openFold(page, "settings-features");
 await page.selectOption('select[aria-label="Feature to place"]', "lake");
 await page.click("text=Place features");
 await page.waitForSelector("#mode-hint:not([hidden])");
@@ -256,6 +316,215 @@ await page.mouse.click(gbox.x + gbox.width * 0.5, gbox.y + gbox.height * 0.5);
 await page.waitForFunction(() => /Apply [1-9]\d* correction/.test(document.querySelector("#panel-settings").textContent));
 await page.click("#panel-settings button:has-text('Apply')");
 await page.waitForSelector(".toast:has-text('Terrain corrected')");
+
+{
+// ---- the layout: one row of tabs, a sticky resizable side panel, keyboard tabs -----------------
+await page.click("#tab-peoples");
+const tabBoxes = [];
+for (const name of ["peoples", "log", "details", "relations", "region", "settings"]) {
+  tabBoxes.push(await page.locator(`#tab-${name}`).boundingBox());
+}
+assert.ok(tabBoxes.every((b) => b && Math.abs(b.y - tabBoxes[0].y) < 1.5), "all six tabs share one row");
+for (let i = 0; i < tabBoxes.length - 1; i++) {
+  assert.ok(tabBoxes[i].x + tabBoxes[i].width <= tabBoxes[i + 1].x + 1, `tab ${i} overlaps the next`);
+}
+await page.screenshot({ path: `${dir}/layout.png`, fullPage: false });
+
+// the panel stays beside the map when the page is scrolled (use a short window so it scrolls)
+await page.setViewportSize({ width: 1280, height: 520 });
+await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+const stuck = await page.locator("aside.side").boundingBox();
+assert.ok(stuck.y >= 0 && stuck.y < 160, `the side panel scrolled away (top ${stuck.y})`);
+assert.ok(stuck.y + stuck.height <= 521, "the side panel is cut off by the window");
+await page.setViewportSize({ width: 1280, height: 900 });
+await page.evaluate(() => window.scrollTo(0, 0));
+
+// a field the browser rejects must not hide in a folded section: Save opens the fold
+await page.click("#tab-settings");
+await openFold(page, "settings-sim");
+await page.fill('#panel-settings input[name="sim.war_chance"]', "");
+await page.click('[data-fold="settings-sim"] > summary');
+assert.equal(await foldOpen(page, "settings-sim"), false);
+await page.click("#panel-settings button:has-text('Save settings')");
+await page.waitForFunction(() => document.querySelector('[data-fold="settings-sim"]').open);
+await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
+await page.click("#tab-peoples");
+
+// tabs: arrows, Home and End move between them, and only the selected tab is a tab stop
+await page.focus("#tab-peoples");
+await page.keyboard.press("ArrowRight");
+assert.equal(await page.getAttribute("#tab-log", "aria-selected"), "true");
+assert.equal(await page.evaluate(() => document.activeElement.id), "tab-log");
+assert.equal(await page.getAttribute("#tab-peoples", "tabindex"), "-1");
+assert.equal(await page.getAttribute("#tab-log", "tabindex"), "0");
+await page.keyboard.press("End");
+assert.equal(await page.getAttribute("#tab-settings", "aria-selected"), "true");
+await page.keyboard.press("ArrowRight"); // wraps round to the first
+assert.equal(await page.getAttribute("#tab-peoples", "aria-selected"), "true");
+await page.keyboard.press("ArrowLeft"); // and back to the last
+assert.equal(await page.getAttribute("#tab-settings", "aria-selected"), "true");
+await page.keyboard.press("Home");
+assert.equal(await page.getAttribute("#tab-peoples", "aria-selected"), "true");
+assert.equal(await page.isHidden("#panel-log"), true);
+
+// resizing: the arrow keys, then a drag, and the width is remembered across a reload
+const sideWidth = async () => (await page.locator("aside.side").boundingBox()).width;
+await page.focus("#side-resizer");
+await page.keyboard.press("Enter"); // the default width
+const defaultWidth = await sideWidth();
+await page.keyboard.press("ArrowLeft");
+await page.keyboard.press("ArrowLeft");
+const wider = await sideWidth();
+assert.ok(wider > defaultWidth + 25, `the arrow keys should widen the panel (${defaultWidth} -> ${wider})`);
+await page.keyboard.press("ArrowRight");
+assert.ok((await sideWidth()) < wider, "ArrowRight narrows it again");
+const handle = await page.locator("#side-resizer").boundingBox();
+const startX = handle.x + handle.width / 2;
+const startY = handle.y + 200;
+const before = await sideWidth();
+await page.mouse.move(startX, startY);
+await page.mouse.down();
+await page.mouse.move(startX - 90, startY, { steps: 6 });
+await page.mouse.up();
+const dragged = await sideWidth();
+assert.ok(dragged > before + 60, `dragging the handle left should widen the panel (${before} -> ${dragged})`);
+const shownWidth = await page.getAttribute("#side-resizer", "aria-valuenow");
+await page.waitForFunction(() => localStorage.getItem("fold:details-wars") === "1"); // (the toggle event is async)
+await page.reload();
+await page.waitForSelector("#workspace:not([hidden])");
+assert.equal(await page.getAttribute("#side-resizer", "aria-valuenow"), shownWidth, "the width is remembered");
+assert.equal(await page.evaluate(() => localStorage.getItem("fold:details-wars")), "1", "an opened fold is remembered");
+assert.ok(Math.abs((await sideWidth()) - dragged) < 6, "the remembered width is applied");
+await page.keyboard.press("Escape");
+await page.focus("#side-resizer");
+await page.keyboard.press("End");
+assert.ok((await sideWidth()) > dragged, "End goes to the widest the window allows");
+await page.keyboard.press("Home");
+assert.ok((await sideWidth()) < defaultWidth, "Home goes to the narrowest");
+await page.keyboard.press("Enter");
+await assertNoStrayText(page, "#panel-peoples");
+
+// a narrow window: the panel stacks under the map, the tabs are all reachable, nothing sticks or hides the handle
+const widthBeforeNarrow = await sideWidth();
+await page.setViewportSize({ width: 700, height: 900 });
+assert.equal(await page.isHidden("#side-resizer"), true, "no resize handle when stacked");
+const narrowSide = await page.locator("aside.side").boundingBox();
+assert.ok(narrowSide.width <= 700, "the panel fits the narrow window");
+const narrowMap = await page.locator(".stage").boundingBox();
+assert.ok(narrowSide.y >= narrowMap.y + narrowMap.height - 2, "the panel sits below the map when stacked");
+await page.locator("#tab-settings").scrollIntoViewIfNeeded();
+await page.click("#tab-settings");
+assert.equal(await page.getAttribute("#tab-settings", "aria-selected"), "true");
+await page.screenshot({ path: `${dir}/narrow.png`, fullPage: true });
+await page.setViewportSize({ width: 1280, height: 900 });
+assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and widening the window keeps the panel width you chose");
+}
+
+// ---- zooming and panning the map ------------------------------------------------------------
+{
+  const canvas = page.locator("#map");
+  const width = async () => (await canvas.boundingBox()).width;
+  const frameScroll = () =>
+    page.evaluate(() => { const w = document.querySelector(".canvas-wrap"); return { left: w.scrollLeft, top: w.scrollTop }; });
+  const label = () => page.locator("#zoom-label").innerText();
+  const fit = await width();
+  assert.equal(await label(), "100%");
+  assert.equal(await page.isDisabled("#zoom-fit"), true, "nothing to fit at fit");
+  assert.equal(await page.isDisabled("#zoom-out"), true, "cannot zoom out past fit");
+
+  // zoom with the wheel at a point: the spot of the map under the pointer must stay under it
+  const box = await canvas.boundingBox();
+  const px = box.x + box.width * 0.42;
+  const py = box.y + box.height * 0.47;
+  const spot = async () => {
+    const r = await canvas.boundingBox();
+    return { x: (px - r.x) / r.width, y: (py - r.y) / r.height };
+  };
+  await page.mouse.move(px, py);
+  const was = await spot();
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction(() => document.querySelector("#zoom-label").textContent !== "100%");
+  assert.equal(await label(), "125%");
+  assert.ok((await width()) > fit * 1.2, "the wheel zooms in");
+  assert.equal(await page.evaluate(() => window.scrollY), 0, "zooming does not scroll the page");
+  const once = await spot();
+  assert.ok(Math.abs(once.x - was.x) < 0.006 && Math.abs(once.y - was.y) < 0.006, `the pointer drifted (${JSON.stringify(was)} -> ${JSON.stringify(once)})`);
+  await page.mouse.wheel(0, -120);
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction(() => document.querySelector("#zoom-label").textContent === "195%");
+  const thrice = await spot();
+  assert.ok(Math.abs(thrice.x - was.x) < 0.006 && Math.abs(thrice.y - was.y) < 0.006, `the pointer drifted over three steps (${JSON.stringify(was)} -> ${JSON.stringify(thrice)})`);
+  // and what the map says is under the pointer follows: hovering shows a region, and a click selects it
+  await page.mouse.move(px + 1, py);
+  await page.mouse.move(px, py);
+  const hover = await page.locator("#hover-info").innerText();
+  assert.ok(hover.length > 0, "hovering a zoomed map still describes what is under the pointer");
+
+  // a sideways scroll (a trackpad) is not a zoom
+  await page.mouse.move(px, py);
+  const beforeSideways = await frameScroll();
+  await page.mouse.wheel(90, 0);
+  await page.waitForFunction(
+    (left) => document.querySelector(".canvas-wrap").scrollLeft !== left, beforeSideways.left, { timeout: 3000 },
+  );
+  assert.equal(await label(), "195%", "a sideways scroll leaves the zoom alone");
+  assert.ok((await frameScroll()).left > beforeSideways.left, "and scrolls a zoomed map sideways as usual");
+
+  // keys: + - 0 and the arrows (the map has focus)
+  await page.focus("#map");
+  await page.keyboard.press("0");
+  assert.equal(await label(), "100%");
+  assert.ok(Math.abs((await width()) - fit) < 1.5, "0 fits the whole map again");
+  await page.keyboard.press("+");
+  await page.keyboard.press("+");
+  await page.keyboard.press("+");
+  assert.equal(await label(), "195%");
+  const start = await frameScroll();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  const panned = await frameScroll();
+  assert.ok(panned.left > start.left && panned.top >= start.top, "the arrow keys pan a zoomed map");
+  await page.keyboard.press("ArrowLeft");
+  assert.ok((await frameScroll()).left < panned.left, "and back");
+  await page.keyboard.press("-");
+  assert.equal(await label(), "156%");
+
+  // dragging with the middle button, or with Space held, pans instead of clicking or painting
+  const selectedTab = () => page.evaluate(() => document.querySelector('[role="tab"][aria-selected="true"]').id);
+  const tabBeforePanning = await selectedTab();
+  const wrapBox = await page.locator(".canvas-wrap").boundingBox();
+  const cx = wrapBox.x + wrapBox.width / 2;
+  const cy = wrapBox.y + wrapBox.height / 2;
+  const before = await frameScroll();
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(cx - 60, cy - 40, { steps: 5 });
+  await page.mouse.up({ button: "middle" });
+  const dragged = await frameScroll();
+  assert.ok(dragged.left > before.left + 20, `a middle-button drag pans (${before.left} -> ${dragged.left})`);
+  await page.keyboard.down(" ");
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 40, cy, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up(" ");
+  assert.ok((await frameScroll()).left < dragged.left - 10, "a Space-drag pans too");
+  assert.equal(await selectedTab(), tabBeforePanning, "panning must not select a region or change tabs");
+  await page.screenshot({ path: `${dir}/zoomed.png`, fullPage: false });
+
+  // the buttons, and the limits
+  await page.click("#zoom-in");
+  assert.equal(await label(), "195%");
+  await page.click("#zoom-fit");
+  assert.equal(await label(), "100%");
+  assert.ok(Math.abs((await width()) - fit) < 1.5);
+  await page.focus("#map");
+  for (let i = 0; i < 12; i++) await page.keyboard.press("+");
+  assert.equal(await label(), "800%", "the zoom stops at its limit");
+  assert.equal(await page.isDisabled("#zoom-in"), true);
+  await page.click("#zoom-fit");
+  assert.equal(await page.evaluate(() => document.querySelector(".canvas-wrap").scrollLeft), 0);
+}
 
 await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
 await browser.close();

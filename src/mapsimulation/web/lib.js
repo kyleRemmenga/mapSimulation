@@ -363,3 +363,79 @@ export function placeMark(places) {
   const fallen = (places ?? []).filter((p) => p.fell !== null && p.fell !== undefined);
   return fallen.length ? { kind: pick(fallen).kind, ruin: true } : null;
 }
+
+export const SIDE_MIN_REM = 24;
+export const SIDE_MAX_REM = 60;
+export const SIDE_DEFAULT_REM = 32;
+
+/**
+ * The side panel's width in rem kept within [`SIDE_MIN_REM`, `SIDE_MAX_REM`] (and no wider than
+ * `maxFit` rem, when the window is small), rounded to a quarter rem; anything that is not a finite
+ * number gives the default.
+ */
+export function clampSideWidth(rem, maxFit = SIDE_MAX_REM) {
+  const value = rem === null || rem === "" || typeof rem === "boolean" ? NaN : Number(rem); // (null is not 0)
+  if (!Number.isFinite(value)) return SIDE_DEFAULT_REM;
+  const ceiling = Math.max(SIDE_MIN_REM, Math.min(SIDE_MAX_REM, maxFit));
+  return Math.round(Math.min(ceiling, Math.max(SIDE_MIN_REM, value)) * 4) / 4;
+}
+
+/**
+ * The tab to select after pressing `key` on tab number `index` of `count` (Left/Right wrap around,
+ * Home/End jump to the ends), or null for a key that does not move between tabs.
+ */
+export function tabAfterKey(key, index, count) {
+  if (count <= 0) return null;
+  if (key === "ArrowRight") return (index + 1) % count;
+  if (key === "ArrowLeft") return (index - 1 + count) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}
+
+export const ZOOM_MIN = 1;
+export const ZOOM_MAX = 8;
+const ZOOM_FACTOR = 1.25;
+
+/** `zoom` kept within [`ZOOM_MIN`, `ZOOM_MAX`]; anything that is not a finite number gives the minimum. */
+export function clampZoom(zoom) {
+  const value = Number(zoom);
+  if (!Number.isFinite(value)) return ZOOM_MIN;
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+}
+
+/**
+ * The zoom one step in (`direction` > 0) or out (`direction` < 0) from `zoom`: a fixed factor per
+ * step, clamped, rounded to a thousandth, and snapping back to exactly 1 when within a hair of it.
+ * A direction of 0 changes nothing.
+ */
+export function zoomStep(zoom, direction) {
+  if (!direction) return clampZoom(zoom);
+  const next = clampZoom(zoom * (direction > 0 ? ZOOM_FACTOR : 1 / ZOOM_FACTOR));
+  const rounded = Math.round(next * 1000) / 1000;
+  return rounded < 1.02 ? ZOOM_MIN : rounded;
+}
+
+/**
+ * The scroll offsets that keep the map point under the pointer fixed while the zoom changes from
+ * `oldZoom` to `newZoom`. `pointerX`/`pointerY` are the pointer's position inside the scrolling frame
+ * (not the page); the result is never negative (the browser clamps it to the far edge).
+ */
+export function scrollForZoom({ scrollLeft, scrollTop, pointerX, pointerY, oldZoom, newZoom }) {
+  const ratio = newZoom / oldZoom;
+  return {
+    left: Math.max(0, (scrollLeft + pointerX) * ratio - pointerX),
+    top: Math.max(0, (scrollTop + pointerY) * ratio - pointerY),
+  };
+}
+
+/** How far an arrow key pans a frame of the given size (a tenth of it), or null for other keys. */
+export function panStep(key, width, height) {
+  const dx = Math.max(8, Math.round(width / 10));
+  const dy = Math.max(8, Math.round(height / 10));
+  if (key === "ArrowLeft") return { dx: -dx, dy: 0 };
+  if (key === "ArrowRight") return { dx, dy: 0 };
+  if (key === "ArrowUp") return { dx: 0, dy: -dy };
+  if (key === "ArrowDown") return { dx: 0, dy };
+  return null;
+}

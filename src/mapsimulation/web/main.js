@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -28,6 +28,32 @@ function h(tag, props = {}, ...children) {
  *  writing the text "null"), so a panel can list `condition ? element : null`. */
 function setChildren(parent, ...children) {
   parent.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+}
+
+/** Whether the fold `id` was left open (`fallback` if it was never toggled or storage is unavailable). */
+const foldMemory = new Map(); // (kept too, so folds hold their state for the page even if storage is unavailable)
+function readFold(id, fallback) {
+  try {
+    const stored = localStorage.getItem(`fold:${id}`);
+    if (stored !== null) return stored === "1";
+  } catch { /* storage unavailable */ }
+  return foldMemory.has(id) ? foldMemory.get(id) : fallback;
+}
+
+/**
+ * A foldable section: a native `<details>` whose summary is the heading (with a count when given).
+ * Whether it is open is remembered per `id`, so it survives re-renders and reloads. `children`
+ * may contain null (skipped). Headings keep their text, so tests and screen readers find them.
+ */
+function section(id, title, children, { open = true, count = null } = {}) {
+  const el = h("details", { className: "fold", open: readFold(id, open), "data-fold": id },
+    h("summary", {}, h("h3", {}, title), count === null ? null : h("span", { className: "count" }, String(count))),
+    h("div", { className: "fold-body" }, ...children));
+  el.addEventListener("toggle", () => {
+    foldMemory.set(id, el.open);
+    try { localStorage.setItem(`fold:${id}`, el.open ? "1" : "0"); } catch { /* storage unavailable */ }
+  });
+  return el;
 }
 
 // ---- talking to the server ------------------------------------------------------------------------
@@ -86,7 +112,7 @@ const S = {
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
   generation: 0, // bumped whenever the project changes, so late responses about the old one are dropped
   logToken: 0, logMore: false,
-  playing: null, scale: 1, hover: null,
+  playing: null, scale: 1, hover: null, zoom: 1,
 };
 
 function remember(slug) { try { localStorage.setItem("slug", slug); } catch { /* storage unavailable */ } }
@@ -148,6 +174,7 @@ async function loadProject(slug) {
   remember(slug);
   S.selected = null;
   S.story = null;
+  setZoom(1); // (a new project is shown fitted)
   S.relations = null;
   S.relationsPeople = "";
   S.detailId = null;
@@ -322,7 +349,7 @@ function drawMap() {
   }
   ctx.putImageData(image, 0, 0);
   if ($("#show-places").checked) drawPlaces(ctx, scale);
-  $("#place-key").hidden = !$("#show-places").checked;
+  $("#place-key-wrap").hidden = !$("#show-places").checked;
   $("#backdrop").hidden = !$("#show-backdrop").checked;
   canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
 }
@@ -379,12 +406,11 @@ function renderPlaceKey() {
     return canvas;
   };
   key.replaceChildren(
-    h("span", { className: "muted" }, "Places:"),
     ...Object.entries(PLACE_LABELS).map(([kind, label]) =>
       h("span", { className: "legend-item" }, swatch(kind, false), label)),
     h("span", { className: "legend-item" }, swatch("city", true), "Ruin (hollow, grey)"),
   );
-  key.hidden = !$("#show-places").checked;
+  $("#place-key-wrap").hidden = !$("#show-places").checked;
 }
 
 function regionAtCell(cell) {
@@ -406,6 +432,128 @@ function describeRegion(region) {
   const here = (S.world.places?.[region.id] ?? []).filter((x) => x.fell == null).map((x) => x.name);
   const places = here.length ? ` · ${here.join(", ")}` : "";
   return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}${ruinNote(region.id)}${places}`;
+}
+
+// ---- zooming and panning the map ----------------------------------------------------------------------------------
+
+/**
+ * The width the map has when it fits its frame: its drawn width, or the frame's if that is smaller.
+ * (Worked out from sizes, not measured: scrollbars on a zoomed frame would change a measurement.)
+ */
+function fitWidth() {
+  return Math.min($("#map").width, $(".canvas-wrap").getBoundingClientRect().width);
+}
+
+/** The height of the frame when the map fits it (so a zoomed frame keeps that size). */
+function fitHeight() {
+  const canvas = $("#map");
+  return canvas.height ? (fitWidth() * canvas.height) / canvas.width : 0;
+}
+
+/** Re-applies the zoom after the frame changed size (a window or panel resize). */
+function refreshZoom() {
+  if (S.zoom <= 1) return;
+  const wrap = $(".canvas-wrap");
+  $("#map").style.width = `${fitWidth() * S.zoom}px`;
+  wrap.style.height = `${fitHeight()}px`;
+}
+
+function showZoom() {
+  $("#zoom-label").textContent = `${Math.round(S.zoom * 100)}%`;
+  $("#zoom-out").disabled = S.zoom <= 1;
+  $("#zoom-fit").disabled = S.zoom <= 1;
+  $("#zoom-in").disabled = S.zoom >= ZOOM_MAX;
+  $("#map").classList.toggle("pannable", S.zoom > 1);
+}
+
+/**
+ * Zooms the map to `zoom` (a multiple of its fitted size). The point under (`clientX`, `clientY`)
+ * stays put, or the middle of the frame when none is given. The canvas keeps its drawing and only
+ * changes its displayed size inside the scrolling frame, so pointer-to-cell mapping stays exact.
+ */
+function setZoom(zoom, at = null) {
+  const wrap = $(".canvas-wrap");
+  const canvas = $("#map");
+  const next = clampZoom(zoom);
+  if (next === S.zoom) return;
+  const frame = wrap.getBoundingClientRect();
+  const pointerX = at ? at.clientX - frame.left : wrap.clientWidth / 2;
+  const pointerY = at ? at.clientY - frame.top : wrap.clientHeight / 2;
+  const fit = next === 1 ? 0 : fitWidth();
+  const oldZoom = S.zoom;
+  // the frame keeps the height it had when fitted, so zooming scrolls it instead of growing it
+  wrap.style.height = next === 1 ? "" : `${fitHeight()}px`;
+  S.zoom = next;
+  canvas.style.width = next === 1 ? "" : `${fit * next}px`;
+  canvas.style.maxWidth = next === 1 ? "" : "none";
+  wrap.classList.toggle("zoomed", next > 1);
+  const to = scrollForZoom({ scrollLeft: wrap.scrollLeft, scrollTop: wrap.scrollTop, pointerX, pointerY, oldZoom, newZoom: next });
+  wrap.scrollLeft = to.left;
+  wrap.scrollTop = to.top;
+  showZoom();
+}
+
+function setupZoom() {
+  const wrap = $(".canvas-wrap");
+  const canvas = $("#map");
+  $("#zoom-in").addEventListener("click", () => setZoom(zoomStep(S.zoom, 1)));
+  $("#zoom-out").addEventListener("click", () => setZoom(zoomStep(S.zoom, -1)));
+  $("#zoom-fit").addEventListener("click", () => setZoom(1));
+  // the wheel over the map zooms around the pointer; at a limit it is left to scroll the page
+  let wheel = 0; // scroll distance gathered towards the next zoom step (a trackpad sends many small ones)
+  canvas.addEventListener("wheel", (event) => {
+    if (event.shiftKey || event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return; // (sideways scrolls are left alone)
+    const next = zoomStep(S.zoom, event.deltaY < 0 ? 1 : -1);
+    if (next === S.zoom) { wheel = 0; return; } // at a limit: left to scroll the page
+    event.preventDefault();
+    wheel += event.deltaY * (event.deltaMode === 1 ? 16 : 1); // (lines to pixels)
+    if (Math.abs(wheel) < 50) return;
+    const direction = wheel < 0 ? 1 : -1;
+    wheel = 0;
+    setZoom(zoomStep(S.zoom, direction), event);
+  }, { passive: false });
+  canvas.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "+" || event.key === "=") setZoom(zoomStep(S.zoom, 1));
+    else if (event.key === "-" || event.key === "_") setZoom(zoomStep(S.zoom, -1));
+    else if (event.key === "0" || event.key === "Home") setZoom(1);
+    else {
+      const pan = S.zoom > 1 ? panStep(event.key, wrap.clientWidth, wrap.clientHeight) : null;
+      if (!pan) return;
+      wrap.scrollBy(pan.dx, pan.dy);
+    }
+    event.preventDefault();
+  });
+  // pan by dragging with the middle button, or with Space held (painting and stamping keep the left button)
+  let spaceDown = false;
+  canvas.addEventListener("keydown", (event) => { if (event.key === " ") { spaceDown = true; event.preventDefault(); } });
+  canvas.addEventListener("keyup", (event) => { if (event.key === " ") spaceDown = false; });
+  canvas.addEventListener("blur", () => { spaceDown = false; });
+  let drag = null;
+  canvas.addEventListener("pointerdown", (event) => {
+    if (S.zoom <= 1 || !(event.button === 1 || (event.button === 0 && spaceDown))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation(); // (not a click, a paint or a stamp)
+    canvas.setPointerCapture(event.pointerId);
+    canvas.classList.add("panning");
+    drag = { x: event.clientX, y: event.clientY, left: wrap.scrollLeft, top: wrap.scrollTop };
+  }, true);
+  canvas.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    event.stopImmediatePropagation();
+    wrap.scrollLeft = drag.left - (event.clientX - drag.x);
+    wrap.scrollTop = drag.top - (event.clientY - drag.y);
+  }, true);
+  const end = (event) => {
+    if (!drag) return;
+    event.stopImmediatePropagation();
+    drag = null;
+    canvas.classList.remove("panning");
+  };
+  canvas.addEventListener("pointerup", end, true);
+  canvas.addEventListener("pointercancel", end, true);
+  canvas.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); }); // (no autoscroll)
+  showZoom();
 }
 
 function setupMapEvents() {
@@ -519,10 +667,12 @@ function setupTimeline() {
 
 // ---- tabs ------------------------------------------------------------------------------------------------------
 
-function selectTab(name) {
+function selectTab(name, { focus = false } = {}) {
   for (const tab of document.querySelectorAll('[role="tab"]')) {
     const active = tab.id === `tab-${name}`;
     tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1; // (only the selected tab is a tab stop; arrows move between tabs)
+    if (active && focus) tab.focus();
     $(`#${tab.getAttribute("aria-controls")}`).hidden = !active;
   }
   if (name === "relations" && S.summary) guard(loadRelations);
@@ -530,9 +680,108 @@ function selectTab(name) {
 }
 
 function setupTabs() {
-  for (const tab of document.querySelectorAll('[role="tab"]')) {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  tabs.forEach((tab, index) => {
     tab.addEventListener("click", () => selectTab(tab.id.replace("tab-", "")));
-  }
+    tab.addEventListener("keydown", (event) => {
+      const target = tabAfterKey(event.key, index, tabs.length);
+      if (target === null) return;
+      event.preventDefault();
+      selectTab(tabs[target].id.replace("tab-", ""), { focus: true });
+    });
+  });
+}
+
+// ---- the layout: a resizable side panel under a sticky header -----------------------------------------------------
+
+const remPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+
+function readSideWidth() {
+  try {
+    const stored = localStorage.getItem("sideWidth");
+    return stored === null ? null : clampSideWidth(Number(stored));
+  } catch { return null; /* storage unavailable */ }
+}
+
+let chosenWidth = null; // the side width the user last chose (or had saved), in rem; null = the default
+
+function setSideWidth(rem, { remember = true } = {}) {
+  const shown = $("main").clientWidth; // (0 while the workspace is hidden: then there is no limit to apply)
+  const width = clampSideWidth(rem, shown ? shown / remPx() - 12 : SIDE_MAX_REM); // leave the map 12rem
+  document.documentElement.style.setProperty("--side-w", `${width}rem`);
+  const bar = $("#side-resizer");
+  if (remember) chosenWidth = width;
+  bar.setAttribute("aria-valuenow", String(Math.round(width)));
+  bar.setAttribute("aria-valuetext", `${Math.round(width)} rem wide`);
+  refreshZoom(); // (the map's frame changes width with the panel)
+  if (remember) { try { localStorage.setItem("sideWidth", String(width)); } catch { /* storage unavailable */ } }
+  return width;
+}
+
+function setupLayout() {
+  const topbar = $(".topbar");
+  const syncTopbar = () => document.documentElement.style.setProperty("--topbar-h", `${topbar.offsetHeight}px`);
+  syncTopbar();
+  if (typeof ResizeObserver === "function") new ResizeObserver(syncTopbar).observe(topbar);
+  window.addEventListener("resize", syncTopbar);
+
+  const bar = $("#side-resizer");
+  bar.setAttribute("aria-valuemin", String(SIDE_MIN_REM));
+  bar.setAttribute("aria-valuemax", String(SIDE_MAX_REM));
+  const saved = readSideWidth();
+  if (saved !== null) { chosenWidth = saved; setSideWidth(saved, { remember: false }); }
+  else bar.setAttribute("aria-valuenow", String(Math.round($(".side").getBoundingClientRect().width / remPx())));
+  const current = () => $(".side").getBoundingClientRect().width / remPx();
+  bar.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    bar.setPointerCapture(event.pointerId);
+    bar.classList.add("dragging");
+    const startX = event.clientX; // (the width changes by how far the pointer has moved: no jump on grabbing)
+    const startWidth = current();
+    const move = (e) => setSideWidth(startWidth + (startX - e.clientX) / remPx(), { remember: false });
+    const stop = () => {
+      bar.classList.remove("dragging");
+      bar.removeEventListener("pointermove", move);
+      bar.removeEventListener("pointerup", stop);
+      bar.removeEventListener("pointercancel", stop);
+      setSideWidth(current()); // (remember where it ended)
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", stop);
+    bar.addEventListener("pointercancel", stop);
+  });
+  bar.addEventListener("keydown", (event) => {
+    const step = event.shiftKey ? 4 : 1;
+    if (event.key === "ArrowLeft") setSideWidth(current() + step);
+    else if (event.key === "ArrowRight") setSideWidth(current() - step);
+    else if (event.key === "Home") setSideWidth(SIDE_MIN_REM);
+    else if (event.key === "End") setSideWidth(SIDE_MAX_REM);
+    else if (event.key === "Enter") setSideWidth(SIDE_DEFAULT_REM); // back to the default
+    else return;
+    event.preventDefault();
+  });
+  window.addEventListener("resize", () => {
+    // stay within the window: re-apply the width the user chose (not the measured one: below the
+    // breakpoint the panel is stacked and full width, and that is not a choice to keep)
+    if (chosenWidth !== null && bar.offsetParent !== null) setSideWidth(chosenWidth, { remember: false });
+    refreshZoom();
+  });
+
+  // the Layers menu closes on Escape or a click elsewhere; the place key remembers whether it was folded
+  const layers = $("#layers");
+  document.addEventListener("click", (event) => { if (layers.open && !layers.contains(event.target)) layers.open = false; });
+  layers.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && layers.open) { layers.open = false; layers.querySelector("summary").focus(); }
+  });
+  layers.addEventListener("focusout", (event) => { // tabbing out of the menu closes it
+    if (layers.open && event.relatedTarget && !layers.contains(event.relatedTarget)) layers.open = false;
+  });
+  const keyWrap = $("#place-key-wrap");
+  keyWrap.open = readFold("place-key", true);
+  keyWrap.addEventListener("toggle", () => {
+    try { localStorage.setItem("fold:place-key", keyWrap.open ? "1" : "0"); } catch { /* storage unavailable */ }
+  });
 }
 
 // ---- rendering the panels -----------------------------------------------------------------------------------------
@@ -655,21 +904,24 @@ function renderPeoples() {
       h("span", { className: "stats" }, `${p.temperament} · split from ${parent ? parent.name : p.parent} in ${formatYear(p.born)} · ${status}`),
     );
   });
+  const empty = allPeoples().length === 0; // (with none yet, the forms to add some start open)
   const add = h("form", { id: "add-people", onsubmit: (event) => { event.preventDefault(); addPeople(new FormData(event.target)); } },
-    h("h3", {}, "Add a people"),
-    h("label", {}, "Name", h("input", { name: "name", required: true, maxlength: 80, autocomplete: "off" })),
-    traitSliders("add", () => 0.5),
-    h("div", { className: "buttons left" }, h("button", { type: "submit" }, "Add people")),
+    section("peoples-add", "Add a people", [
+      h("label", {}, "Name", h("input", { name: "name", required: true, maxlength: 80, autocomplete: "off" })),
+      traitSliders("add", () => 0.5),
+      h("div", { className: "buttons left" }, h("button", { type: "submit" }, "Add people")),
+    ], { open: empty }),
   );
   const fill = h("form", { onsubmit: (event) => { event.preventDefault(); fillPeoples(Number(new FormData(event.target).get("count"))); } },
-    h("h3", {}, "Or add random peoples"),
-    h("label", { className: "inline" }, "How many", h("input", { name: "count", type: "number", min: 1, max: 50, value: 4 })),
-    h("button", { type: "submit" }, "Add"),
+    section("peoples-fill", "Or add random peoples", [
+      h("label", { className: "inline" }, "How many", h("input", { name: "count", type: "number", min: 1, max: 50, value: 4 })),
+      h("button", { type: "submit" }, "Add"),
+    ], { open: empty }),
   );
   setChildren(panel, 
     h("p", { className: "muted" }, `At ${formatYear(S.time)}.`),
     ...(items.length ? items : [h("p", { className: "muted" }, "No peoples yet. Add some, then simulate.")]),
-    ...(born.length ? [h("h3", {}, "Born in the history"), ...born] : []),
+    ...(born.length ? [section("peoples-born", "Born in the history", born, { count: born.length })] : []),
     add,
     fill,
   );
@@ -814,10 +1066,11 @@ function renderLogPanel() {
     ? h("button", { type: "button", onclick: () => loadLog(false) }, `Load more (${S.log.total - S.log.events.length} left)`)
     : null;
   const addNote = h("form", { onsubmit: (event) => { event.preventDefault(); addNoteFrom(new FormData(event.target)); } },
-    h("h3", {}, "Add your own entry"),
-    h("label", { className: "inline" }, "Year", h("input", { name: "time", type: "number", step: "any", value: Math.round(S.time), required: true, style: "width:6rem" })),
-    h("label", {}, "What happened", h("textarea", { name: "text", rows: 2, required: true, maxlength: 2000 })),
-    h("button", { type: "submit" }, "Add to history"),
+    section("log-add", "Add your own entry", [
+      h("label", { className: "inline" }, "Year", h("input", { name: "time", type: "number", step: "any", value: Math.round(S.time), required: true, style: "width:6rem" })),
+      h("label", {}, "What happened", h("textarea", { name: "text", rows: 2, required: true, maxlength: 2000 })),
+      h("button", { type: "submit" }, "Add to history"),
+    ], { open: false }),
   );
   setChildren(panel, 
     h("div", { className: "filters" }, peopleSelect),
@@ -918,34 +1171,39 @@ function renderDetails() {
   );
   setChildren(panel, 
     ...head,
-    h("h3", {}, "Relationships now"),
-    ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
-    past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
-    h("h3", {}, "Places"),
-    ...(places.held.length ? [h("p", { className: "muted" }, `Holds ${places.held.length} named place${places.held.length === 1 ? "" : "s"}; founded ${places.founded.length} in all.`), ...placeRows(places.held)] : [h("p", { className: "muted" }, "Holds no named places.")]),
-    ...(places.ruins.length ? [h("details", {}, h("summary", {}, `Ruins in its lands or of its making (${places.ruins.length})`), ...placeRows(places.ruins))] : []),
-    h("h3", {}, "Culture"),
-    h("strong", {}, culture.title),
-    ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
-    ...(cultureSteps.length > 1
-      ? [h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...cultureSteps.map((step) => h("div", { className: "relation" },
-          h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
-      : []),
-    h("h3", {}, "Faith"),
-    h("strong", {}, faith.title),
-    ...faith.lines.map((line) => h("p", { className: "muted" }, line)),
-    ...(faithSteps.length > 1
-      ? [h("details", {}, h("summary", {}, `Religious history (${faithSteps.length} steps)`), ...faithSteps.map((step) => h("div", { className: "relation" },
-          h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
-      : []),
-    h("h3", {}, "Rulers"),
-    ...(rulers.length
-      ? [h("details", { open: rulers.length <= 3 }, h("summary", {}, `${rulers.length} ruler${rulers.length === 1 ? "" : "s"}, newest first`), ...[...rulers].reverse().map(rulerRow))]
-      : [h("p", { className: "muted" }, "No rulers are recorded.")]),
-    h("h3", {}, "Wars"),
-    ...(S.detail.wars.length ? S.detail.wars.map(warCard) : [h("p", { className: "muted" }, "No wars yet.")]),
-    h("h3", {}, "Key events"),
-    ...(S.detail.key_events.length ? S.detail.key_events.map(eventCard) : [h("p", { className: "muted" }, "Nothing notable yet.")]),
+    section("details-relations", "Relationships now", [
+      ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
+      past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
+    ], { count: current.length }),
+    section("details-places", "Places", [
+      ...(places.held.length ? [h("p", { className: "muted" }, `Holds ${places.held.length} named place${places.held.length === 1 ? "" : "s"}; founded ${places.founded.length} in all.`), ...placeRows(places.held)] : [h("p", { className: "muted" }, "Holds no named places.")]),
+      ...(places.ruins.length ? [h("details", {}, h("summary", {}, `Ruins in its lands or of its making (${places.ruins.length})`), ...placeRows(places.ruins))] : []),
+    ], { count: places.held.length }),
+    section("details-culture", "Culture", [
+      h("strong", {}, culture.title),
+      ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
+      ...(cultureSteps.length > 1
+        ? [h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...cultureSteps.map((step) => h("div", { className: "relation" },
+            h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
+        : []),
+    ]),
+    section("details-faith", "Faith", [
+      h("strong", {}, faith.title),
+      ...faith.lines.map((line) => h("p", { className: "muted" }, line)),
+      ...(faithSteps.length > 1
+        ? [h("details", {}, h("summary", {}, `Religious history (${faithSteps.length} steps)`), ...faithSteps.map((step) => h("div", { className: "relation" },
+            h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
+        : []),
+    ]),
+    section("details-rulers", "Rulers", rulers.length
+      ? [...rulers].reverse().map(rulerRow) // newest first
+      : [h("p", { className: "muted" }, "No rulers are recorded.")], { open: false, count: rulers.length }),
+    section("details-wars", "Wars", S.detail.wars.length
+      ? S.detail.wars.map(warCard)
+      : [h("p", { className: "muted" }, "No wars yet.")], { open: false, count: S.detail.wars.length }),
+    section("details-events", "Key events", S.detail.key_events.length
+      ? S.detail.key_events.map(eventCard)
+      : [h("p", { className: "muted" }, "Nothing notable yet.")], { open: false, count: S.detail.key_events.length }),
   );
 }
 
@@ -1121,10 +1379,8 @@ function renderRegion() {
     S.regions.orphaned_names.length
       ? h("p", { className: "muted" }, `${S.regions.orphaned_names.length} of your region names no longer point at land.`)
       : null,
-    h("h3", {}, "Places here"),
-    ...placeRows(S.world.places?.[region.id] ?? []),
-    h("h3", {}, "History here"),
-    storySection(region.id),
+    section("region-places", "Places here", placeRows(S.world.places?.[region.id] ?? []), { count: (S.world.places?.[region.id] ?? []).length }),
+    section("region-history", "History here", [storySection(region.id)]),
   );
 }
 
@@ -1149,7 +1405,9 @@ const SIM_LABELS = {
   alliance_chance: "Alliance chance", alliance_duration: "Alliance length (years)", betrayal_chance: "Betrayal chance",
   intervention_chance: "Allies joining wars", trade_chance: "Trade chance", trade_duration: "Trade route length (years)",
   trade_bonus: "Trade bonus", disaster_rate: "Disasters per century", cataclysm_chance: "Cataclysm chance",
-  ruin_years: "Ruin recovery (years)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
+  ruin_years: "Ruin recovery (years)", split_chance: "Chance an overextended people splits",
+  cohesion_share: "Share of the map a middling people holds", collapse_share: "Share of the map where a realm may shatter",
+  civil_war_share: "Share of its land that rebels take", max_peoples: "Most peoples alive (no splits above)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
 };
 
 function renderSettings() {
@@ -1160,19 +1418,27 @@ function renderSettings() {
   const simInputs = Object.entries(c.sim).map(([key, value]) =>
     h("label", {}, SIM_LABELS[key] ?? key, num(`sim.${key}`, value)));
   const form = h("form", { onsubmit: (event) => { event.preventDefault(); saveConfig(new FormData(event.target)); } },
-    h("h2", {}, "World"),
-    h("label", {}, "Name", h("input", { name: "name", value: c.name, required: true, maxlength: 100 })),
-    h("div", { className: "settings-grid" },
-      h("label", {}, "First year", num("start_year", c.start_year)),
-      h("label", {}, "Last year", num("end_year", c.end_year)),
-      h("label", {}, "Seed", num("seed", c.seed, { min: 0 })),
-      h("label", {}, "Region size (cells)", num("target_cells_per_region", c.target_cells_per_region, { min: 1 })),
-    ),
-    h("p", { className: "muted" }, "Changing the seed or region size redraws the regions and discards existing history."),
-    h("h3", {}, "How the world behaves"),
-    h("div", { className: "settings-grid" }, simInputs),
+    section("settings-world", "World", [
+      h("label", {}, "Name", h("input", { name: "name", value: c.name, required: true, maxlength: 100 })),
+      h("div", { className: "settings-grid" },
+        h("label", {}, "First year", num("start_year", c.start_year)),
+        h("label", {}, "Last year", num("end_year", c.end_year)),
+        h("label", {}, "Seed", num("seed", c.seed, { min: 0 })),
+        h("label", {}, "Region size (cells)", num("target_cells_per_region", c.target_cells_per_region, { min: 1 })),
+      ),
+      h("p", { className: "muted" }, "Changing the seed or region size redraws the regions and discards existing history."),
+    ]),
+    section("settings-sim", "How the world behaves", [
+      h("p", { className: "muted" }, "Rates and limits for wars, alliances, trade, disasters, splits, kinship and faith."),
+      h("div", { className: "settings-grid" }, simInputs),
+    ], { open: false, count: simInputs.length }),
     h("div", { className: "buttons left" }, h("button", { type: "submit", className: "primary" }, "Save settings")),
   );
+  // a field the browser rejects must not hide in a folded section: open it so the message can show
+  form.addEventListener("invalid", (event) => {
+    const fold = event.target.closest?.("details");
+    if (fold) fold.open = true;
+  }, true);
   const brush = h("select", { "aria-label": "Terrain brush", onchange: (e) => { S.brush = e.target.value; } },
     Object.keys(TERRAIN_COLORS).map((t) => h("option", { value: t, selected: t === S.brush }, t)));
   const radius = h("select", { "aria-label": "Brush size", onchange: (e) => { S.radius = Number(e.target.value); } },
@@ -1182,19 +1448,21 @@ function renderSettings() {
   const stampSize = h("select", { "aria-label": "Feature size", onchange: (e) => { S.stampSize = Number(e.target.value); } },
     [3, 6, 10, 16, 24, 40].map((r) => h("option", { value: r, selected: r === S.stampSize }, `size ${r}`)));
   const terrain = h("div", {},
-    h("h2", {}, "Terrain"),
-    h("p", { className: "muted" }, "The picture is read automatically. Paint corrections where it guessed wrong."),
-    h("div", { className: "filters" },
-      brush, radius,
-      h("button", { type: "button", "aria-pressed": String(S.mode === "paint"), onclick: () => { S.mode = S.mode === "paint" ? null : "paint"; renderHint(); renderSettings(); } },
-        S.mode === "paint" ? "Stop painting" : "Paint terrain")),
-    h("h3", {}, "Add features"),
-    h("p", { className: "muted" }, "Stamp a shaped feature onto the map. Mountains and rivers follow a drag; the rest are placed with a click."),
-    h("div", { className: "filters" },
-      stampKind, stampSize,
-      h("button", { type: "button", "aria-pressed": String(S.mode === "stamp"), onclick: () => { S.mode = S.mode === "stamp" ? null : "stamp"; renderHint(); renderSettings(); } },
-        S.mode === "stamp" ? "Stop stamping" : "Place features"),
-      h("button", { type: "button", disabled: S.stamps.length === 0, title: "Hand-painting after a feature makes it permanent until you discard", onclick: undoLastStamp }, "Undo last feature")),
+    section("settings-terrain", "Terrain", [
+      h("p", { className: "muted" }, "The picture is read automatically. Paint corrections where it guessed wrong."),
+      h("div", { className: "filters" },
+        brush, radius,
+        h("button", { type: "button", "aria-pressed": String(S.mode === "paint"), onclick: () => { S.mode = S.mode === "paint" ? null : "paint"; renderHint(); renderSettings(); } },
+          S.mode === "paint" ? "Stop painting" : "Paint terrain")),
+    ], { open: false }),
+    section("settings-features", "Add features", [
+      h("p", { className: "muted" }, "Stamp a shaped feature onto the map. Mountains and rivers follow a drag; the rest are placed with a click."),
+      h("div", { className: "filters" },
+        stampKind, stampSize,
+        h("button", { type: "button", "aria-pressed": String(S.mode === "stamp"), onclick: () => { S.mode = S.mode === "stamp" ? null : "stamp"; renderHint(); renderSettings(); } },
+          S.mode === "stamp" ? "Stop stamping" : "Place features"),
+        h("button", { type: "button", disabled: S.stamps.length === 0, title: "Hand-painting after a feature makes it permanent until you discard", onclick: undoLastStamp }, "Undo last feature")),
+    ], { open: false }),
     h("div", { className: "buttons left" },
       h("button", { type: "button", className: "primary", disabled: S.paint.size === 0, onclick: applyTerrain }, `Apply ${S.paint.size} correction${S.paint.size === 1 ? "" : "s"}`),
       h("button", { type: "button", disabled: S.paint.size === 0, onclick: () => { S.paint.clear(); S.stamps = []; drawMap(); renderSettings(); } }, "Discard"),
@@ -1391,7 +1659,9 @@ function setupProjectControls() {
 }
 
 setupTabs();
+setupLayout();
 setupMapEvents();
+setupZoom();
 setupTimeline();
 setupProjectControls();
 guard(() => loadProjectList());

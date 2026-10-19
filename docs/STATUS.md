@@ -1,7 +1,7 @@
 # Project status
 
-Last updated: 2026-10-18. PRs #1-#8 are merged into `main` (#7 cultures, #8 religions).
-Branch `feature/places` (off `main` at 3d63fac) holds uncommitted named places.
+Last updated: 2026-10-18. PRs #1-#8 are merged into `main` (#7 cultures, #8 religions). PR #9 (named places,
+`feature/places`) is open. The UI work (branch `feature/ui-spread-out`) is stacked on it and is an uncommitted PR.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -96,11 +96,24 @@ usage is in `README.md`.
   map markers (star capital, square city, circle port, triangle fortress, plus holy site, diamond monument, cross
   battlefield; hollow = ruin) behind a **Places** checkbox, a History **Places** filter. `edit._LORE_KINDS` and the
   hardening test's `LORE_KINDS` include PLACE.
+- UI layout (branch `feature/ui-spread-out`, stacked on `feature/places`, uncommitted): a wider side panel
+  (default `clamp(32rem, 38vw, 46rem)`) that is sticky under a sticky header and is the only inner scroller; six tabs on one
+  non-wrapping row following the tabs pattern (arrows/Home/End, roving tabindex); a drag handle (`role=separator`, arrows,
+  Home/End/Enter) resizes it, width kept in localStorage (24-60rem); below 62rem it stacks. Foldable sections via
+  `section(id, title, children, {open, count})` (native `details`, state in localStorage `fold:<id>`) in Details, Settings,
+  Peoples, History and Region; five raw sim setting names got labels. Map **Layers** popover (peoples, borders, places,
+  original map) and a foldable Key to places that hides with the Places layer. Map zoom 1x-8x (wheel around the pointer,
+  keys, +/Fit/- buttons, middle-drag or Space-drag pan). `setChildren(panel, ...)` replaced `replaceChildren` (a null
+  entry showed as the text "null" in the Region panel). Pure helpers in `lib.js` (`clampZoom`, `zoomStep`, `scrollForZoom`,
+  `panStep`, `clampSideWidth`, `tabAfterKey`) are unit tested. Also new: `docs/TODO.md` and `.claude/commands/todo.md`.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1142 tests; runs in the pre-commit hook, ~150 s).
-- Last run on this branch: `./scripts/check.sh` and `scripts/e2e.sh` passed; 1142 tests collected.
+- `./scripts/check.sh` (format, ruff, pyright strict, 1143 tests; runs in the pre-commit hook, ~150 s).
+- Last run on this branch: `./scripts/check.sh` passed (1143 tests) and `scripts/e2e.sh` passed, including new checks for
+  one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
+  menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
+  was confirmed to fail when its feature was broken.
 - `PLAYWRIGHT_FROM=<dir containing node_modules/playwright> ./scripts/e2e.sh` drives the real UI
   (not part of `check.sh`; needs Playwright installed outside the repo).
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
