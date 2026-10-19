@@ -1,7 +1,8 @@
 # Project status
 
-Last updated: 2026-10-18. PRs #1-#8 are merged into `main` (#7 cultures, #8 religions). PR #9 (named places,
-`feature/places`) is open. The UI work (branch `feature/ui-spread-out`) is stacked on it and is an uncommitted PR.
+Last updated: 2026-10-18. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
+Layers menu and map zoom). Work in progress on `feature/geography`: border strength, a versioned natural region
+layout (new projects only), and, still to come, land value, travel cost and isolation splits.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -106,11 +107,20 @@ usage is in `README.md`.
   keys, +/Fit/- buttons, middle-drag or Space-drag pan). `setChildren(panel, ...)` replaced `replaceChildren` (a null
   entry showed as the text "null" in the Region panel). Pure helpers in `lib.js` (`clampZoom`, `zoomStep`, `scrollForZoom`,
   `panStep`, `clampSideWidth`, `tabAfterKey`) are unit tested. Also new: `docs/TODO.md` and `.claude/commands/todo.md`.
+- Geography, phase 1 (branch `feature/geography`, uncommitted): `RegionMap.barriers` (derived border strength per
+  neighbouring pair, 0 open .. 1 a wall, from the terrain either side via `regions.BARRIER`; not in the fingerprint).
+  `ProjectConfig.layout_version`: 1 classic (default, what every saved project keeps) or 2 natural (watershed growth so
+  borders settle on ridges and river banks, seeds on passable land, regions across a single-cell river become
+  neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects); `POST /projects` sets 2
+  for new ones; layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
+  (neighbour id string -> strength). UI: Settings "Region layout" select, Region panel lists borders with a word from
+  `lib.js borderWord`. Nothing in the simulation reads barriers yet; land value, barrier effect on rules and isolation
+  splits (later phases) do not exist.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1143 tests; runs in the pre-commit hook, ~150 s).
-- Last run on this branch: `./scripts/check.sh` passed (1143 tests) and `scripts/e2e.sh` passed, including new checks for
+- `./scripts/check.sh` (format, ruff, pyright strict, 1160 tests collected; runs in the pre-commit hook, ~150 s).
+- Last recorded run (the UI branch, before the geography work; not re-run for this edit): `./scripts/check.sh` passed (1143 tests) and `scripts/e2e.sh` passed, including new checks for
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
   was confirmed to fail when its feature was broken.

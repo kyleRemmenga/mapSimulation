@@ -857,3 +857,51 @@ def test_a_place_shows_in_its_regions_history(client: TestClient) -> None:
     story = client.get(f"/api/projects/aldoria/events?region={found['region']}&limit=1000").json()
     assert found["id"] in [e["id"] for e in story["events"]]
     assert found["payload"]["place"]["name"]
+
+
+def test_new_projects_use_the_natural_layout_and_regions_report_barriers(
+    client: TestClient,
+) -> None:
+    make(client)
+    config = client.get("/api/projects/aldoria").json()["config"]
+    assert config["layout_version"] == 2
+    regions = client.get("/api/projects/aldoria/regions").json()["regions"]
+    for region in regions:
+        assert set(region["barriers"]) == {str(n) for n in region["neighbors"]}
+        assert all(0.0 <= v <= 1.0 for v in region["barriers"].values())
+
+
+def test_switching_the_region_layout_needs_consent_once_history_exists(
+    client: TestClient,
+) -> None:
+    make(client)
+    wall = [{"x": 25, "y": y, "terrain": "mountain"} for y in range(3, 33)]
+    walled = client.put("/api/projects/aldoria/terrain-corrections", json={"corrections": wall})
+    assert walled.status_code == 200, walled.text  # no history yet, so no consent needed
+    fill = client.post("/api/projects/aldoria/peoples/fill", json={"count": 6})
+    assert fill.status_code == 200
+    assert client.post("/api/projects/aldoria/simulate").status_code == 200
+    config = client.get("/api/projects/aldoria").json()["config"]
+    config["layout_version"] = 1
+    refused = client.put("/api/projects/aldoria/config", json={"config": config})
+    assert refused.status_code == 400
+    assert "discard_history" in refused.json()["detail"]
+    allowed = client.put(
+        "/api/projects/aldoria/config", json={"config": config, "discard_history": True}
+    )
+    assert allowed.status_code == 200
+    assert allowed.json()["config"]["layout_version"] == 1
+    assert allowed.json()["event_count"] == 0
+
+
+def test_a_river_shows_up_as_a_barrier_on_the_regions_endpoint(client: TestClient) -> None:
+    make(client)
+    river = [{"x": 25, "y": y, "terrain": "water"} for y in range(3, 30)]
+    assert (
+        client.put(
+            "/api/projects/aldoria/terrain-corrections", json={"corrections": river}
+        ).status_code
+        == 200
+    )
+    regions = client.get("/api/projects/aldoria/regions").json()["regions"]
+    assert any(v > 0 for r in regions for v in r["barriers"].values())
