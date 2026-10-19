@@ -390,7 +390,7 @@ def test_rebels_drift_into_new_cultures_more_often_than_secessionists() -> None:
         for e in events:
             if (
                 e.kind == K.CULTURE
-                and e.actors[0] in by_child
+                and by_child.get(e.actors[0]) in total
                 and e.payload["reason"] in ("drift", "birth")
             ):
                 total[by_child[e.actors[0]]] += 1

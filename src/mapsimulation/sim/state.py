@@ -36,9 +36,9 @@ war_ended  actors=(aggressor, defender), payload: outcome ("attacker_victory",
            stalemate), regions_taken [region ids], casualties {people: fraction}
 extinction actors=(people,); its remaining regions become unowned
 split      actors=(parent, child), payload: child (a full People, origin "split"; its id must be
-           the second actor), cause ("secession" or "civil_war"), regions [parent's regions that
-           pass to the child; the parent keeps at least one], population_share (0, 1) of the
-           parent's current population that goes with them. A civil war also opens a war with
+           the second actor), cause ("secession", "civil_war" or "isolation"), regions [parent's
+           regions that pass to the child; the parent keeps at least one], population_share (0, 1)
+           of the parent's current population that goes with them. A civil war also opens a war with
            the child as aggressor, which ends through the usual war_ended event.
 collapse   actors=(parent, child, child, ...) (two or more children), payload.children: a list
            (same order as the actors) of {child (a People), regions, population_share}; regions
@@ -127,7 +127,7 @@ DISASTER_TYPES = (
 )  # fmt: skip
 _FIGURE_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 OUTCOMES = ("attacker_victory", "defender_victory", "stalemate")
-SPLIT_CAUSES = ("secession", "civil_war")
+SPLIT_CAUSES = ("secession", "civil_war", "isolation")
 MAX_TOTAL_PEOPLES = 1_000  # peoples one history may hold (the DM's plus those born in it)
 
 

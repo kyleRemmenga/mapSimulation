@@ -55,9 +55,10 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 
 # ---- determinism ------------------------------------------------------------------------
 
+# (The reference run holds no isolation split either; tests/test_isolation.py covers that rule.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "491c1b44ef6e8f0bab257b6bf3aa68b2fb9a446c5ba5f57abb93af4210302970"
+GOLDEN = "83f699b28ba31d80be1603e1b188c4d97296f0494c5d15c4c6849e36f3d4d16a"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander"})
@@ -65,7 +66,11 @@ LORE_KINDS = frozenset({K.SUCCESSION, K.CULTURE, K.FAITH, K.PLACE})
 # Rules that read lore (kinship) are switched off for the decisions pin, which therefore holds the
 # history exactly as it was before cultures existed.
 NO_LORE_RULES = SimParams(
-    culture_affinity=0.0, faith_effect=0.0, land_value=0.0, barrier_effect=0.0
+    culture_affinity=0.0,
+    faith_effect=0.0,
+    land_value=0.0,
+    barrier_effect=0.0,
+    isolation_effect=0.0,
 )
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never

@@ -126,7 +126,9 @@ def test_with_the_effect_off_barriers_change_nothing() -> None:
     )
     assert any(v > 0 for v in regions.barriers.values())
     peoples = tuple(make_people(f"p{i}", belligerence=0.4 + 0.1 * i) for i in range(4))
-    params = replace(SimParams(), barrier_effect=0.0)
+    params = replace(
+        SimParams(), barrier_effect=0.0, isolation_effect=0.0
+    )  # (isolation reads barriers too)
 
     def run(region_map: object) -> tuple[object, ...]:
         ctx = SimContext(region_map, {p.id: p for p in peoples}, params)  # type: ignore[arg-type]

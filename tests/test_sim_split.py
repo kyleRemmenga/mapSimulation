@@ -81,6 +81,16 @@ def test_a_secession_moves_land_and_people_to_a_new_independent_people() -> None
     assert "rebels" in state.living()
 
 
+def test_an_isolation_split_is_peaceful_like_a_secession() -> None:
+    state, owned = realm()
+    state.apply(split_event(owned[-1:], cause="isolation", share=0.2))
+    assert state.owner[owned[-1]] == "rebels"
+    assert state.person("rebels").origin == "split"
+    assert not state.wars
+    with pytest.raises(InvalidEventError, match="cause"):
+        realm()[0].apply(split_event(owned[-1:], cause="boredom"))
+
+
 def test_a_civil_war_split_opens_a_war_the_rebels_started() -> None:
     state, owned = realm()
     state.apply(split_event(owned[-2:], cause="civil_war"))

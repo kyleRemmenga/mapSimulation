@@ -420,7 +420,7 @@ def test_rebels_follow_heresies_more_often_than_secessionists() -> None:
         events = busy_run(seed=seed).events
         by_child = {e.actors[1]: str(e.payload["cause"]) for e in events if e.kind == K.SPLIT}
         for e in faith_events(events):
-            if e.actors[0] in by_child and e.payload["via"] in ("birth", "heresy"):
+            if by_child.get(e.actors[0]) in total and e.payload["via"] in ("birth", "heresy"):
                 total[by_child[e.actors[0]]] += 1
                 heresy[by_child[e.actors[0]]] += e.payload["via"] == "heresy"
     assert total["civil_war"] > 15

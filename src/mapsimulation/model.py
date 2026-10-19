@@ -341,6 +341,12 @@ class SimParams:
     # on existing odds, never an extra draw); 0 = off. Sea links are unaffected. Expansion feels it
     # twice: its chance scales with the easiest way in, then each region's weight with its own.
     barrier_effect: _Fraction = 0.5
+    # Isolation: a people holding land cut off from its core (behind a mountain wall or river,
+    # across the sea, or beyond a gap another people holds) may see that piece secede peacefully,
+    # however modest its realm. A chance per decision scaled by how much of the realm is cut off;
+    # 0 = off, and no draw is taken unless a piece is cut off. It reads border strength directly,
+    # so it works even with barrier_effect at 0.
+    isolation_effect: _Fraction = 0.15
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

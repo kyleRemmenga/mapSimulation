@@ -1,8 +1,8 @@
 # Project status
 
 Last updated: 2026-10-18. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
-Layers menu and map zoom). Work in progress on `feature/geography`: border strength, a versioned natural region
-layout (new projects only), and land value and travel cost (uncommitted); still to come: isolation splits.
+Layers menu and map zoom). Work on `feature/geography` is complete (phases 1-4: border strength, a versioned natural region
+layout for new projects, land value and travel cost, isolation splits) but uncommitted; no PR yet.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -114,8 +114,7 @@ usage is in `README.md`.
   neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects); `POST /projects` sets 2
   for new ones; layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
   (neighbour id string -> strength). UI: Settings "Region layout" select, Region panel lists borders with a word from
-  `lib.js borderWord`. Phase 3 (below) makes the rules read barriers; isolation
-  splits (a later phase) do not exist.
+  `lib.js borderWord`. Phase 3 (below) makes the rules read barriers; phase 4 adds isolation splits.
 - Geography, phase 2 (branch `feature/geography`, uncommitted): land value. `state.region_value(region, land_value)` =
   1 + land_value x (0.5 coast + 1.0 mountain/snow share + 0.5 plains share); exactly 1.0 when `land_value` is 0.
   `SimContext.value` holds it per region. `SimParams.land_value` (default 0.3; 0 = off) acts as a draw-count-neutral
@@ -132,12 +131,20 @@ usage is in `README.md`.
   war-target, alliance-partner and trade-partner weights. All are exactly 1.0 when the effect is 0 or there is no land
   border (sea links and sea settlement are unaffected). `NO_LORE_RULES` now also sets `barrier_effect=0`; `GOLDEN` is
   unchanged (the flat reference map has no barriers). New `tests/test_barrier_effect.py`. Reported balance check on 4
-  map templates stayed within noise (numbers not recorded here; not re-run by me). No Settings label yet: the control
-  shows as `barrier_effect`. Nothing in the simulation yet isolates a people or splits it because of barriers.
+  map templates stayed within noise (numbers not recorded here; not re-run by me). Settings label added.
+- Geography, phase 4 (branch `feature/geography`, uncommitted): isolation splits. `SimParams.isolation_effect` (default 0.15;
+  0 = off; tuned down from 0.3 after the balance check, which gave about 0.1-0.25 isolation splits per century (reported,
+  not re-run by me)). `engine._holding_pieces` splits a people's regions into land-connected pieces over borders with barrier
+  below `_ISOLATION_BARRIER` (0.5); sea links and gaps cut. `_try_isolation` (called after `_try_split` in `_act`) takes no draw
+  unless a piece is cut off and the effect is on; rate = `split_chance` x effect x cut-off share of capacity x (1 - cohesion/2);
+  the core is the piece with most capacity and the largest other piece secedes peacefully. New split cause `isolation`
+  (`SPLIT_CAUSES`); `_split` gained `cut_off`. The child drifts into its own culture more often (`_DRIFT_ISOLATION` 0.45) and
+  follows a heresy more often (`_HERESY_ISOLATION` 0.25). Settings label added. `NO_LORE_RULES` now also sets
+  `isolation_effect=0`; `GOLDEN` re-pinned. New `tests/test_isolation.py`.
 - Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1181 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1190 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (the UI branch, before the geography work; not re-run for this edit): `./scripts/check.sh` passed (1143 tests) and `scripts/e2e.sh` passed, including new checks for
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
