@@ -55,6 +55,12 @@ faith      actors=(people,), alive; payload.action (one of lore.FAITH_ACTIONS) a
            from a known one (payload.faith.parent); "adopt" has the people follow a known faith
            (payload.faith {id}); "forsake" ends its faith (it must have one). Feeds only ``bond`` (a
            modifier on alliance, trade and war-target odds); an extinction clears it.
+place      event.region (a region on the map) and payload.action (one of lore.PLACE_ACTIONS).
+           "found": actors=(people,), alive; payload.place {id, name, kind} (kind one of
+           lore.PLACE_KINDS, the id new; at most MAX_PLACES_PER_REGION places per region).
+           "fall": actors=() or (people,); payload.place_id a place still standing in that same
+           region and payload.cause (one of lore.PLACE_CAUSES); it becomes a ruin. Places are
+           lore: the rules never read them. Who holds one is whoever owns its region now.
 succession actors=(people,), alive; payload.figure {id, name, number?, epithet?} (the new ruler)
            and payload.reason (one of lore.SUCCESSION_REASONS). Replaces the people's ruler;
            the rules never read it (rulers are lore), and an extinction clears it.
@@ -73,7 +79,7 @@ Coordinates and regions come from ``mapsimulation.regions``.
 import math
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from pydantic import JsonValue
 
@@ -82,7 +88,11 @@ from mapsimulation.lore import (
     FAITH_ACTIONS,
     FAITH_VIAS,
     MAX_CUSTOMS,
+    MAX_PLACES_PER_REGION,
     MAX_TENETS,
+    PLACE_ACTIONS,
+    PLACE_CAUSES,
+    PLACE_KINDS,
     SUCCESSION_REASONS,
     clean_name,
 )
@@ -194,6 +204,20 @@ class Faith:
     tenets: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class Place:
+    """A named place the history has founded; ``fell`` is when it was ruined, if it was."""
+
+    id: str
+    name: str
+    kind: str
+    region: int
+    founder: str
+    founded: float
+    fell: float | None = None
+    fell_cause: str | None = None
+
+
 class WorldState:
     def __init__(self, ctx: SimContext, start: float) -> None:
         self.ctx = ctx
@@ -213,6 +237,7 @@ class WorldState:
         self.culture_of: dict[str, str] = {}  # living peoples' cultures
         self.faiths: dict[str, Faith] = {}  # every faith the history has defined
         self.faith_of: dict[str, str] = {}  # living peoples' faiths (a people may have none)
+        self.places: dict[str, Place] = {}  # every named place founded (ruined ones too)
 
     # ---- queries -----------------------------------------------------------------------
 
@@ -284,6 +309,7 @@ class WorldState:
             tuple(sorted(self.culture_of.items())),
             tuple(sorted(self.faiths.items())),
             tuple(sorted(self.faith_of.items())),
+            tuple(sorted(self.places.items())),
         )
 
     def copy(self) -> "WorldState":
@@ -306,6 +332,7 @@ class WorldState:
         clone.culture_of = dict(self.culture_of)
         clone.faiths = dict(self.faiths)
         clone.faith_of = dict(self.faith_of)
+        clone.places = dict(self.places)
         return clone
 
     # ---- reducer -----------------------------------------------------------------------
@@ -329,6 +356,7 @@ class WorldState:
             EventKind.SUCCESSION: self._succession,
             EventKind.CULTURE: self._culture,
             EventKind.FAITH: self._faith,
+            EventKind.PLACE: self._place,
             EventKind.NOTE: self._note,
         }.get(event.kind)
         if handler is None:
@@ -652,6 +680,73 @@ class WorldState:
         if ca == cb:
             return 1.0
         return 0.5 if set(self.lineage(ca)) & set(self.lineage(cb)) else 0.0
+
+    def places_in(self, region: int) -> list[Place]:
+        """Every place founded in ``region`` (ruined ones too), oldest first, in id order."""
+        return sorted(
+            (p for p in self.places.values() if p.region == region), key=lambda p: (p.founded, p.id)
+        )
+
+    def standing_in(self, region: int) -> list[Place]:
+        """The places in ``region`` that have not fallen."""
+        return [p for p in self.places_in(region) if p.fell is None]
+
+    def _place(self, e: Event) -> None:
+        action = e.payload.get("action")
+        if action not in PLACE_ACTIONS:
+            msg = f"event {e.id}: action must be one of {PLACE_ACTIONS}"
+            raise InvalidEventError(msg)
+        region = e.region
+        if region is None or not 0 <= region < len(self.owner):
+            msg = f"event {e.id}: a place event needs a region on the map"
+            raise InvalidEventError(msg)
+        if action == "fall":
+            self._place_falls(e, region)
+            return
+        (pid,) = self._actors(e, 1)
+        self._require_alive(pid, e)
+        raw = e.payload.get("place")
+        if not isinstance(raw, dict):
+            msg = f"event {e.id}: a place event needs a place"
+            raise InvalidEventError(msg)
+        ident, kind = raw.get("id"), raw.get("kind")
+        if not (isinstance(ident, str) and _FIGURE_ID.fullmatch(ident)):
+            msg = f"event {e.id}: the place needs an id of letters, digits, - or _"
+            raise InvalidEventError(msg)
+        if ident in self.places:
+            msg = f"event {e.id}: a place with id {ident} already exists"
+            raise InvalidEventError(msg)
+        name = clean_name(raw.get("name"))
+        if name is None:
+            msg = f"event {e.id}: the place needs a name"
+            raise InvalidEventError(msg)
+        if kind not in PLACE_KINDS:
+            msg = f"event {e.id}: kind must be one of {PLACE_KINDS}"
+            raise InvalidEventError(msg)
+        if len(self.places_in(region)) >= MAX_PLACES_PER_REGION:
+            msg = f"event {e.id}: region {region} already holds {MAX_PLACES_PER_REGION} places"
+            raise InvalidEventError(msg)
+        self.places[ident] = Place(ident, name, str(kind), region, pid, e.time)
+
+    def _place_falls(self, e: Event, region: int) -> None:
+        if len(e.actors) > 1:
+            msg = f"event {e.id}: a fall names at most one people"
+            raise InvalidEventError(msg)
+        ident, cause = e.payload.get("place_id"), e.payload.get("cause")
+        place = self.places.get(ident) if isinstance(ident, str) else None
+        if place is None:
+            msg = f"event {e.id}: place_id must name a known place"
+            raise InvalidEventError(msg)
+        if place.fell is not None:
+            msg = f"event {e.id}: {place.name} has already fallen"
+            raise InvalidEventError(msg)
+        if place.region != region:
+            msg = f"event {e.id}: {place.name} is not in region {region}"
+            raise InvalidEventError(msg)
+        if cause not in PLACE_CAUSES:
+            msg = f"event {e.id}: cause must be one of {PLACE_CAUSES}"
+            raise InvalidEventError(msg)
+        self.places[place.id] = replace(place, fell=e.time, fell_cause=str(cause))
 
     def _faith(self, e: Event) -> None:
         (pid,) = self._actors(e, 1)

@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describeRelation, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -22,6 +22,12 @@ function h(tag, props = {}, ...children) {
     el.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
   return el;
+}
+
+/** `parent.replaceChildren(...)` that, like h(), skips null, undefined and false (rather than
+ *  writing the text "null"), so a panel can list `condition ? element : null`. */
+function setChildren(parent, ...children) {
+  parent.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
 }
 
 // ---- talking to the server ------------------------------------------------------------------------
@@ -315,8 +321,70 @@ function drawMap() {
     }
   }
   ctx.putImageData(image, 0, 0);
+  if ($("#show-places").checked) drawPlaces(ctx, scale);
+  $("#place-key").hidden = !$("#show-places").checked;
   $("#backdrop").hidden = !$("#show-backdrop").checked;
   canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
+}
+
+/** Draws one place marker of `kind` centred on (x, y): a ruin is hollow and grey. */
+function drawPlaceMark(ctx, kind, ruin, x, y, r) {
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = ruin ? "#555" : "#111";
+  ctx.fillStyle = ruin ? "rgba(255,255,255,0)" : "#fff";
+  ctx.beginPath();
+  if (kind === "capital") {
+    for (let k = 0; k < 10; k++) { // a five-pointed star
+      const rad = k % 2 === 0 ? r * 1.5 : r * 0.65;
+      const a = -Math.PI / 2 + (k * Math.PI) / 5;
+      ctx.lineTo(x + rad * Math.cos(a), y + rad * Math.sin(a));
+    }
+    ctx.closePath();
+  } else if (kind === "fortress") {
+    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r); ctx.lineTo(x - r, y + r); ctx.closePath();
+  } else if (kind === "port") {
+    ctx.arc(x, y, r * 0.9, 0, 2 * Math.PI);
+  } else if (kind === "holy_site") {
+    ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
+  } else if (kind === "monument") {
+    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+  } else if (kind === "battlefield") {
+    ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
+  } else {
+    ctx.rect(x - r * 0.8, y - r * 0.8, r * 1.6, r * 1.6); // a city, or anything unknown
+  }
+  if (kind !== "holy_site" && kind !== "battlefield") ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** One small mark per region with places: the most important place there, hollow if a ruin. */
+function drawPlaces(ctx, scale) {
+  const places = S.world?.places ?? {};
+  for (const [id, list] of Object.entries(places)) {
+    const mark = placeMark(list);
+    const region = S.regions.regions[Number(id)];
+    if (!mark || !region) continue;
+    drawPlaceMark(ctx, mark.kind, mark.ruin, region.centroid[0] * scale, region.centroid[1] * scale, Math.max(3, scale * 1.4));
+  }
+}
+
+/** The key to the place markers, drawn with the same code as the markers themselves. */
+function renderPlaceKey() {
+  const key = $("#place-key");
+  const swatch = (kind, ruin) => {
+    const canvas = h("canvas", { className: "key-mark", width: 26, height: 26, "aria-hidden": "true" });
+    drawPlaceMark(canvas.getContext("2d"), kind, ruin, 13, 13, 6);
+    return canvas;
+  };
+  key.replaceChildren(
+    h("span", { className: "muted" }, "Places:"),
+    ...Object.entries(PLACE_LABELS).map(([kind, label]) =>
+      h("span", { className: "legend-item" }, swatch(kind, false), label)),
+    h("span", { className: "legend-item" }, swatch("city", true), "Ruin (hollow, grey)"),
+  );
+  key.hidden = !$("#show-places").checked;
 }
 
 function regionAtCell(cell) {
@@ -335,7 +403,9 @@ function describeRegion(region) {
   if (!region) return "Water";
   const owner = S.world.owners[region.id];
   const p = owner ? peopleById().get(owner) : null;
-  return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}${ruinNote(region.id)}`;
+  const here = (S.world.places?.[region.id] ?? []).filter((x) => x.fell == null).map((x) => x.name);
+  const places = here.length ? ` · ${here.join(", ")}` : "";
+  return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}${ruinNote(region.id)}${places}`;
 }
 
 function setupMapEvents() {
@@ -408,7 +478,7 @@ function setupMapEvents() {
   });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
-  for (const id of ["show-owners", "show-borders", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
+  for (const id of ["show-owners", "show-borders", "show-places", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
 }
 
 // ---- timeline -------------------------------------------------------------------------------------------------
@@ -505,6 +575,7 @@ function renderWarnings() {
 function renderLegend() {
   const legend = $("#legend");
   if (!S.world) return;
+  renderPlaceKey();
   const people = peopleById();
   const living = Object.entries(S.world.peoples).filter(([, v]) => v.alive);
   legend.replaceChildren(
@@ -595,7 +666,7 @@ function renderPeoples() {
     h("label", { className: "inline" }, "How many", h("input", { name: "count", type: "number", min: 1, max: 50, value: 4 })),
     h("button", { type: "submit" }, "Add"),
   );
-  panel.replaceChildren(
+  setChildren(panel, 
     h("p", { className: "muted" }, `At ${formatYear(S.time)}.`),
     ...(items.length ? items : [h("p", { className: "muted" }, "No peoples yet. Add some, then simulate.")]),
     ...(born.length ? [h("h3", {}, "Born in the history"), ...born] : []),
@@ -748,7 +819,7 @@ function renderLogPanel() {
     h("label", {}, "What happened", h("textarea", { name: "text", rows: 2, required: true, maxlength: 2000 })),
     h("button", { type: "submit" }, "Add to history"),
   );
-  panel.replaceChildren(
+  setChildren(panel, 
     h("div", { className: "filters" }, peopleSelect),
     h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips),
     h("p", { className: "muted" }, `${S.log.total} event${S.log.total === 1 ? "" : "s"}`),
@@ -779,6 +850,19 @@ function rulerRow(ruler) {
   );
 }
 
+/** Cards for places (standing first, then ruins), or a note when there are none. */
+function placeRows(places) {
+  if (!places.length) return [h("p", { className: "muted" }, "No named places.")];
+  const regionName = (r) => S.regions?.regions[r]?.name ?? `region ${r}`;
+  const ordered = [...places].sort((a, b) => Number(a.fell != null) - Number(b.fell != null));
+  return ordered.map((place) => {
+    const { title, status, lines } = describePlace(place, regionName);
+    return h("div", { className: `relation place-${status}` },
+      h("strong", { className: status === "ruin" ? "dead" : "" }, title),
+      ...lines.map((line) => h("span", { className: "stats" }, line)));
+  });
+}
+
 function warCard(war) {
   const names = peopleById();
   const regionName = (r) => S.regions?.regions[r]?.name ?? `region ${r}`;
@@ -795,7 +879,7 @@ function renderDetails() {
   const names = peopleById();
   const people = names.get(S.detailId);
   if (!people) {
-    panel.replaceChildren(h("p", { className: "muted" }, "Click a people's name to see its story."));
+    setChildren(panel, h("p", { className: "muted" }, "Click a people's name to see its story."));
     return;
   }
   const nameOf = (id) => names.get(id)?.name ?? id;
@@ -807,10 +891,11 @@ function renderDetails() {
     h("button", { className: "small", type: "button", onclick: () => showPeopleHistory(people.id) }, "Full history"),
   ];
   if (!S.detail || S.detail.people !== people.id) {
-    panel.replaceChildren(...head, h("p", { className: "muted" }, "Loading…"));
+    setChildren(panel, ...head, h("p", { className: "muted" }, "Loading…"));
     return;
   }
   const rulers = S.detail.rulers ?? [];
+  const places = S.detail.places ?? { held: [], ruins: [], founded: [] };
   const culture = describeCulture(S.detail.culture, nameOf);
   const cultureSteps = (S.detail.culture_history ?? []).map(describeCultureStep);
   const faith = describeFaith(S.detail.faith, nameOf);
@@ -831,11 +916,14 @@ function renderDetails() {
     d.faith ? h("span", { className: "stats" }, d.faith) : null,
     h("span", { className: "stats" }, d.history.join(" · ") || "—"),
   );
-  panel.replaceChildren(
+  setChildren(panel, 
     ...head,
     h("h3", {}, "Relationships now"),
     ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
     past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
+    h("h3", {}, "Places"),
+    ...(places.held.length ? [h("p", { className: "muted" }, `Holds ${places.held.length} named place${places.held.length === 1 ? "" : "s"}; founded ${places.founded.length} in all.`), ...placeRows(places.held)] : [h("p", { className: "muted" }, "Holds no named places.")]),
+    ...(places.ruins.length ? [h("details", {}, h("summary", {}, `Ruins in its lands or of its making (${places.ruins.length})`), ...placeRows(places.ruins))] : []),
     h("h3", {}, "Culture"),
     h("strong", {}, culture.title),
     ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
@@ -881,7 +969,7 @@ function renderRelations() {
       h("span", { className: "stats" }, `Dealings ${formatYear(rel.first_contact)} to ${formatYear(rel.last_contact)}`),
     );
   });
-  panel.replaceChildren(
+  setChildren(panel, 
     h("div", { className: "filters" }, select),
     h("p", { className: "muted" }, `Standing at ${formatYear(S.time)}; the tallies cover everything up to then.`),
     ...(rows.length ? rows : [h("p", { className: "muted" }, "No dealings between peoples yet.")]),
@@ -1011,14 +1099,14 @@ function renderRegion() {
       h("option", { value: "" }, "(click the map or pick here)"),
       S.regions.regions.map((r) => h("option", { value: r.id, selected: r.id === S.selected }, r.name))));
   if (S.selected === null) {
-    panel.replaceChildren(choose, h("p", { className: "muted" }, "Select a region to rename it or see who holds it."));
+    setChildren(panel, choose, h("p", { className: "muted" }, "Select a region to rename it or see who holds it."));
     return;
   }
   const region = S.regions.regions[S.selected];
   const owner = S.world.owners[region.id];
   const people = peopleById();
   const nameInput = h("input", { name: "name", value: region.name, maxlength: 100, required: true });
-  panel.replaceChildren(
+  setChildren(panel, 
     choose,
     h("h2", {}, region.name),
     h("p", {}, `${region.dominant_terrain}${region.coastal ? ", coastal" : ""} · ${region.cells} cells · landmass ${region.landmass}`),
@@ -1033,6 +1121,8 @@ function renderRegion() {
     S.regions.orphaned_names.length
       ? h("p", { className: "muted" }, `${S.regions.orphaned_names.length} of your region names no longer point at land.`)
       : null,
+    h("h3", {}, "Places here"),
+    ...placeRows(S.world.places?.[region.id] ?? []),
     h("h3", {}, "History here"),
     storySection(region.id),
   );
@@ -1110,7 +1200,7 @@ function renderSettings() {
       h("button", { type: "button", disabled: S.paint.size === 0, onclick: () => { S.paint.clear(); S.stamps = []; drawMap(); renderSettings(); } }, "Discard"),
       h("span", { className: "muted" }, `${c.terrain_overrides.length} saved correction${c.terrain_overrides.length === 1 ? "" : "s"}`)),
   );
-  panel.replaceChildren(form, terrain);
+  setChildren(panel, form, terrain);
 }
 
 async function withDiscardRetry(request) {

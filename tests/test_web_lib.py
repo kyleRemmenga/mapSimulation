@@ -40,3 +40,20 @@ def test_ui_trait_keys_match_the_model() -> None:
     block = lib[lib.index("TRAIT_GROUPS") :]
     block = block[: block.index("export const TRAIT_KEYS")]
     assert sorted(re.findall(r'key: "(\w+)"', block)) == sorted(TRAIT_FIELDS)
+
+
+def test_the_place_key_and_marker_drawing_cover_every_kind_of_place() -> None:
+    """The map key lists PLACE_LABELS and the markers are drawn per kind: none may be missing."""
+    from mapsimulation.lore import PLACE_KINDS
+
+    web = Path(__file__).parents[1] / "src/mapsimulation/web"
+    lib = (web / "lib.js").read_text()
+    block = lib[lib.index("export const PLACE_LABELS") :]
+    block = block[: block.index("};")]
+    assert re.findall(r"(\w+):", block) == list(PLACE_KINDS)  # the key lists them all, in order
+    main = (web / "main.js").read_text()
+    drawing = main[main.index("function drawPlaceMark") : main.index("function drawPlaces")]
+    for kind in PLACE_KINDS:
+        if kind != "city":  # (a city is the default square)
+            assert f'"{kind}"' in drawing, f"{kind} has no marker shape"
+    assert 'id="place-key"' in (web / "index.html").read_text()

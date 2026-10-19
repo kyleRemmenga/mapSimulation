@@ -112,7 +112,7 @@ def test_lone_people_fills_the_map_and_never_fights() -> None:
 def test_founding_happens_first_at_start_time() -> None:
     ctx = make_ctx(peoples=two_peoples())
     result = run(ctx, start=100.0, end=100.0)
-    assert [e.kind for e in result.events if e.kind != K.FAITH] == [
+    assert [e.kind for e in result.events if e.kind not in (K.FAITH, K.PLACE)] == [
         K.FOUNDING,
         K.CULTURE,
         K.SUCCESSION,
@@ -122,7 +122,7 @@ def test_founding_happens_first_at_start_time() -> None:
     ]
     assert {e.time for e in result.events} == {100.0}
     # each founding is followed by its people's culture and first ruler
-    lore_only = [e for e in result.events if e.kind != K.FAITH]
+    lore_only = [e for e in result.events if e.kind not in (K.FAITH, K.PLACE)]
     for trio in (lore_only[0:3], lore_only[3:6]):
         assert len({e.actors for e in trio}) == 1
         assert all(e.payload.get("reason") == "founding" for e in trio[1:])

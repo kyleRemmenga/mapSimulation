@@ -390,7 +390,8 @@ def test_a_war_edited_so_the_loser_keeps_its_land_lets_that_people_survive() -> 
             )
         )
         for i, e in enumerate(p.events[:-1]):
-            nxt = p.events[i + 1]
+            # (the next event that is not a lore place: a battlefield may be named in between)
+            nxt = next((x for x in p.events[i + 1 :] if x.kind != K.PLACE), p.events[i + 1])
             if (
                 e.kind == K.WAR_ENDED
                 and e.payload.get("regions_taken")

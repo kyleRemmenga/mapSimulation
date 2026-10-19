@@ -15,6 +15,8 @@ import {
   describeCultureStep,
   describeFaith,
   describeFaithStep,
+  describePlace,
+  placeMark,
   describeRelation,
   describeRuler,
   describeWar,
@@ -292,4 +294,26 @@ test("describeFaithStep gives the faith, the span and how the people came to it"
   assert.equal(describeFaithStep({ name: "X", start: 5, end: null, via: "conquest" }).span, "Year 5 to the present");
   assert.equal(describeFaithStep({ name: "X", start: 5, via: "conquest" }).note, "Was made to take it up by conquest");
   assert.equal(describeFaithStep({ name: "X", start: 5, via: "mystery" }).note, "");
+});
+
+test("describePlace says what and where a place is, when it was founded and how it fell", () => {
+  const where = (r) => `Hills ${r}`;
+  const standing = describePlace({ name: "Dorlaford", kind: "city", region: 4, founded: 120, fell: null, cause: null }, where);
+  assert.deepEqual(standing, { title: "Dorlaford", status: "standing", lines: ["city in Hills 4", "Founded Year 120"] });
+  const ruin = describePlace({ name: "Karhold", kind: "capital", region: 9, founded: 0, fell: 340, cause: "disaster" }, where);
+  assert.equal(ruin.status, "ruin");
+  assert.deepEqual(ruin.lines, ["Ruined capital in Hills 9", "Founded Year 0", "Fell Year 340: destroyed by a disaster"]);
+  assert.equal(describePlace({ name: "X", kind: "holy_site", region: 1, founded: 5, fell: 8, cause: "war" }).lines[2], "Fell Year 8: sacked in a war");
+  assert.equal(describePlace({ name: "X", kind: "port", region: 1, founded: 5, fell: 8, cause: null }).lines[2], "Fell Year 8");
+  assert.equal(describePlace({ name: "X", kind: "mystery", region: 1, founded: 5 }).lines[0], "place in region 1");
+});
+
+test("placeMark picks the most important standing place, else the most important ruin", () => {
+  const p = (kind, fell = null) => ({ kind, fell });
+  assert.deepEqual(placeMark([p("monument"), p("capital"), p("city")]), { kind: "capital", ruin: false });
+  assert.deepEqual(placeMark([p("battlefield"), p("port")]), { kind: "port", ruin: false });
+  assert.deepEqual(placeMark([p("capital", 5), p("city")]), { kind: "city", ruin: false }); // the standing one wins
+  assert.deepEqual(placeMark([p("city", 5), p("capital", 7)]), { kind: "capital", ruin: true });
+  assert.equal(placeMark([]), null);
+  assert.equal(placeMark(undefined), null);
 });

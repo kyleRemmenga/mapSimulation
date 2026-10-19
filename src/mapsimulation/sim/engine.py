@@ -27,7 +27,7 @@ import math
 import random
 import re
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import chain
 from typing import Literal
@@ -35,6 +35,7 @@ from typing import Literal
 from pydantic import JsonValue, TypeAdapter
 
 from mapsimulation import lore
+from mapsimulation.history import homelands
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_ACTORS, TRAIT_FIELDS, Event, EventKind, People, children_of
 from mapsimulation.project import SimulationTooLargeError
@@ -44,6 +45,7 @@ from mapsimulation.sim.state import (
     MAX_TOTAL_PEOPLES,
     TRADE_ROUTE_CAP,
     InvalidEventError,
+    Place,
     SimContext,
     WorldState,
     pair_key,
@@ -146,6 +148,10 @@ _USURPATION = 0.25  # chance a succession is a usurpation, times (1 - honor)
 _RULER_LEADS = 0.6  # chance a victorious people's ruler led its army in person
 _DRIFT = 0.25  # chance a people born of a split drifts into a culture of its own
 _DRIFT_CIVIL_WAR = 0.5  # the same for rebels, who break from the old ways more often
+_SETTLEMENT = 0.12  # chance a newly settled region becomes a named settlement
+_SACK = 0.25  # chance a conquered city or fortress is sacked and falls
+_MONUMENT = 0.05  # chance a new ruler raises a monument
+_HOLY_SITE = 0.6  # chance a new faith has a holy site
 _FAITH_AT_FOUNDING = 0.8  # chance a starting people follows a faith of its own (else it has none)
 _HERESY = 0.6  # chance rebels in a civil war follow a heresy of their parent's faith
 _HERESY_AT_BIRTH = 0.08  # the same for peoples that secede or break away peacefully
@@ -254,6 +260,8 @@ class _Engine:
         # (kind, people, time) of pinned succession/culture events: the engine leaves those
         # moments to the DM's event rather than also making its own
         self.pinned_lore: set[tuple[EventKind, str, float]] = set()
+        self.place_ids: set[str] = set()  # place ids and names already taken
+        self.place_names: set[str] = set()
         self.faith_ids: set[str] = set()  # faith ids already taken
         self.faith_names: set[str] = set()
         self.war_names: set[str] = set()  # names taken so far (also those of a kept past)
@@ -332,13 +340,11 @@ class _Engine:
             self._reserve(event, add=True)
             self.reserved_peoples.extend(children_of(event))
             self._take_lore(event)
-            if (
-                event.kind in (EventKind.CULTURE, EventKind.SUCCESSION, EventKind.FAITH)
-                and event.actors
-            ):
-                self.pinned_lore.add(
-                    (event.kind, event.actors[0], event.time)
-                )  # (pinned figures and war names are taken before they fire)
+            lore_kinds = (EventKind.CULTURE, EventKind.SUCCESSION, EventKind.FAITH)
+            # (a pinned capital stands in for the engine's own at that moment)
+            capital = event.kind == EventKind.PLACE and lore.place_kind(event) == "capital"
+            if (event.kind in lore_kinds or capital) and event.actors:
+                self.pinned_lore.add((event.kind, event.actors[0], event.time))
         for pid in state.living():
             self._schedule_action(pid, from_time)
         # (a regenerated ending is not scheduled where a pinned one is waiting: it could fire first)
@@ -359,6 +365,14 @@ class _Engine:
         for pid in sorted(state.living()):  # (a project from before cultures, or a DM-added people)
             if pid not in state.culture_of:
                 self._new_culture(pid, from_time, "founding")
+        homes = homelands(self.past)
+        for pid in sorted(state.living()):  # (a project from before places, or a DM-added people)
+            owned = sorted(state.regions_of.get(pid, ()))
+            founded_any = any(p.founder == pid for p in state.places.values())
+            held = any(p.kind in lore.SETTLEMENT_KINDS for r in owned for p in state.standing_in(r))
+            if owned and not founded_any and not held:
+                home = homes.get(pid)
+                self._new_place(pid, home if home in owned else owned[0], from_time, "capital")
         if not state.faiths:  # a history from before faiths: give its peoples the chance of one
             for pid in sorted(state.living()):
                 self._maybe_found_faith(pid, from_time)
@@ -505,6 +519,100 @@ class _Engine:
         else:
             self._join_culture(child, time, inherited, "birth")
 
+    def _new_place(
+        self,
+        pid: str,
+        region: int,
+        time: float,
+        kind: str,
+        *,
+        name: str | None = None,
+    ) -> None:
+        """``pid`` founds a named place of ``kind`` in ``region`` (lore stream only)."""
+        if (
+            not self.state.is_alive(pid)
+            or len(self.state.places_in(region)) >= lore.MAX_PLACES_PER_REGION
+            or (kind == "capital" and (EventKind.PLACE, pid, time) in self.pinned_lore)
+        ):
+            return
+        if name is None:
+            chosen = lore.place_name(self.lrng, self._voice_for(pid), kind, self.place_names)
+        else:  # (a fixed name, such as a battle's: a repeat gets an ordinal)
+            chosen = lore.unique_name(name, self.place_names)
+        place: dict[str, JsonValue] = {
+            "id": _lore_id("plc", f"{chosen}:{region}", self.place_ids),
+            "name": chosen,
+            "kind": kind,
+        }
+        what = {
+            "capital": f"raise {chosen}, their capital,",
+            "city": f"found the city of {chosen}",
+            "port": f"found the port of {chosen}",
+            "fortress": f"build the fortress of {chosen}",
+            "holy_site": f"hallow {chosen}",
+            "monument": f"raise the {chosen}",
+            "battlefield": f"remember {chosen}",
+        }[kind]
+        text = (
+            f"{chosen} is remembered in {_r(region)}."
+            if kind == "battlefield"
+            else f"The {_p(pid)} {what} in {_r(region)}."
+        )
+        self._emit(
+            time,
+            EventKind.PLACE,
+            (pid,),
+            text,
+            region=region,
+            payload={"action": "found", "place": place},
+        )
+
+    def _seat_of_power(self, pid: str, time: float) -> None:
+        """A people born of a split that holds no settlement names a capital in its first region."""
+        owned = sorted(self.state.regions_of.get(pid, ()))
+        held = any(
+            p.kind in lore.SETTLEMENT_KINDS for r in owned for p in self.state.standing_in(r)
+        )
+        if owned and not held:
+            self._new_place(pid, owned[0], time, "capital")
+
+    def _fall(self, place: Place, time: float, cause: str) -> None:
+        """A place falls to ruin: destroyed by a disaster, sacked in a war, or abandoned."""
+        text = {
+            "disaster": f"{place.name} is destroyed in {_r(place.region)}.",
+            "war": f"{place.name} is sacked and left in ruins in {_r(place.region)}.",
+            "abandonment": f"{place.name} is abandoned and falls to ruin in {_r(place.region)}.",
+        }[cause]
+        holder = self.state.owner[place.region]  # (whoever holds the land when it falls)
+        self._emit(
+            time,
+            EventKind.PLACE,
+            (holder,) if holder is not None else (),
+            text,
+            region=place.region,
+            payload={"action": "fall", "place_id": place.id, "cause": cause},
+        )
+
+    def _maybe_settlement(self, pid: str, region: int, time: float, *, by_sea: bool) -> None:
+        """A newly settled region may become a named settlement (every sea settlement does)."""
+        if not by_sea and self.lrng.random() >= _SETTLEMENT:
+            return
+        land = self.ctx.regions.regions[region]
+        if by_sea or (land.coastal and self.ctx.sea[region]):
+            kind = "port"
+        elif land.dominant_terrain == Terrain.MOUNTAIN:
+            kind = "fortress"
+        else:
+            kind = "city"
+        self._new_place(pid, region, time, kind)
+
+    def _ruin_places(self, regions: Iterable[int], time: float, cause: str) -> None:
+        """Every settlement, holy site or monument in ``regions`` falls (a battlefield cannot)."""
+        for region in sorted(set(regions)):
+            for place in self.state.standing_in(region):
+                if place.kind != "battlefield":
+                    self._fall(place, time, cause)
+
     def _next_faith_id(self, name: str) -> str:
         return _lore_id("fai", name, self.faith_ids)
 
@@ -540,6 +648,9 @@ class _Engine:
             text,
             payload={"action": action, "via": via, "faith": faith},
         )
+        owned = sorted(self.state.regions_of.get(pid, ()))
+        if owned and self.lrng.random() < _HOLY_SITE:
+            self._new_place(pid, self.lrng.choice(owned), time, "holy_site")
 
     def _adopt_faith(self, pid: str, time: float, faith_id: str, via: str) -> None:
         faith = self.state.faiths.get(faith_id)
@@ -689,9 +800,21 @@ class _Engine:
         usurped = self.frng.random() < _USURPATION * (1.0 - honor)
         reason = "usurpation" if usurped else "heir"
         self._crown(item.people, item.time, reason)
+        self._maybe_monument(item.people, item.time)
         faith = self.state.faith_of.get(item.people)
         if faith is not None and self.frng.random() < _REFORM[reason]:
             self._new_faith(item.people, item.time, "reform", parent=faith)  # a reformer rises
+
+    def _maybe_monument(self, pid: str, time: float) -> None:
+        """A new ruler may raise a monument in a region of their people, named for them."""
+        ruler = self.state.rulers.get(pid)
+        owned = sorted(self.state.regions_of.get(pid, ()))
+        if ruler is None or not owned or self.lrng.random() >= _MONUMENT:
+            return
+        title = lore.figure_title({"name": ruler.name, "number": ruler.number})
+        if title:  # (a ruler whose name cannot be read raises nothing)
+            name = lore.monument_name(self.lrng, title)
+            self._new_place(pid, self.lrng.choice(owned), time, "monument", name=name)
 
     def _next_figure_id(self) -> str:
         n = len(self.figure_ids)
@@ -717,6 +840,15 @@ class _Engine:
 
         A war-opening event's war name; a succession's figure id and name (with its number).
         """
+        if event.kind == EventKind.PLACE:
+            place = event.payload.get("place")
+            if isinstance(place, dict):
+                ident, name = place.get("id"), place.get("name")
+                if isinstance(ident, str):
+                    self.place_ids.add(ident)
+                if isinstance(name, str):
+                    self.place_names.add(name)
+            return
         if event.kind == EventKind.FAITH:
             faith = event.payload.get("faith")
             if isinstance(faith, dict):
@@ -829,6 +961,8 @@ class _Engine:
             self._schedule_action(event.actors[0], time)
             self._new_culture(event.actors[0], time, "founding")
             self._maybe_found_faith(event.actors[0], time)
+            if event.region is not None:
+                self._new_place(event.actors[0], event.region, time, "capital")
             self._crown(event.actors[0], time, "founding")
         elif event.kind == EventKind.SUCCESSION:
             self._push(
@@ -868,6 +1002,7 @@ class _Engine:
                     civil_war=event.kind == EventKind.SPLIT
                     and event.payload.get("cause") == "civil_war",
                 )
+                self._seat_of_power(child, time)
                 self._crown(child, time, "secession")
             if event.kind == EventKind.SPLIT and event.payload.get("cause") == "civil_war":
                 key = pair_key(event.actors[0], event.actors[1])
@@ -981,6 +1116,7 @@ class _Engine:
         )
         self._new_culture(pid, time, "founding")
         self._maybe_found_faith(pid, time)
+        self._new_place(pid, region, time, "capital")
         self._crown(pid, time, "founding")
 
     def _schedule_action(self, pid: str, now: float) -> None:
@@ -1018,6 +1154,7 @@ class _Engine:
                 f"The {_p(pid)} settle {_r(region)}.",
                 region=region,
             )
+            self._maybe_settlement(pid, region, time, by_sea=False)
             return
 
         if crowded and not free and self._try_sea_settlement(pid, time):
@@ -1124,6 +1261,7 @@ class _Engine:
         self._schedule_action(child.id, time)
         self._inherit_culture(child.id, inherited, time, civil_war=civil_war)
         self._inherit_faith(child.id, inherited_faith, time, civil_war=civil_war)
+        self._seat_of_power(child.id, time)
         self._crown(child.id, time, "secession")
         if civil_war:
             self._schedule_war_end(pair_key(child.id, pid), time)
@@ -1170,6 +1308,7 @@ class _Engine:
             self._schedule_action(child.id, time)
             self._inherit_culture(child.id, inherited, time, civil_war=False)
             self._inherit_faith(child.id, inherited_faith, time, civil_war=False)
+            self._seat_of_power(child.id, time)
             self._crown(child.id, time, "secession")
         return True
 
@@ -1349,6 +1488,7 @@ class _Engine:
             region=target,
             payload={"by_sea": True, "from_region": origin},
         )
+        self._maybe_settlement(pid, target, time, by_sea=True)
         return True
 
     def _settleable(self, region: int, time: float) -> bool:
@@ -1700,6 +1840,17 @@ class _Engine:
         self._emit(time, EventKind.WAR_ENDED, (a, d), text, payload=payload)
         if winner is not None and loser is not None and taken:  # a conquered people may convert
             self._spread_faith(winner, loser, time, "conquest")
+        if winner is not None and battle:
+            region = battle["region"]
+            title = battle["name"]
+            if isinstance(region, int) and isinstance(title, str):
+                self._new_place(
+                    winner, region, time, "battlefield", name=lore.battlefield_name(title)
+                )
+        for region in taken:  # conquered settlements may be sacked
+            for place in self.state.standing_in(region):
+                if place.kind in lore.SETTLEMENT_KINDS and self.lrng.random() < _SACK:
+                    self._fall(place, time, "war")
         for pid in (a, d):
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
@@ -1850,6 +2001,7 @@ class _Engine:
                 region=epicentre,
                 payload=payload,
             )
+            self._ruin_places(chunk_ruins, time, "disaster")
 
     def _blast_zone(self, epicentre: int, size: int) -> list[int]:
         """The ``size`` land regions nearest ``epicentre`` (spreading across shared borders)."""

@@ -123,6 +123,7 @@ class EventKind(StrEnum):
     SUCCESSION = "succession"  # a new ruler takes charge of a people (lore: decides nothing)
     CULTURE = "culture"  # a people founds, inherits, drifts into or adopts a culture
     FAITH = "faith"  # a people founds, adopts, splits from or forsakes a faith
+    PLACE = "place"  # a named place is founded on the map, or falls to ruin (lore: decides nothing)
     NOTE = "note"  # free-form DM entry
 
 

@@ -94,6 +94,7 @@ export const EVENT_CATEGORIES = [
   { id: "rulers", label: "Rulers", kinds: ["succession"] },
   { id: "culture", label: "Culture", kinds: ["culture"] },
   { id: "faith", label: "Faith", kinds: ["faith"] },
+  { id: "places", label: "Places", kinds: ["place"] },
   { id: "disasters", label: "Disasters", kinds: ["disaster", "extinction"] },
   { id: "notes", label: "Notes", kinds: ["note"] },
 ];
@@ -323,4 +324,42 @@ export function describeFaith(faith, nameOf) {
   if (faith.heretics?.length) lines.push(`Heresy or parent faith followed by ${faith.heretics.map(nameOf).join(", ")}`);
   if (faith.unbelievers?.length) lines.push(`Other creeds: ${faith.unbelievers.map(nameOf).join(", ")}`);
   return { title: faith.name, lines };
+}
+
+export const PLACE_LABELS = {
+  capital: "Capital",
+  city: "City",
+  port: "Port",
+  fortress: "Fortress",
+  holy_site: "Holy site",
+  monument: "Monument",
+  battlefield: "Battlefield",
+};
+const PLACE_CAUSES = { war: "sacked in a war", disaster: "destroyed by a disaster", abandonment: "abandoned" };
+const PLACE_RANK = ["capital", "city", "port", "fortress", "holy_site", "monument", "battlefield"];
+
+/**
+ * One place from `GET /state` `places` or `GET .../details` `places`: `title` (its name), `status`
+ * (`standing` or `ruin`) and plain-language lines. `regionName` names a region number.
+ */
+export function describePlace(place, regionName = (r) => `region ${r}`) {
+  const label = PLACE_LABELS[place.kind] ?? "Place";
+  const ruin = place.fell !== null && place.fell !== undefined;
+  const lines = [`${ruin ? "Ruined " : ""}${label.toLowerCase()} in ${regionName(place.region)}`];
+  lines.push(`Founded ${formatYear(place.founded)}`);
+  if (ruin) lines.push(`Fell ${formatYear(place.fell)}${PLACE_CAUSES[place.cause] ? `: ${PLACE_CAUSES[place.cause]}` : ""}`);
+  return { title: place.name, status: ruin ? "ruin" : "standing", lines };
+}
+
+/**
+ * The one mark to draw on the map for a region's places: the most important standing place,
+ * else the most important ruin (`{ kind, ruin }`), or null when there are none.
+ */
+export function placeMark(places) {
+  const rank = (kind) => (PLACE_RANK.includes(kind) ? PLACE_RANK.indexOf(kind) : PLACE_RANK.length); // (unknown last)
+  const pick = (list) => [...list].sort((a, b) => rank(a.kind) - rank(b.kind))[0];
+  const standing = (places ?? []).filter((p) => p.fell === null || p.fell === undefined);
+  if (standing.length) return { kind: pick(standing).kind, ruin: false };
+  const fallen = (places ?? []).filter((p) => p.fell !== null && p.fell !== undefined);
+  return fallen.length ? { kind: pick(fallen).kind, ruin: true } : null;
 }

@@ -55,11 +55,11 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 
 # ---- determinism ------------------------------------------------------------------------
 
-GOLDEN = "57c9a8ed04e21f099b439361055dcbe47a077525039824fa43eeb619a302a567"
+GOLDEN = "7d24c2f2ee12929741da83fc17dbb4a35448e6ff3171c7010df9bbff7ef428a2"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander"})
-LORE_KINDS = frozenset({K.SUCCESSION, K.CULTURE, K.FAITH})
+LORE_KINDS = frozenset({K.SUCCESSION, K.CULTURE, K.FAITH, K.PLACE})
 # Rules that read lore (kinship) are switched off for the decisions pin, which therefore holds the
 # history exactly as it was before cultures existed.
 NO_LORE_RULES = SimParams(culture_affinity=0.0, faith_effect=0.0)
