@@ -1145,8 +1145,12 @@ class _Engine:
         if self._try_split(pid, time):
             return
 
-        if free and crowded and self.rng.random() < 0.2 + 0.7 * people.ambition:
-            region = self.rng.choices(free, weights=[self._appeal(r) for r in free])[0]
+        eases = [self._route_ease(pid, r) for r in free] if free and crowded else []
+        way_in = max(eases, default=1.0)
+        if free and crowded and self.rng.random() < (0.2 + 0.7 * people.ambition) * way_in:
+            region = self.rng.choices(
+                free, weights=[self._appeal(r) * e for r, e in zip(free, eases, strict=True)]
+            )[0]
             self._emit(
                 time,
                 EventKind.EXPANSION,
@@ -1520,6 +1524,40 @@ class _Engine:
                         found.add(other)
         return by_land, by_sea
 
+    def _ease(self, a: int, b: int) -> float:
+        """How easily one land border is crossed: 1 / (1 + ``barrier_effect`` x its barrier).
+
+        Exactly 1.0 when the effect is off or the regions do not touch by land: ships cross
+        water, not mountains, so a sea contact is deliberately unaffected by land barriers.
+        """
+        effect = self.ctx.params.barrier_effect
+        if effect <= 0.0:
+            return 1.0
+        return 1.0 / (1.0 + effect * self.ctx.regions.barrier(a, b))
+
+    def _route_ease(self, pid: str, region: int) -> float:
+        """The easiest way into ``region`` from the land ``pid`` holds (1.0 if only by sea)."""
+        if self.ctx.params.barrier_effect <= 0.0:
+            return 1.0
+        mine = self.state.regions_of.get(pid, ())
+        ways = [
+            self._ease(r, region) for r in sorted(mine) if region in self.ctx.regions.neighbors[r]
+        ]
+        return max(ways, default=1.0)
+
+    def _border_ease(self, pid: str, other: str) -> float:
+        """The easiest land crossing between two peoples (1.0 if none, or the effect is off)."""
+        if self.ctx.params.barrier_effect <= 0.0:
+            return 1.0
+        theirs = self.state.regions_of.get(other, ())
+        ways = [
+            self._ease(r, n)
+            for r in sorted(self.state.regions_of.get(pid, ()))
+            for n in sorted(self.ctx.regions.neighbors[r])
+            if n in theirs
+        ]
+        return max(ways, default=1.0)
+
     def _appeal(self, region: int) -> float:
         """How attractive a free region is to settle: its capacity, scaled by its value."""
         return self.ctx.capacity[region] * self.ctx.value[region]
@@ -1591,6 +1629,7 @@ class _Engine:
                 (3.0 if fights_a_neighbour else 1.0)
                 * self._kin(pid, other)
                 * self._amity(pid, other)
+                * self._border_ease(pid, other)
             )
         if not options:
             return False
@@ -1643,6 +1682,7 @@ class _Engine:
                 (2.0 if key in self.state.alliances else 1.0)
                 * self._kin(pid, other)
                 * self._amity(pid, other)
+                * self._border_ease(pid, other)
             )
         if not options:
             return False
@@ -1745,6 +1785,7 @@ class _Engine:
                 / self._kin(pid, rival)
                 * self._zeal(pid, rival)
                 * self._prize(pid, rival)
+                * self._border_ease(pid, rival)
             )
         target = self.rng.choices(candidates, weights=weights)[0]
         naval = rivals[target]

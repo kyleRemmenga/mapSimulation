@@ -16,7 +16,9 @@ from sim_helpers import make_ctx, make_event, make_people
 P, M, F, W = Terrain.PLAINS, Terrain.MOUNTAIN, Terrain.FOREST, Terrain.WATER
 
 
-def strip_world(land_value: float) -> tuple[SimContext, dict[str, int]]:
+def strip_world(
+    land_value: float, barrier_effect: float = 0.0
+) -> tuple[SimContext, dict[str, int]]:
     """Three side-by-side blocks (forest, plains, mountain), one region each, none coastal, so the
     test can name them. The plains block lies between the other two."""
     cells = np.zeros((6, 30), dtype=np.uint8)
@@ -27,7 +29,7 @@ def strip_world(land_value: float) -> tuple[SimContext, dict[str, int]]:
         cells,
         target=60,
         peoples=(make_people("a"), make_people("b"), make_people("c")),
-        params=SimParams(land_value=land_value),
+        params=SimParams(land_value=land_value, barrier_effect=barrier_effect),
     )
     by_terrain = {
         ctx.regions.regions[r].dominant_terrain.name: r for r in range(len(ctx.regions.regions))

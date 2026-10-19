@@ -31,10 +31,6 @@ Add one with `/todo <idea>` or by editing this file.
       (by sea, mountains or a ruined or conquered gap) is likelier to secede or form a regional culture/faith,
       instead of only splitting when overextended. (Asked for by the user; plan it as a rule change: re-pin
       `GOLDEN`/`DECISIONS`, balance check.)
-- [ ] Make regions and borders depend more on real geographic barriers (mountain ranges, rivers, seas, deserts)
-      that actually affect how easily peoples can travel: region boundaries, adjacency, expansion, war and trade
-      reach would follow terrain and travel cost, not just which cells touch. (Related to the isolation item above;
-      a rule and map-layout change, so it re-pins `GOLDEN`/`DECISIONS` and changes the regions new projects get.)
 - [ ] Splits follow land borders only; a sea-settled holding is its own piece.
 - [ ] Compare two seeds side by side.
 
@@ -54,3 +50,4 @@ Add one with `/todo <idea>` or by editing this file.
 - [x] Spread the UI out: one row of tabs, a wider sticky resizable side panel, foldable sections, a Layers menu, keyboard tabs (PR pending).
 - [x] Zoom and pan on the map (scroll wheel, +/-/0, arrow keys, middle-drag or Space-drag).
 - [x] Land value: coasts, ore and good soil make land worth more to settle and fight over (`land_value`, geography phase 2).
+- [x] Geographic barriers: regions drawn along ridges and rivers (new projects), border strength, and a travel-cost rule (`barrier_effect`; geography phases 1 and 3).

@@ -336,6 +336,11 @@ class SimParams:
     # to settle and fight over. A modifier on existing odds (every region is worth exactly 1 at 0),
     # never an extra draw; 0 = off. Population capacity is unaffected.
     land_value: _Fraction = 0.3
+    # Travel cost: a border across mountains, hills or a river is harder to cross, so peoples settle
+    # past it, fight over it and trade across it less often (a weight of 1 / (1 + effect x barrier)
+    # on existing odds, never an extra draw); 0 = off. Sea links are unaffected. Expansion feels it
+    # twice: its chance scales with the easiest way in, then each region's weight with its own.
+    barrier_effect: _Fraction = 0.5
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)
