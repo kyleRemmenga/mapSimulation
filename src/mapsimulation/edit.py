@@ -202,6 +202,8 @@ def rename_lore(project: Project, kind: str, ident: str, name: str) -> EditResul
         msg = f"another {kind} already has that name"
         raise ProjectError(msg)
 
+    # only whole names are replaced (not the same letters inside a longer word or name)
+    whole = re.compile(rf"(?<!\w){re.escape(old)}(?!\w)")
     events: list[Event] = []
     for event in project.ordered_events():
         payload: dict[str, Any] = json.loads(json.dumps(event.payload))
@@ -215,7 +217,7 @@ def rename_lore(project: Project, kind: str, ident: str, name: str) -> EditResul
             if nested is not None:
                 nested["name"] = new
                 changed = True
-        text = event.text.replace(old, new)
+        text = whole.sub(lambda _: new, event.text)
         if not changed and text == event.text:
             events.append(event)
             continue

@@ -1161,7 +1161,7 @@ def find_nested(project: Project, key: str) -> dict[str, object]:
         found = e.payload.get(key)
         if isinstance(found, dict) and found.get("name") and found.get("id"):
             return dict(found)
-    pytest.skip(f"no {key} in the fixture history")
+    pytest.fail(f"the fixture history has no {key}: these tests need one")
 
 
 def test_renaming_a_place_rewrites_its_payload_and_every_text_that_mentions_it() -> None:
@@ -1193,8 +1193,7 @@ def test_renaming_a_war_changes_both_its_events_but_pins_nothing() -> None:
 
     project = lore_world()
     named = [e for e in project.ordered_events() if isinstance(e.payload.get("war_name"), str)]
-    if not named:
-        pytest.skip("no named war in the fixture history")
+    assert named, "the fixture history has no named war: this test needs one"
     old = str(named[0].payload["war_name"])
     renamed = rename_lore(project, "war", old, "War of the Test").project
     after = [e for e in renamed.events if e.payload.get("war_name") == "War of the Test"]
@@ -1227,3 +1226,22 @@ def test_a_name_with_a_line_break_is_stored_on_one_line() -> None:
     ident = str(find_nested(project, "place")["id"])
     renamed = rename_lore(project, "place", ident, "Two\nLines").project
     assert any("Two Lines" in e.text for e in renamed.events)
+
+
+def test_rename_only_replaces_whole_names_in_text() -> None:
+    from mapsimulation.edit import rename_lore
+
+    project = lore_world()
+    place = find_nested(project, "place")
+    ident, old = str(place["id"]), str(place["name"])
+    marker = Event(
+        id="zz-marker",
+        time=project.events[0].time,
+        kind=EventKind.NOTE,
+        actors=(),
+        text=f"{old}ward and {old}. Also x{old}y.",
+    )
+    seeded = project.evolve(events=(*project.events, marker))
+    renamed = rename_lore(seeded, "place", ident, "Newname").project
+    text = next(e.text for e in renamed.events if e.id == "zz-marker")
+    assert text == f"{old}ward and Newname. Also x{old}y."

@@ -620,7 +620,7 @@ class _Engine:
             and len(self.state.places_in(r)) < lore.MAX_PLACES_PER_REGION
         ]
         if sites:  # (not among its own ruins if there is anywhere else)
-            seat = max(sites, key=lambda r: (r != old.region, self.ctx.capacity[r], -r))
+            seat = max(sites, key=lambda r: (r != old.region, self.state.region_capacity(r), -r))
             self._new_place(pid, seat, time, "capital", moved_from=old)
 
     def _fall(self, place: Place, time: float, cause: str) -> None:
@@ -1344,17 +1344,17 @@ class _Engine:
             return False
 
         def weight(piece: list[int]) -> tuple[float, int]:
-            return (sum(self.ctx.capacity[r] for r in piece), -piece[0])
+            return (sum(self.state.region_capacity(r) for r in piece), -piece[0])
 
         seats = {
             p.region
             for p in self.state.places.values()
-            if p.kind == "capital" and p.fell is None and p.region in owned
+            if p.kind == "capital" and p.fell is None and p.founder == pid and p.region in owned
         }
         seated = [piece for piece in pieces if seats & set(piece)]
         core = max(seated or pieces, key=weight)  # (the capital's piece, else the richest)
         cut_off = [p for p in pieces if p is not core]
-        total = sum(self.ctx.capacity[r] for r in owned)
+        total = sum(self.state.region_capacity(r) for r in owned)
         if total <= 0.0:
             return False
         leaving = max(cut_off, key=weight)  # the largest cut-off piece is the one that secedes
@@ -1434,6 +1434,7 @@ class _Engine:
         self._inherit_culture(child.id, inherited, time, civil_war=civil_war, isolated=isolated)
         self._inherit_faith(child.id, inherited_faith, time, civil_war=civil_war, isolated=isolated)
         self._seat_of_power(child.id, time)
+        self._reseat(pid, time)  # (the province that left may have held its capital)
         self._crown(child.id, time, "secession")
         if civil_war:
             self._schedule_war_end(pair_key(child.id, pid), time)
@@ -1450,7 +1451,7 @@ class _Engine:
         groups = self._partition(owned, successors + 1)
         if groups is None or any(not g for g in groups):
             return False
-        capacity = sum(self.ctx.capacity[r] for r in owned)
+        capacity = sum(self.state.region_capacity(r) for r in owned)
         population = self.state.population_at(pid, time)
         shares = [self._capacity_share(g, owned, total=capacity) for g in groups]
         floor = 2.0 * params.min_viable_population
@@ -1482,6 +1483,7 @@ class _Engine:
             self._inherit_faith(child.id, inherited_faith, time, civil_war=False)
             self._seat_of_power(child.id, time)
             self._crown(child.id, time, "secession")
+        self._reseat(pid, time)  # (the rump state may have lost its capital)
         return True
 
     def _breakaway(self, owned: list[int], count: int) -> list[int]:
@@ -1579,8 +1581,8 @@ class _Engine:
     def _capacity_share(
         self, regions: list[int], owned: list[int], *, total: float | None = None
     ) -> float:
-        whole = total if total is not None else sum(self.ctx.capacity[r] for r in owned)
-        part = sum(self.ctx.capacity[r] for r in regions)
+        whole = total if total is not None else sum(self.state.region_capacity(r) for r in owned)
+        part = sum(self.state.region_capacity(r) for r in regions)
         return min(0.95, max(0.02, part / whole)) if whole > 0 else 0.5
 
     def _new_people(self, parent: People, siblings: Sequence[People] = ()) -> People:
@@ -2106,8 +2108,10 @@ class _Engine:
 
     def _battle(self, winner: str, loser: str, taken: list[int]) -> dict[str, JsonValue] | None:
         """The deciding battle: fought in a region the victor took, else on the loser's border."""
+        # (the region is rolled on the fate stream: a battlefield counts toward a region's cap on
+        # places, which decides whether a capital or city may stand there)
         if taken:
-            region = self.lrng.choice(sorted(taken))
+            region = self.frng.choice(sorted(taken))
         else:
             held = set(self.state.regions_of.get(winner, ()))
             frontier = [
@@ -2115,7 +2119,7 @@ class _Engine:
             ]
             if not frontier:
                 return None
-            region = self.lrng.choice(frontier)
+            region = self.frng.choice(frontier)
         return {"name": lore.battle_name(self.lrng), "region": region}
 
     def _take_regions(self, winner: str, loser: str, p_win: float) -> list[int]:

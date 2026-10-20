@@ -274,7 +274,6 @@ class WorldState:
         self.culture_of: dict[str, str] = {}  # living peoples' cultures
         self.faiths: dict[str, Faith] = {}  # every faith the history has defined
         self.faith_of: dict[str, str] = {}  # living peoples' faiths (a people may have none)
-        self.place_boost: dict[int, float] = {}  # region -> weight of its best standing place
         self.places: dict[str, Place] = {}  # every named place founded (ruined ones too)
         self.place_boost: dict[int, float] = {}  # region -> weight of its best standing place
 
@@ -303,13 +302,14 @@ class WorldState:
     def trade_partners(self, people_id: str) -> list[str]:
         return sorted(next(iter(k - {people_id})) for k in self.trade if people_id in k)
 
+    def region_capacity(self, region: int) -> float:
+        """What ``region`` supports now: its land capacity, more where a good place stands."""
+        boost = self.place_boost.get(region, 0.0)
+        return self.ctx.capacity[region] * (1.0 + self.ctx.params.place_effect * boost)
+
     def capacity_of(self, people_id: str) -> float:
         """Land capacity (more where a place stands), plus ``trade_bonus`` per open trade route."""
-        effect = self.ctx.params.place_effect
-        land = sum(
-            self.ctx.capacity[r] * (1.0 + effect * self.place_boost.get(r, 0.0))
-            for r in self.regions_of.get(people_id, ())
-        )
+        land = sum(self.region_capacity(r) for r in self.regions_of.get(people_id, ()))
         routes = min(len(self.trade_partners(people_id)), TRADE_ROUTE_CAP)
         return land * (1.0 + self.ctx.params.trade_bonus * routes)
 

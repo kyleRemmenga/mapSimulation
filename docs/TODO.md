@@ -27,8 +27,8 @@ Add one with `/todo <idea>` or by editing this file.
 ## Inbox
 - [ ] Sea gaps: let the width of a sea crossing affect sea settlement and sea wars the way land barriers do.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
-- [ ] Review follow-ups: an isolation "core" is the largest piece, not the capital's; `_river_crossings` also joins
-      bays and lake slivers. (Each changes histories: re-pin `GOLDEN` and run the balance check.)
+- [ ] Review follow-up: `_river_crossings` also joins bays and lake slivers (changes histories: re-pin `GOLDEN` and
+      run the balance check).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done

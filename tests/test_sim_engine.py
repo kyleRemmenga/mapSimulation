@@ -177,6 +177,9 @@ def test_busy_peoples_do_not_expand_or_declare_during_a_war() -> None:
             open_wars[pair_key(*e.actors)] = e.time
         elif e.kind == K.WAR_ENDED:
             del open_wars[pair_key(*e.actors)]
+        elif e.kind == K.EXTINCTION:  # a people dying out ends every war it was in, unrecorded
+            for key in [k for k in open_wars if e.actors[0] in k]:
+                del open_wars[key]
         elif e.kind == K.EXPANSION:
             assert not any(e.actors[0] in k for k in open_wars)
 
