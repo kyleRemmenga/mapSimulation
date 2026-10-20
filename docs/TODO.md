@@ -6,6 +6,8 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
 - [ ] Expand the real-maps feature entirely: maps from the DM's own images (ingest, terrain recognition and correction, scale, sea range tied to map size) should be as capable as generated ones.
+- [ ] Bug: moving the cursor across the map, past a certain point the map starts to jump around (find the trigger: hover line, scrollbars or frame size changing under the cursor).
+- [ ] DM's hand toolset: quick tools to throw in a disaster, force a war to start and so on at a chosen moment, then re-simulate from there (builds on `insert_event` with `mode="resimulate"`).
 
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
