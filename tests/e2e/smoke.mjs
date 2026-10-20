@@ -317,12 +317,17 @@ await page.check("#show-place-names");
 await page.click("#zoom-in");
 await page.click("#zoom-in");
 await page.click("#zoom-in");
-const withNames = await page.evaluate(() => document.querySelector("#map").toDataURL());
+// (names and markers are drawn on the overlay canvas, at screen resolution, not on the map canvas)
+const overlayPixels = () => page.evaluate(() => document.querySelector("#overlay").toDataURL());
+const withNames = await overlayPixels();
+await page.click("#layers > summary");
+await page.uncheck("#show-place-names");
+const without = await overlayPixels();
+assert.notEqual(withNames, without, "place names change what the overlay draws at the same zoom");
+await page.check("#show-place-names");
 await page.click("#zoom-fit"); // (a click outside closed the Layers menu)
 await page.click("#layers > summary");
 await page.uncheck("#show-place-names");
-const without = await page.evaluate(() => document.querySelector("#map").toDataURL());
-assert.notEqual(withNames, without, "place names change what the map draws");
 
 // colouring the map by culture, then faith, relabels the legend by group; People restores it
 const legendText = () => page.locator("#legend").innerText();
