@@ -29,8 +29,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Tooling
 - [ ] Run `scripts/e2e.sh` in CI (needs Playwright installed in the workflow).
-- [ ] `tests/test_sim_hardening.py::test_invariants_on_worlds_with_water` can fail a Hypothesis health check when run
-      alone (nested `@given`); make it robust.
 
 ## Inbox
 - [ ] Sea gaps: let the width of a sea crossing affect sea settlement and sea wars the way land barriers do.
@@ -42,6 +40,7 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Touch support for the map: pinch to zoom, two-finger pan.
 
 ## Done
+- [x] `test_invariants_on_worlds_with_water` no longer trips Hypothesis's nested-given check (its `check_history` import ran inside the test body).
 - [x] Markdown export: each people's section now has Rulers, Wars, Culture, Faith and Places.
 - [x] Map zoom is remembered per project (localStorage `zoom:<slug>`).
 - [x] Place names show in the hover line and a click on a marker selects its region (a marker sits inside its region).
