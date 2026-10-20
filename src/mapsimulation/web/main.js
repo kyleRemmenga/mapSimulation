@@ -1343,6 +1343,10 @@ function renderDetails() {
   const cultureSteps = (S.detail.culture_history ?? []).map(describeCultureStep);
   const faith = describeFaith(S.detail.faith, nameOf);
   const faithSteps = (S.detail.faith_history ?? []).map(describeFaithStep);
+  if (S.detail.epithet) {
+    head.splice(1, 0, h("p", { className: "epithet", title: `Because it ${S.detail.epithet.because}` }, `Known as ${S.detail.epithet.epithet}`));
+  }
+  const myths = S.detail.myths ?? [];
   const reigning = rulers.find((r) => r.end === null || r.end === undefined);
   if (reigning) head.splice(2, 0, h("p", {}, `Ruled by ${reigning.title} since ${formatYear(reigning.start)}.`));
   const described = S.detail.relations.map((rel) => {
@@ -1387,6 +1391,9 @@ function renderDetails() {
             h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
         : []),
     ]),
+    myths.length ? section("details-myths", "Tales", myths.map((m) =>
+      h("div", { className: "relation" }, h("strong", {}, m.war), h("span", { className: "stats" }, formatYear(m.year)), h("p", { className: "muted legend-text" }, m.text))),
+    { open: false, count: myths.length }) : null,
     section("details-rulers", "Rulers", rulers.length
       ? [...rulers].reverse().map(rulerRow) // newest first
       : [h("p", { className: "muted" }, "No rulers are recorded.")], { open: false, count: rulers.length }),

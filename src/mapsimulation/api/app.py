@@ -57,12 +57,15 @@ from mapsimulation.history import (
     markdown_to_html,
     people_log,
     render_events,
+    render_text,
     touches_region,
 )
 from mapsimulation.lore import (
     CAUSE_PHRASES,
     culture_history,
+    epithet_of,
     faith_history,
+    myths_of,
     places_founded,
     rulers_of,
     wars_of,
@@ -913,6 +916,7 @@ def create_app(
         deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
         highlights = key_events(chosen, people_id)
         texts = render_events(project, highlights)
+        people_names = {p.id: p.name for p in project.all_peoples()}
         return {
             "people": people_id,
             "time": at,
@@ -921,6 +925,11 @@ def create_app(
             "rulers": rulers_of(chosen, people_id, deaths.get(people_id)),
             "culture": culture_view(state, people_id),
             "culture_history": culture_history(chosen, people_id, deaths.get(people_id)),
+            "epithet": epithet_of(chosen, people_id, deaths.get(people_id)),
+            "myths": [
+                {**m, "text": render_text(str(m["text"]), peoples=people_names, regions=())}
+                for m in myths_of(chosen, people_id, deaths.get(people_id))
+            ],
             "places": places_view(state, people_id, chosen),
             "faith": faith_view(state, people_id),
             "faith_history": faith_history(chosen, people_id, deaths.get(people_id)),

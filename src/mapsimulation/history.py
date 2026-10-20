@@ -15,8 +15,10 @@ from typing import cast
 
 from mapsimulation.lore import (
     culture_history,
+    epithet_of,
     eras_of,
     faith_history,
+    myths_of,
     places_founded,
     rulers_of,
     wars_of,
@@ -230,6 +232,9 @@ def _people_sections(
 ) -> list[str]:
     """The Rulers, Wars, Culture, Faith and Places sections of one people (empty ones left out)."""
     lines: list[str] = []
+    known = epithet_of(events, people_id, death)
+    if known:
+        lines += ["", f"_Known as {known['epithet']}: it {known['because']}._"]
 
     def add(title: str, items: list[str]) -> None:
         if items:
@@ -243,6 +248,14 @@ def _people_sections(
         ],
     )
     add("Wars", [_war_line(w, people_id, names) for w in wars_of(events, people_id, deaths)])
+    add(
+        "Tales",
+        [
+            f"- **{m['war']}** ({format_year(float(str(m['year'])))}) — "
+            + render_text(str(m["text"]), peoples=names, regions=())
+            for m in myths_of(events, people_id, death)
+        ],
+    )
     add(
         "Culture",
         [

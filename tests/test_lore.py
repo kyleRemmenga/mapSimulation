@@ -764,3 +764,74 @@ def test_eras_ignore_events_that_are_not_well_formed() -> None:
         great(EventKind.COLLAPSE, 220.0, "x3", ()),
     ]
     assert [a["name"] for a in lore.eras_of(odd, 0.0, 500.0)] == ["the Dawn Age"]
+
+
+# ---- epithets and myths -----------------------------------------------------------------------
+
+
+def tale_war(
+    start: float, winner: str | None, taken: int, *, commander: bool = True, tag: str = "x"
+) -> list[Event]:
+    payload: dict[str, JsonValue] = {
+        "outcome": "attacker_victory" if winner == "a" else "defender_victory",
+        "winner": winner,
+        "regions_taken": list(range(taken)),
+        "war_name": f"War of {tag}",
+    }
+    if commander:
+        payload["commander"] = {"name": "Hadrik", "ruler": True}
+        payload["battle"] = {"name": f"the Battle of {tag}", "region": 1}
+    declared = great(EventKind.WAR_DECLARED, start, f"d{tag}", ("a", "b"), war_name=f"War of {tag}")
+    ended = great(EventKind.WAR_ENDED, start + 5, f"n{tag}", ("a", "b"), **payload)
+    return [declared, ended]
+
+
+def test_a_people_with_no_notable_past_has_no_epithet() -> None:
+    assert lore.epithet_of([], "a") is None
+    assert lore.epithet_of(tale_war(10, "a", 1), "a") is None
+
+
+def test_epithets_follow_the_record_in_a_fixed_order_and_are_stable() -> None:
+    wins = [e for i in range(3) for e in tale_war(10.0 * i, "a", 1, tag=str(i))]
+    unbroken = lore.epithet_of(wins, "a")
+    assert unbroken is not None
+    assert unbroken["epithet"] in ("the Unbroken", "the Undefeated", "the Unyielding")
+    assert "3 wars" in unbroken["because"]
+    assert lore.epithet_of(wins, "a") == unbroken, "the same record gives the same epithet"
+    beaten = lore.epithet_of([*wins, *tale_war(50, "b", 0, tag="9")], "a")
+    assert beaten is not None
+    assert beaten["epithet"] in ("the Victorious", "the Triumphant", "the Iron-Handed")
+    losing = [e for i in range(3) for e in tale_war(10.0 * i, "b", 0, tag=f"L{i}")]
+    embattled = lore.epithet_of(losing, "a")
+    assert embattled is not None
+    assert "lost 3 wars" in embattled["because"]
+    gone = lore.epithet_of(wins, "a", death=100.0)
+    assert gone is not None
+    assert gone["epithet"] in ("the Vanished", "the Lost", "the Last Remembered")
+
+
+def test_voyages_and_alliances_earn_epithets_too() -> None:
+    sea = [great(EventKind.EXPANSION, 10.0 * i, f"s{i}", ("a",), by_sea=True) for i in range(3)]
+    found = lore.epithet_of(sea, "a")
+    assert found is not None
+    assert "3 shores" in found["because"]
+    treaties = [great(EventKind.ALLIANCE, 10.0 * i, f"t{i}", ("a", "b")) for i in range(4)]
+    sworn = lore.epithet_of(treaties, "a")
+    assert sworn is not None
+    assert "4 alliances" in sworn["because"]
+
+
+def test_myths_come_from_the_biggest_named_victories_and_carry_a_people_placeholder() -> None:
+    events = [
+        *tale_war(10, "a", 1, tag="small"),
+        *tale_war(100, "a", 5, tag="big"),
+        *tale_war(200, "a", 3, commander=False, tag="nameless"),
+        *tale_war(300, "b", 4, tag="lost"),
+    ]
+    tales = lore.myths_of(events, "a")
+    assert [t["war"] for t in tales] == ["War of big", "War of small"]
+    assert "{people:a}" in str(tales[0]["text"])
+    assert "Hadrik" in str(tales[0]["text"])
+    assert "Battle of big" in str(tales[0]["text"])
+    assert len(lore.myths_of(events, "a", limit=1)) == 1
+    assert lore.myths_of([], "a") == []

@@ -1037,3 +1037,107 @@ def eras_of(events: Sequence[Event], start: float, end: float) -> list[dict[str,
              "legend": legend, "event": event.id}
         )  # fmt: skip
     return ages
+
+
+# ---- epithets and myths -----------------------------------------------------------------------
+
+_PEOPLE_EPITHETS: dict[str, tuple[str, ...]] = {
+    "vanished": ("the Vanished", "the Lost", "the Last Remembered"),
+    "unbroken": ("the Unbroken", "the Undefeated", "the Unyielding"),
+    "victorious": ("the Victorious", "the Triumphant", "the Iron-Handed"),
+    "conquering": ("the Conquerors", "the Land-Takers", "the Wide-Reaching"),
+    "embattled": ("the Embattled", "the Besieged", "the Scarred"),
+    "seafaring": ("the Seafarers", "the Wave-Riders", "the Far-Sailing"),
+    "sworn": ("the Oathkeepers", "the Well-Allied", "the Friends of Many"),
+}
+_MYTH_FORMS: tuple[str, ...] = (
+    "It is told that {commander}, who led {people} at {battle}, was never seen to flinch.",
+    "At {battle}, {commander} of {people} turned the {war} with a single stand; the hills "
+    "remember.",
+    "{people} sing of {commander} and {battle}, and of how the {war} was won.",
+)
+
+
+def epithet_of(
+    events: Sequence[Event], people_id: str, death: float | None = None
+) -> dict[str, str] | None:
+    """An epithet earned by a people's history, or None if it has earned none yet.
+
+    Derived from its wars, voyages and treaties (nothing stored), in this order of precedence:
+    gone from the world; undefeated after three wins; victorious; conquerors of six regions or
+    more; embattled (three defeats and no win); seafarers (three voyages); oathkeepers (four
+    alliances). Returns ``{"epithet": ..., "because": ...}``; the wording is picked by a hash of
+    the people's id, so it never changes between runs.
+    """
+    wars = [w for w in wars_of(events, people_id, {people_id: death} if death is not None else None)
+            if w.get("outcome") in ("attacker_victory", "defender_victory")]  # fmt: skip
+    won = [w for w in wars if w.get("winner") == people_id]
+    lost = [w for w in wars if w.get("winner") not in (None, people_id)]
+    taken = sum(int(str(w.get("regions_taken") or 0)) for w in won)
+    voyages = sum(
+        1
+        for e in events
+        if e.kind == EventKind.EXPANSION
+        and e.actors[:1] == (people_id,)
+        and e.payload.get("by_sea")
+    )
+    alliances = sum(1 for e in events if e.kind == EventKind.ALLIANCE and people_id in e.actors)
+    died = death is not None or any(
+        e.kind == EventKind.EXTINCTION and e.actors[:1] == (people_id,) for e in events
+    )
+    if died:
+        kind, why = "vanished", "it passed out of history"
+    elif len(won) >= 3 and not lost:
+        kind, why = "unbroken", f"won {len(won)} wars and lost none"
+    elif len(won) >= 3:
+        kind, why = "victorious", f"won {len(won)} wars"
+    elif taken >= 6:
+        kind, why = "conquering", f"took {taken} regions in war"
+    elif len(lost) >= 3 and not won:
+        kind, why = "embattled", f"lost {len(lost)} wars without a victory"
+    elif voyages >= 3:
+        kind, why = "seafaring", f"settled {voyages} shores by sea"
+    elif alliances >= 4:
+        kind, why = "sworn", f"swore {alliances} alliances"
+    else:
+        return None
+    return {"epithet": _pick(_PEOPLE_EPITHETS[kind], people_id), "because": why}
+
+
+def myths_of(
+    events: Sequence[Event], people_id: str, death: float | None = None, limit: int = 3
+) -> list[dict[str, object]]:
+    """Tales grown from the people's greatest victories (derived; nothing stored).
+
+    One for each of the (up to ``limit``) wars it won that took the most land and had a named
+    commander, a battle and a war name. Records: ``war`` (name), ``year`` it ended and ``text``,
+    which carries a ``{people:<id>}`` placeholder to be worded in today's name.
+    """
+    deaths = {people_id: death} if death is not None else None
+    candidates: list[tuple[int, float, dict[str, object]]] = []
+    for war in wars_of(events, people_id, deaths):
+        commander = war.get("commander")
+        battle = war.get("battle")
+        name = war.get("name")
+        ended = war.get("ended")
+        if (
+            war.get("winner") != people_id
+            or not isinstance(commander, dict)
+            or not isinstance(battle, dict)
+            or not isinstance(name, str)
+            or not isinstance(ended, int | float)
+        ):
+            continue
+        taken = int(str(war.get("regions_taken") or 0))
+        leader = cast("Mapping[str, object]", commander)
+        fight = cast("Mapping[str, object]", battle)
+        text = (
+            _pick(_MYTH_FORMS, f"{people_id}:{name}")
+            .replace("{commander}", str(leader.get("name", "its commander")))
+            .replace("{people}", f"{{people:{people_id}}}")
+            .replace("{battle}", str(fight.get("name", "the field")))
+            .replace("{war}", name)
+        )
+        candidates.append((taken, float(ended), {"war": name, "year": float(ended), "text": text}))
+    candidates.sort(key=lambda c: (-c[0], c[1]))
+    return [c[2] for c in candidates[:limit]]

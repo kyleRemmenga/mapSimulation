@@ -1126,3 +1126,24 @@ def test_the_print_page_is_html_that_never_lets_a_name_inject_markup(client: Tes
         assert "<b>Ash" not in page
         assert "&lt;b&gt;Ash &amp; Co&lt;/b&gt;" in page
     assert client.get("/api/projects/nope/print.html").status_code == 404
+
+
+def test_details_carry_an_epithet_and_tales_and_the_export_repeats_them(client: TestClient) -> None:
+    simulated(client, peoples=8)
+    people = client.get("/api/projects/aldoria").json()["peoples"]
+    text = client.get("/api/projects/aldoria/export.md").text
+    epithets = tales = 0
+    for p in people:
+        details = client.get(f"/api/projects/aldoria/peoples/{p['id']}/details").json()
+        assert "epithet" in details
+        assert isinstance(details["myths"], list)
+        if details["epithet"]:
+            epithets += 1
+            assert details["epithet"]["epithet"] in text
+            assert details["epithet"]["because"]
+        for tale in details["myths"]:
+            tales += 1
+            assert "{people:" not in tale["text"]
+            assert tale["war"] in text
+    assert epithets > 0, "an 8-people world earns somebody an epithet"
+    assert tales > 0

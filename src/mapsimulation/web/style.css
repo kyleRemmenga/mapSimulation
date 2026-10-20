@@ -228,3 +228,4 @@ details.fold > summary .count {
 table.compare { width: 100%; border-collapse: collapse; font-size: .85rem; margin: .4rem 0; }
 table.compare th, table.compare td { text-align: left; padding: .2rem .4rem; border-bottom: 1px solid var(--line); }
 table.compare thead th { color: var(--muted); font-weight: 600; }
+.epithet { margin: .1rem 0; font-style: italic; }
