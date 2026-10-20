@@ -6,8 +6,10 @@ a people or region therefore updates every log line that mentions it, while the 
 stays editable: a DM can write plain prose, or use the placeholders too.
 """
 
+import html
 import math
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import cast
 
@@ -21,6 +23,7 @@ from mapsimulation.lore import (
 )
 from mapsimulation.model import Event, EventKind
 from mapsimulation.project import Project
+from mapsimulation.sim.state import WorldState
 
 
 def people_log(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:
@@ -285,13 +288,56 @@ def era_views(project: Project) -> list[dict[str, object]]:
     return ages
 
 
-def export_markdown(project: Project, deaths: Mapping[str, float] | None = None) -> str:
+def gazetteer(project: Project, state: WorldState) -> list[dict[str, object]]:
+    """Every region worth a line: named, with its land, who holds it, its places and its past.
+
+    A region is listed when somebody holds it, a place was ever founded in it or the history
+    touches it. Sorted by name. ``events`` counts the events that concern it (see
+    ``event_regions``). Region numbers are only trusted if the layout is the one the history
+    was written against; otherwise there is nothing sound to list.
+    """
+    if project.layout_status() == "changed":
+        return []
+    regions = project.region_map().regions
+    names = project.region_names()
+    peoples = {p.id: p.name for p in project.all_peoples()}
+    touched: Counter[int] = Counter()
+    for event in project.events:
+        touched.update(event_regions(event))
+    rows: list[dict[str, object]] = []
+    for region in regions:
+        owner = state.owner[region.id] if region.id < len(state.owner) else None
+        here = state.places_in(region.id)
+        if owner is None and not here and not touched[region.id]:
+            continue
+        rows.append(
+            {
+                "region": region.id,
+                "name": names[region.id] if region.id < len(names) else f"region {region.id}",
+                "terrain": region.dominant_terrain.name.lower(),
+                "coastal": region.coastal,
+                "holder": peoples.get(owner, owner) if owner is not None else None,
+                "places": [
+                    {"name": p.name, "kind": p.kind, "standing": p.fell is None} for p in here
+                ],
+                "events": touched[region.id],
+                "ruined": state.is_ruined(region.id, project.config.end_year),
+            }
+        )
+    return sorted(rows, key=lambda r: (str(r["name"]).lower(), int(str(r["region"]))))
+
+
+def export_markdown(
+    project: Project, deaths: Mapping[str, float] | None = None, state: WorldState | None = None
+) -> str:
     """The whole history as Markdown: a chronicle, then one section per people.
 
     Every line is the current display text (names resolved), so the export matches the UI. Each
     people's section holds its log, then (when it has any) Rulers, Wars, Culture, Faith and Places
     folded from the events like the Details page. ``deaths`` maps people ids to when the replayed
-    state says they ceased to exist (a collapse ends a people with no extinction event).
+    state says they ceased to exist (a collapse ends a people with no extinction event). With the
+    replayed ``state`` the export ends with a gazetteer of the regions; with more than one age the
+    chronicle is grouped by age.
     """
     ordered = project.ordered_events()
     texts = dict(zip((e.id for e in ordered), render_events(project, ordered), strict=True))
@@ -309,9 +355,21 @@ def export_markdown(project: Project, deaths: Mapping[str, float] | None = None)
             lines.append(f"- **{title[:1].upper()}{title[1:]}** ({span}){legend}")
         lines.append("")
     lines += ["## Chronicle", ""]
-    lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in ordered] or [
-        "_No history yet._"
-    ]
+    if len(ages) > 1:
+        for number, age in enumerate(ages):
+            begin, finish = float(str(age["start"])), float(str(age["end"]))
+            last = number == len(ages) - 1
+            title = _line(str(age["name"]))
+            lines += [f"### {title[:1].upper()}{title[1:]}", ""]
+            inside = [e for e in ordered if begin <= e.time < finish or (last and e.time >= begin)]
+            lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in inside] or [
+                "_Quiet._"
+            ]
+            lines.append("")
+    else:
+        lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in ordered] or [
+            "_No history yet._"
+        ]
     for people in project.all_peoples():
         lines += ["", f"## {_line(people.name)}", ""]
         log = people_log(ordered, people.id)
@@ -324,4 +382,85 @@ def export_markdown(project: Project, deaths: Mapping[str, float] | None = None)
                 ordered, people.id, names, region_names, (deaths or {}).get(people.id), deaths or {}
             )
         ]
+    if state is not None:
+        places = gazetteer(project, state)
+        if places:
+            lines += ["", "## Gazetteer", ""]
+            for row in places:
+                bits = [str(row["terrain"]) + (", coastal" if row["coastal"] else "")]
+                bits.append(f"held by {row['holder']}" if row["holder"] else "unclaimed")
+                if row["ruined"]:
+                    bits.append("in ruins")
+                standing = cast("list[dict[str, object]]", row["places"])
+                if standing:
+                    bits.append(
+                        "places: "
+                        + ", ".join(
+                            f"{p['name']}" + ("" if p["standing"] else " (ruin)") for p in standing
+                        )
+                    )
+                bits.append(f"{row['events']} event{'' if row['events'] == 1 else 's'}")
+                lines.append(f"- **{_line(str(row['name']))}** — " + "; ".join(bits))
     return "\n".join(lines) + "\n"
+
+
+_BOLD = re.compile(r"\*\*(.+?)\*\*")
+_ITALIC = re.compile(r"(?<![\w_])_(.+?)_(?![\w_])")
+
+_PRINT_STYLE = """
+body { font: 11pt/1.45 Georgia, serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem;
+  color: #111; }
+h1 { font-size: 2rem; border-bottom: 2px solid #111; padding-bottom: .3rem; }
+h2 { font-size: 1.4rem; margin-top: 2rem; break-after: avoid; }
+h3 { font-size: 1.1rem; margin-top: 1.2rem; break-after: avoid; }
+ul { padding-left: 1.2rem; }
+li { margin: .15rem 0; }
+@media print {
+  body { margin: 0; max-width: none; }
+  h2 { break-before: page; }
+  h2:first-of-type { break-before: auto; }
+  li { break-inside: avoid; }
+}
+"""
+
+
+def _inline(text: str) -> str:
+    """One line of our own Markdown as HTML: everything escaped first, then bold and italics."""
+    escaped = html.escape(text, quote=True)
+    return _ITALIC.sub(r"<em>\1</em>", _BOLD.sub(r"<strong>\1</strong>", escaped))
+
+
+def markdown_to_html(markdown: str, title: str) -> str:
+    """A print-ready page from the export's Markdown (only the few forms the export writes).
+
+    Headings, bullet lists, bold, italics and paragraphs; any HTML in the text is escaped, so a
+    people or place name can never inject markup.
+    """
+    body: list[str] = []
+    in_list = False
+    for raw in markdown.splitlines():
+        line = raw.rstrip()
+        if line.startswith("- "):
+            if not in_list:
+                body.append("<ul>")
+                in_list = True
+            body.append(f"<li>{_inline(line[2:])}</li>")
+            continue
+        if in_list:
+            body.append("</ul>")
+            in_list = False
+        for marks, tag in (("### ", "h3"), ("## ", "h2"), ("# ", "h1")):
+            if line.startswith(marks):
+                body.append(f"<{tag}>{_inline(line[len(marks) :])}</{tag}>")
+                break
+        else:
+            if line:
+                body.append(f"<p>{_inline(line)}</p>")
+    if in_list:
+        body.append("</ul>")
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{html.escape(title)}</title><style>{_PRINT_STYLE}</style></head>"
+        f"<body>{''.join(body)}</body></html>"
+    )

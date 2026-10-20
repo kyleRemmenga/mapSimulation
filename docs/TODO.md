@@ -11,7 +11,6 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Wars with several fronts.
 
 ## Export and sharing
-- [ ] A printable chronicle by era, and a per-region gazetteer.
 
 ## Simulation and tuning
 - [ ] Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
@@ -26,6 +25,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Printable chronicle by age and a per-region gazetteer: the Markdown export groups the chronicle under each age and ends with a Gazetteer (`history.gazetteer`); `GET /print.html` and a "Print chronicle" button open a print-ready page (all text escaped).
 - [x] Compare timelines (not seeds, which redraw the map): Settings > Alternate timelines sets the history beside the same world re-rolled with a chosen variant (`POST /compare`, `compare.timeline_stats`), saves nothing, and can keep the other one via `/reroll`.
 - [x] The map dims regions that the log's filters (people, kind, pinned, years, region) do not touch (`GET /events?touched=true` counts the regions of all chosen events; Layers: "Dim regions outside the log filter").
 - [x] Map layers: Layers menu "Colour by" People / Culture / Faith (legend groups the peoples; `/state` now names each people's culture and faith).

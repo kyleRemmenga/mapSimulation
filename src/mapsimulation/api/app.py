@@ -54,6 +54,7 @@ from mapsimulation.history import (
     event_regions,
     export_markdown,
     key_events,
+    markdown_to_html,
     people_log,
     render_events,
     touches_region,
@@ -989,18 +990,30 @@ def create_app(
             "events": [event_view(e, t) for e, t in zip(log, texts, strict=True)],
         }
 
+    def export_inputs(project: Project) -> tuple[dict[str, float] | None, WorldState | None]:
+        """The replayed state an export reads (who ended when, who holds what), if it replays."""
+        if project.layout_status() == "changed":  # (else region ids no longer mean the same places)
+            return None, None
+        try:
+            _, _, state = replayed_until(project, None)
+        except ProjectError:  # a history that does not replay, or a busy server: no end dates
+            return None, None
+        return {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}, state
+
+    @router.get("/projects/{slug}/print.html")
+    def print_history(slug: Slug) -> Response:
+        """The chronicle as a print-ready page (open it and print, or save as PDF)."""
+        project = store.load(slug)
+        deaths, state = export_inputs(project)
+        page = markdown_to_html(export_markdown(project, deaths, state), project.config.name)
+        return Response(page, media_type="text/html; charset=utf-8")
+
     @router.get("/projects/{slug}/export.md")
     def export_history(slug: Slug) -> Response:
         project = store.load(slug)
-        deaths: dict[str, float] | None = None
-        if project.layout_status() != "changed":  # (else region ids no longer mean the same places)
-            try:
-                _, _, state = replayed_until(project, None)
-                deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
-            except ProjectError:  # a history that does not replay, or a busy server: no end dates
-                deaths = None
+        deaths, state = export_inputs(project)
         return Response(
-            export_markdown(project, deaths),
+            export_markdown(project, deaths, state),
             media_type="text/markdown; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{slug}-history.md"'},
         )

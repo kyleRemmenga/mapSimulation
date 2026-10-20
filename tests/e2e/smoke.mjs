@@ -100,6 +100,13 @@ await page.click('#edit-dialog button[type="submit"]');
 await page.waitForFunction(() => [...document.querySelectorAll("#panel-log .event")].some((e) => e.textContent.includes("bards still sing")));
 assert.equal(await page.locator("#panel-log .event").count(), before);
 
+// the chronicle opens as a print-ready page
+const [printPage] = await Promise.all([page.context().waitForEvent("page"), page.click("#print-history")]);
+await printPage.waitForLoadState();
+assert.ok((await printPage.locator("h1").count()) === 1, "the print page has the world's title");
+assert.ok((await printPage.locator("h2").count()) >= 2, "and its sections");
+await printPage.close();
+
 // the named ages show above the log when the history has more than the dawn
 const ageCount = await page.evaluate(async () => {
   const projects = await (await fetch("/api/projects")).json();

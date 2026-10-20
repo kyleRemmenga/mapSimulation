@@ -1090,3 +1090,39 @@ def test_compare_shows_the_current_history_beside_a_re_rolled_one_and_saves_noth
     assert again == body, "the same variant gives the same other timeline"
     assert client.post("/api/projects/aldoria/compare", json={}).status_code == 422
     assert client.post("/api/projects/nope/compare", json={"variant": 1}).status_code == 404
+
+
+def test_the_export_groups_the_chronicle_by_age_and_ends_with_a_gazetteer(
+    client: TestClient,
+) -> None:
+    simulated(client)
+    text = client.get("/api/projects/aldoria/export.md").text
+    eras = client.get("/api/projects/aldoria/eras").json()["eras"]
+    if len(eras) > 1:
+        start = text.index("## Chronicle")
+        chronicle = text[start : text.index("\n## ", start + 5)]
+        assert chronicle.count("\n### ") == len(eras)
+    assert "## Gazetteer" in text
+    gazetteer = text[text.index("## Gazetteer") :]
+    assert "held by" in gazetteer
+    assert "{region:" not in text
+
+
+def test_the_print_page_is_html_that_never_lets_a_name_inject_markup(client: TestClient) -> None:
+    simulated(client)
+    people = client.get("/api/projects/aldoria").json()["peoples"][0]
+    renamed = client.patch(
+        f"/api/projects/aldoria/peoples/{people['id']}", json={"name": "<b>Ash & Co</b>"}
+    )
+    assert renamed.status_code in (200, 400)
+    response = client.get("/api/projects/aldoria/print.html")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    page = response.text
+    assert page.startswith("<!doctype html>")
+    assert "<h1>" in page
+    assert "<script" not in page.lower()
+    if renamed.status_code == 200:
+        assert "<b>Ash" not in page
+        assert "&lt;b&gt;Ash &amp; Co&lt;/b&gt;" in page
+    assert client.get("/api/projects/nope/print.html").status_code == 404

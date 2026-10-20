@@ -165,6 +165,7 @@ async function loadProjectList(select = null) {
   $("#simulate").hidden = true;
   $("#clear-history").hidden = true;
   $("#export-history").hidden = true;
+  $("#print-history").hidden = true;
   if (!projects.length) { S.slug = null; return; }
   const wanted = select || remembered();
   const slug = projects.some((p) => p.slug === wanted) ? wanted : projects[0].slug;
@@ -924,6 +925,7 @@ function renderHeader() {
   $("#simulate").hidden = hasHistory;
   $("#clear-history").hidden = !hasHistory;
   $("#export-history").hidden = !hasHistory;
+  $("#print-history").hidden = !hasHistory;
 }
 
 function renderWarnings() {
@@ -1903,6 +1905,18 @@ function setupProjectControls() {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+  });
+  $("#print-history").addEventListener("click", async () => {
+    // fetched (not a plain link) so the access token header is sent when the server needs one
+    const headers = {};
+    const token = savedToken();
+    if (token) headers.authorization = `Bearer ${token}`;
+    const response = await fetch(`/api/projects/${encodeURIComponent(S.slug)}/print.html`, { headers });
+    if (!response.ok) throw new ApiError(response.status, response.statusText);
+    const url = URL.createObjectURL(await response.blob());
+    const page = window.open(url, "_blank");
+    if (!page) toast("The browser blocked the print page; allow pop-ups for this site.", "error");
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   });
   $("#clear-history").addEventListener("click", async () => {
     if (!(await ask("Clear all history? The map, peoples and settings stay.", "Clear history"))) return;
