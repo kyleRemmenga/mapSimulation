@@ -709,6 +709,33 @@ def test_export_is_markdown_with_a_chronicle_and_a_section_per_people(client: Te
     assert client.get("/api/projects/nope/export.md").status_code == 404
 
 
+def test_export_sections_carry_what_the_details_page_shows(client: TestClient) -> None:
+    simulated(client)
+    people = client.get("/api/projects/aldoria").json()["peoples"]
+    text = client.get("/api/projects/aldoria/export.md").text
+    for heading in ("### Rulers", "### Wars", "### Culture", "### Places"):
+        assert heading in text
+    seen = {"rulers": 0, "wars": 0, "places": 0}
+    for p in people:
+        details = client.get(f"/api/projects/aldoria/peoples/{p['id']}/details").json()
+        start = text.index(f"\n## {p['name']}\n")
+        end = text.find("\n## ", start + 1)
+        section = text[start : end if end >= 0 else len(text)]
+        for ruler in details["rulers"]:
+            assert f"**{ruler['title']}**" in section
+            seen["rulers"] += 1
+        for war in details["wars"]:
+            if war.get("name"):
+                assert f"**{war['name']}**" in section
+                seen["wars"] += 1
+        for place in details["places"]["founded"]:
+            assert f"**{place['name']}**" in section
+            seen["places"] += 1
+    assert all(seen.values()), seen
+    assert "{people:" not in text
+    assert "{region:" not in text
+
+
 def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
     make(client)
     assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text

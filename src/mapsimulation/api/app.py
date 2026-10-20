@@ -949,8 +949,13 @@ def create_app(
     @router.get("/projects/{slug}/export.md")
     def export_history(slug: Slug) -> Response:
         project = store.load(slug)
+        try:
+            _, _, state = replayed_until(project, None)
+            deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
+        except ProjectError:  # a history that does not replay still exports, without end dates
+            deaths = None
         return Response(
-            export_markdown(project),
+            export_markdown(project, deaths),
             media_type="text/markdown; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{slug}-history.md"'},
         )

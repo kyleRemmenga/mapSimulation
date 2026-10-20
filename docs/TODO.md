@@ -21,8 +21,6 @@ Add one with `/todo <idea>` or by editing this file.
       deliberate rule change (re-pin `GOLDEN`, balance check).
 
 ## Export and sharing
-- [ ] Markdown export: per-people sections for Rulers, Wars, Culture, Faith and Places (today only the event text
-      carries them).
 - [ ] A printable chronicle by era, and a per-region gazetteer.
 
 ## Simulation and tuning
@@ -44,6 +42,7 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Touch support for the map: pinch to zoom, two-finger pan.
 
 ## Done
+- [x] Markdown export: each people's section now has Rulers, Wars, Culture, Faith and Places.
 - [x] Map zoom is remembered per project (localStorage `zoom:<slug>`).
 - [x] Place names show in the hover line and a click on a marker selects its region (a marker sits inside its region).
 - [x] Settings form keeps unsaved edits when the panel rebuilds (paint/stamp toggles).

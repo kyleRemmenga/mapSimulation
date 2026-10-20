@@ -9,7 +9,15 @@ stays editable: a DM can write plain prose, or use the placeholders too.
 import math
 import re
 from collections.abc import Mapping, Sequence
+from typing import cast
 
+from mapsimulation.lore import (
+    culture_history,
+    faith_history,
+    places_founded,
+    rulers_of,
+    wars_of,
+)
 from mapsimulation.model import Event, EventKind
 from mapsimulation.project import Project
 
@@ -148,13 +156,116 @@ def _line(text: str) -> str:
     return " ".join(text.split())
 
 
-def export_markdown(project: Project) -> str:
+def _span(start: object, end: object) -> str:
+    """A span like "Year 3 to Year 40"; open ends read "the present" and "an earlier time"."""
+    began = format_year(float(start)) if isinstance(start, int | float) else "an earlier time"
+    if isinstance(end, int | float):
+        return f"{began} to {format_year(float(end))}"
+    return f"{began} to the present"
+
+
+def _name_of(value: object) -> str:
+    if isinstance(value, dict):
+        text = cast("Mapping[str, object]", value).get("name")
+        return text if isinstance(text, str) else ""
+    return ""
+
+
+def _war_line(war: Mapping[str, object], self_id: str, names: Mapping[str, str]) -> str:
+    other = names.get(str(war["against"]), str(war["against"]))
+    title = war.get("name")
+    head = f"**{title}**" if isinstance(title, str) else f"War with {other}"
+    parts = [f"against {other}", _span(war.get("started"), war.get("ended"))]
+    cause = war.get("cause_text")
+    if isinstance(cause, str):
+        parts.append(cause)
+    outcome = war.get("outcome")
+    winner = war.get("winner")
+    if outcome == "extinction":
+        parts.append("ended with the fall of a people")
+    elif outcome == "stalemate" or (outcome and not winner):
+        parts.append("a stalemate")
+    elif outcome:
+        taken = war.get("regions_taken")
+        land = f", {taken} region{'s' if taken != 1 else ''} changed hands" if taken else ""
+        parts.append(("victory" if winner == self_id else "defeat") + land)
+    commander = _name_of(war.get("commander"))
+    if commander:
+        parts.append(f"commander {commander}")
+    battle = _name_of(war.get("battle"))
+    if battle:
+        parts.append(f"decided at {battle}")
+    return f"- {head} — " + "; ".join(parts)
+
+
+def _people_sections(
+    events: tuple[Event, ...],
+    people_id: str,
+    names: Mapping[str, str],
+    region_names: Sequence[str],
+    death: float | None,
+    deaths: Mapping[str, float],
+) -> list[str]:
+    """The Rulers, Wars, Culture, Faith and Places sections of one people (empty ones left out)."""
+    lines: list[str] = []
+
+    def add(title: str, items: list[str]) -> None:
+        if items:
+            lines.extend(["", f"### {title}", "", *items])
+
+    add(
+        "Rulers",
+        [
+            f"- **{r['title']}** — {_span(r['start'], r['end'])}"
+            for r in rulers_of(events, people_id, death)
+        ],
+    )
+    add("Wars", [_war_line(w, people_id, names) for w in wars_of(events, people_id, deaths)])
+    add(
+        "Culture",
+        [
+            f"- **{c['name']}** — {_span(c['start'], c['end'])}"
+            + (f" ({c['reason']})" if c["reason"] else "")
+            for c in culture_history(events, people_id, death)
+        ],
+    )
+    faith_items: list[str] = []
+    for f in faith_history(events, people_id, death):
+        tenets = cast("list[object]", f["tenets"]) if isinstance(f["tenets"], list) else []
+        listed = f"; tenets: {', '.join(map(str, tenets))}" if tenets else ""
+        faith_items.append(f"- **{f['name']}** — {_span(f['start'], f['end'])}{listed}")
+    add("Faith", faith_items)
+    place_items: list[str] = []
+    for place in places_founded(events, people_id):
+        region = place["region"]
+        where = (
+            region_names[region]
+            if isinstance(region, int) and 0 <= region < len(region_names)
+            else f"region {region}"
+        )
+        kind = str(place["kind"]).replace("_", " ")
+        fate = (
+            f", fell {format_year(float(str(place['fell'])))}" if place["fell"] is not None else ""
+        )
+        founded = format_year(float(str(place["founded"])))
+        place_items.append(f"- **{place['name']}** ({kind}, {where}) — founded {founded}{fate}")
+    add("Places", place_items)
+    return lines
+
+
+def export_markdown(project: Project, deaths: Mapping[str, float] | None = None) -> str:
     """The whole history as Markdown: a chronicle, then one section per people.
 
-    Every line is the current display text (names resolved), so the export matches the UI.
+    Every line is the current display text (names resolved), so the export matches the UI. Each
+    people's section holds its log, then (when it has any) Rulers, Wars, Culture, Faith and Places
+    folded from the events like the Details page. ``deaths`` maps people ids to when the replayed
+    state says they ceased to exist (a collapse ends a people with no extinction event).
     """
     ordered = project.ordered_events()
     texts = dict(zip((e.id for e in ordered), render_events(project, ordered), strict=True))
+    names = {p.id: p.name for p in project.all_peoples()}
+    trustworthy = project.layout_status() != "changed"
+    region_names = project.region_names() if trustworthy else ()
     lines = [f"# {_line(project.config.name)}", "", "## Chronicle", ""]
     lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in ordered] or [
         "_No history yet._"
@@ -164,5 +275,11 @@ def export_markdown(project: Project) -> str:
         log = people_log(ordered, people.id)
         lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in log] or [
             "_Nothing recorded._"
+        ]
+        lines += [
+            _line(x) if x else x
+            for x in _people_sections(
+                ordered, people.id, names, region_names, (deaths or {}).get(people.id), deaths or {}
+            )
         ]
     return "\n".join(lines) + "\n"
