@@ -175,6 +175,12 @@ async function loadProject(slug) {
   S.slug = slug;
   remember(slug);
   S.selected = null;
+  S.log.people = ""; // (the log's filters belong to the project they were set in)
+  S.log.categories = new Set();
+  S.log.pinnedOnly = false;
+  S.log.from = "";
+  S.log.to = "";
+  S.log.region = null;
   S.story = null;
   setZoom(1, null, { save: false }); // (fitted until the map is drawn; the project's own zoom comes back below)
   S.relations = null;
@@ -545,22 +551,32 @@ function setupPinch(canvas, wrap) {
     const [a, b] = [...touches.values()];
     return { distance: Math.hypot(a.x - b.x, a.y - b.y), mid: { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 } };
   };
+  let gesture = false; // from the second finger landing until every finger is up
+  let cancelling = false; // our own pointercancel, sent to end what the first finger began
   canvas.addEventListener("pointerdown", (event) => {
     if (event.pointerType !== "touch") return;
+    const first = [...touches.keys()][0];
     touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (touches.size === 2) {
-      const { distance, mid } = geometry();
-      pinch = { distance, zoom: S.zoom, mid };
+    if (touches.size >= 2) {
       event.stopImmediatePropagation();
-    } else if (touches.size > 2) {
-      event.stopImmediatePropagation();
+      if (touches.size === 2) {
+        const { distance, mid } = geometry();
+        pinch = { distance, zoom: S.zoom, mid };
+      }
+      if (!gesture) { // a paint or stamp stroke the first finger began ends here
+        gesture = true;
+        cancelling = true;
+        canvas.dispatchEvent(new PointerEvent("pointercancel", { pointerId: first, pointerType: "touch", bubbles: true }));
+        cancelling = false;
+      }
     }
   }, true);
   canvas.addEventListener("pointermove", (event) => {
     if (event.pointerType !== "touch" || !touches.has(event.pointerId)) return;
     touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (!pinch || touches.size !== 2) return;
+    if (!gesture) return;
     event.stopImmediatePropagation();
+    if (!pinch || touches.size !== 2) return;
     const { distance, mid } = geometry();
     setZoom(pinchZoom(pinch.zoom, pinch.distance, distance), mid);
     wrap.scrollLeft -= mid.clientX - pinch.mid.clientX;
@@ -568,10 +584,11 @@ function setupPinch(canvas, wrap) {
     pinch.mid = mid;
   }, true);
   const lift = (event) => {
-    if (event.pointerType !== "touch") return;
-    if (pinch) event.stopImmediatePropagation(); // (the lift that ends a pinch is not a tap)
+    if (event.pointerType !== "touch" || cancelling) return;
+    if (gesture) event.stopImmediatePropagation(); // (no finger of a pinch is a tap, however it lifts)
     touches.delete(event.pointerId);
     if (touches.size < 2) pinch = null;
+    if (touches.size === 0) gesture = false;
   };
   canvas.addEventListener("pointerup", lift, true);
   canvas.addEventListener("pointercancel", lift, true);
@@ -691,6 +708,7 @@ function setupMapEvents() {
     S.selected = region ? region.id : null;
     drawMap();
     renderRegion();
+    renderLogPanel(); // (its "Selected region only" chip follows the selection)
     if (region) selectTab("region");
   });
   canvas.addEventListener("pointermove", (event) => {

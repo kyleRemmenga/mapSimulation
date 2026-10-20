@@ -746,6 +746,7 @@ def test_state_names_each_peoples_culture_and_faith(client: TestClient) -> None:
     assert any(c is not None for c in cultures)
     faiths = [v["faith"] for v in peoples.values()]
     assert all(f is None or (f["id"] and f["name"]) for f in faiths)
+    assert any(f is not None for f in faiths), "an 8-people world founds at least one faith"
 
 
 def test_events_can_be_filtered_to_pinned_ones(client: TestClient) -> None:
@@ -762,7 +763,10 @@ def test_events_can_be_filtered_to_pinned_ones(client: TestClient) -> None:
     assert pinned["total"] >= 1
     assert all(e["pinned"] for e in pinned["events"])
     total = client.get(base).json()["total"]
-    assert client.get(f"{base}?pinned=false").json()["total"] == total - pinned["total"]
+    unpinned = client.get(f"{base}?pinned=false&limit=1000").json()
+    assert unpinned["total"] == total - pinned["total"]
+    assert unpinned["total"] > 0
+    assert not any(e["pinned"] for e in unpinned["events"])
 
 
 def test_events_can_be_limited_to_a_span_of_years(client: TestClient) -> None:
@@ -775,6 +779,15 @@ def test_events_can_be_limited_to_a_span_of_years(client: TestClient) -> None:
     assert span
     assert all(low <= e["time"] <= high for e in span)
     assert len(span) == sum(low <= t <= high for t in times)
+
+
+def test_export_war_lines_say_who_won_and_where_it_was_decided(client: TestClient) -> None:
+    simulated(client)
+    text = client.get("/api/projects/aldoria/export.md").text
+    wars = [line for line in text.splitlines() if line.startswith("- ") and " — against " in line]
+    assert wars
+    assert any("victory" in w or "defeat" in w or "stalemate" in w for w in wars)
+    assert all("Year" in w or "BE" in w for w in wars)
 
 
 def test_export_of_an_empty_history_says_so(client: TestClient) -> None:

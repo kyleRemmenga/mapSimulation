@@ -30,9 +30,10 @@ Getting around the UI: the side panel is sticky and scrolls on its own, with its
 move between them). Drag the bar between the map and the panel to resize it, or focus it and use the arrow keys (Shift for
 bigger steps), Home, End, and Enter to reset; the width is remembered. Below 62rem wide the panel stacks under the map. Long
 panels are split into foldable sections (Details, Settings, Peoples, History, Region); each remembers whether you left it open.
-The **Layers** menu above the map switches peoples, borders, places and the original map on and off (Escape or a click outside
-closes it). Zoom the map from 1x to 8x with the scroll wheel (around the pointer), the **+**, **Fit** and **-** buttons, or, with
-the map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space and dragging.
+The **Layers** menu above the map switches peoples, borders, places, place names (shown from 150% zoom) and the original map on and off,
+and **Colour by** People, Culture or Faith recolours the regions (Escape or a click outside closes it). The History tab marks pinned and
+DM-written events and can show only those (**Pinned only**), narrow to a span of years, or to the region selected on the map. Zoom the map from 1x to 8x with the scroll wheel (around the pointer), the **+**, **Fit** and **-** buttons, or, with
+the map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space and dragging. On a touch screen, pinch to zoom and drag with two fingers to pan. The zoom is remembered per project, and unsaved edits in Settings survive the panel redrawing. **Export Markdown** gives the chronicle plus, per people, Rulers, Wars, Culture, Faith and Places sections.
 
 ## Typical flow (HTTP)
 
@@ -42,7 +43,7 @@ the map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by mid
    `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
 3. `POST /api/projects/{slug}/simulate`
-4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `start`, `end`),
+4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `pinned`, `start`, `end`),
    `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
    `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
@@ -61,6 +62,6 @@ needs `Authorization: Bearer <token>`. Request bodies, simulation steps and run 
 ## Develop
 
 - `./scripts/check.sh`: format, lint, strict types, tests (also runs before every commit).
-- `./scripts/e2e.sh`: drives the whole UI in Chromium (needs Playwright; see the script header).
+- `./scripts/e2e.sh`: drives the whole UI in Chromium (needs Playwright; see the script header). CI runs it as a separate `e2e` job.
 
 See `CLAUDE.md` for the architecture and conventions.

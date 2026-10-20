@@ -19,6 +19,9 @@ jobs:
 
   e2e:   # drives the real UI in Chromium (not part of check.sh)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

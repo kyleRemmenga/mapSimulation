@@ -756,11 +756,11 @@ def create_app(
         }
 
     def group_ref(
-        pid: str, held: Mapping[str, str], name_of: Callable[[str], str]
+        pid: str, held: Mapping[str, str], names: Mapping[str, str]
     ) -> dict[str, str] | None:
         """``{id, name}`` of the culture or faith ``pid`` holds in ``held``, or None."""
         ident = held.get(pid)
-        return None if ident is None else {"id": ident, "name": name_of(ident)}
+        return None if ident is None or ident not in names else {"id": ident, "name": names[ident]}
 
     def place_view(p: Place) -> dict[str, Any]:
         return {
@@ -835,13 +835,15 @@ def create_app(
     ) -> dict[str, Any]:
         """The world as it stood at ``time`` (default: the end): owners, populations, relations."""
         at, _, state = replayed_until(store.load(slug), time)
+        culture_names = {i: c.name for i, c in state.cultures.items()}
+        faith_names = {i: f.name for i, f in state.faiths.items()}
         peoples = {
             pid: {
                 "alive": s.alive,
                 "population": round(state.population_at(pid, at), 1),
                 "regions": len(state.regions_of.get(pid, ())),
-                "culture": group_ref(pid, state.culture_of, lambda c: state.cultures[c].name),
-                "faith": group_ref(pid, state.faith_of, lambda f: state.faiths[f].name),
+                "culture": group_ref(pid, state.culture_of, culture_names),
+                "faith": group_ref(pid, state.faith_of, faith_names),
             }
             for pid, s in sorted(state.peoples.items())
         }
@@ -960,11 +962,13 @@ def create_app(
     @router.get("/projects/{slug}/export.md")
     def export_history(slug: Slug) -> Response:
         project = store.load(slug)
-        try:
-            _, _, state = replayed_until(project, None)
-            deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
-        except ProjectError:  # a history that does not replay still exports, without end dates
-            deaths = None
+        deaths: dict[str, float] | None = None
+        if project.layout_status() != "changed":  # (else region ids no longer mean the same places)
+            try:
+                _, _, state = replayed_until(project, None)
+                deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
+            except ProjectError:  # a history that does not replay, or a busy server: no end dates
+                deaths = None
         return Response(
             export_markdown(project, deaths),
             media_type="text/markdown; charset=utf-8",
