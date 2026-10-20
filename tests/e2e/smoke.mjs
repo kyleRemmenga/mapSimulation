@@ -107,6 +107,13 @@ await page.waitForFunction(() => document.querySelectorAll("#panel-log .event").
 await page.click('#panel-log .chip:has-text("Pinned only")');
 await page.waitForFunction((n) => document.querySelectorAll("#panel-log .event").length === n, before);
 
+// a span of years narrows the log, and "Clear where and when" brings everything back
+await page.fill('#panel-log input[aria-label="From year"]', "100000");
+await page.press('#panel-log input[aria-label="From year"]', "Enter");
+await page.waitForFunction(() => document.querySelectorAll("#panel-log .event").length === 0);
+await page.click('#panel-log button:has-text("Clear where and when")');
+await page.waitForFunction((n) => document.querySelectorAll("#panel-log .event").length === n, before);
+
 // settings: change a sim parameter and save
 await page.click("#tab-settings");
 const foldOpen = (page, id) => page.evaluate((i) => document.querySelector(`[data-fold="${i}"]`).open, id);

@@ -107,7 +107,7 @@ const S = {
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
-  log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false },
+  log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
   relations: null, relationsPeople: "", // relations: rows for the Relations tab at S.time; null = not loaded
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
@@ -1125,6 +1125,9 @@ async function loadLog(reset = false) {
   if (S.log.people) params.set("people", S.log.people);
   for (const kind of kindsFor(S.log.categories)) params.append("kind", kind);
   if (S.log.pinnedOnly) params.set("pinned", "true");
+  if (S.log.from !== "") params.set("start", S.log.from);
+  if (S.log.to !== "") params.set("end", S.log.to);
+  if (S.log.region !== null) params.set("region", String(S.log.region));
   if (!reset) S.logMore = true;
   try {
     await guard(async () => {
@@ -1175,6 +1178,24 @@ function renderLogPanel() {
     title: "Only the events you wrote, edited or pinned",
     onclick: () => { S.log.pinnedOnly = !S.log.pinnedOnly; loadLog(true); },
   }, "Pinned only");
+  // where and when: a span of years, and the region selected on the map
+  const year = (name, label) => h("label", { className: "inline" }, label,
+    h("input", {
+      type: "number", step: "any", value: S.log[name], style: "width:6rem", "aria-label": `${label} year`,
+      onchange: (e) => { S.log[name] = e.target.value.trim(); loadLog(true); },
+    }));
+  const selectedRegion = S.selected !== null && S.selected !== undefined ? S.regions.regions[S.selected] : null;
+  const regionChip = h("button", {
+    type: "button", className: `chip${S.log.region !== null ? " on" : ""}`, "aria-pressed": String(S.log.region !== null),
+    disabled: S.log.region === null && !selectedRegion,
+    title: "Only events that touch the region selected on the map",
+    onclick: () => { S.log.region = S.log.region !== null ? null : selectedRegion.id; loadLog(true); },
+  }, S.log.region !== null ? `Region: ${S.regions.regions[S.log.region]?.name ?? S.log.region}` : "Selected region only");
+  const narrowed = S.log.from !== "" || S.log.to !== "" || S.log.region !== null;
+  const clearNarrow = narrowed ? h("button", {
+    type: "button", className: "small",
+    onclick: () => { S.log.from = ""; S.log.to = ""; S.log.region = null; loadLog(true); },
+  }, "Clear where and when") : null;
   const events = S.log.events.map(eventCard);
   const more = S.log.events.length < S.log.total
     ? h("button", { type: "button", onclick: () => loadLog(false) }, `Load more (${S.log.total - S.log.events.length} left)`)
@@ -1189,6 +1210,7 @@ function renderLogPanel() {
   setChildren(panel, 
     h("div", { className: "filters" }, peopleSelect),
     h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips, pinnedChip),
+    h("div", { className: "filters", role: "group", "aria-label": "Filter by place and time" }, year("from", "From"), year("to", "to"), regionChip, clearNarrow),
     h("p", { className: "muted" }, `${S.log.total} event${S.log.total === 1 ? "" : "s"}`),
     ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
     more,

@@ -765,6 +765,18 @@ def test_events_can_be_filtered_to_pinned_ones(client: TestClient) -> None:
     assert client.get(f"{base}?pinned=false").json()["total"] == total - pinned["total"]
 
 
+def test_events_can_be_limited_to_a_span_of_years(client: TestClient) -> None:
+    simulated(client)
+    base = "/api/projects/aldoria/events"
+    everything = client.get(f"{base}?limit=1000").json()["events"]
+    times = sorted(e["time"] for e in everything)
+    low, high = times[len(times) // 4], times[len(times) // 2]
+    span = client.get(f"{base}?start={low}&end={high}&limit=1000").json()["events"]
+    assert span
+    assert all(low <= e["time"] <= high for e in span)
+    assert len(span) == sum(low <= t <= high for t in times)
+
+
 def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
     make(client)
     assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text
