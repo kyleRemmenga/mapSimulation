@@ -748,6 +748,23 @@ def test_state_names_each_peoples_culture_and_faith(client: TestClient) -> None:
     assert all(f is None or (f["id"] and f["name"]) for f in faiths)
 
 
+def test_events_can_be_filtered_to_pinned_ones(client: TestClient) -> None:
+    simulated(client)
+    base = "/api/projects/aldoria/events"
+    assert client.get(f"{base}?pinned=true").json()["total"] == 0
+    first = client.get(base).json()["events"][0]
+    patched = client.patch(
+        f"/api/projects/aldoria/events/{first['id']}",
+        json={"patch": {"pinned": True}, "mode": "record"},
+    )
+    assert patched.status_code == 200, patched.text
+    pinned = client.get(f"{base}?pinned=true").json()
+    assert pinned["total"] >= 1
+    assert all(e["pinned"] for e in pinned["events"])
+    total = client.get(base).json()["total"]
+    assert client.get(f"{base}?pinned=false").json()["total"] == total - pinned["total"]
+
+
 def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
     make(client)
     assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text

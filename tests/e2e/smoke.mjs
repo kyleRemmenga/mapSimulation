@@ -100,6 +100,13 @@ await page.click('#edit-dialog button[type="submit"]');
 await page.waitForFunction(() => [...document.querySelectorAll("#panel-log .event")].some((e) => e.textContent.includes("bards still sing")));
 assert.equal(await page.locator("#panel-log .event").count(), before);
 
+// the events the DM wrote or pinned are set apart, and can be listed on their own
+await page.click('#panel-log .chip:has-text("Pinned only")');
+await page.waitForFunction(() => document.querySelectorAll("#panel-log .event").length > 0
+  && [...document.querySelectorAll("#panel-log .event")].every((e) => e.classList.contains("canon")));
+await page.click('#panel-log .chip:has-text("Pinned only")');
+await page.waitForFunction((n) => document.querySelectorAll("#panel-log .event").length === n, before);
+
 // settings: change a sim parameter and save
 await page.click("#tab-settings");
 const foldOpen = (page, id) => page.evaluate((i) => document.querySelector(`[data-fold="${i}"]`).open, id);

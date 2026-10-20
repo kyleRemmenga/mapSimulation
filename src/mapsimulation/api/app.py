@@ -916,6 +916,7 @@ def create_app(
         people: str | None = None,
         kind: Annotated[list[EventKind] | None, Query(max_length=len(EventKind))] = None,
         region: Annotated[int | None, Query(ge=0, le=10**9)] = None,
+        pinned: bool | None = None,
         start: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         end: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         offset: Annotated[int, Query(ge=0, le=10**9)] = 0,
@@ -932,6 +933,7 @@ def create_app(
             if (people is None or people in e.actors)
             and (not kind or e.kind in kind)
             and (region is None or touches_region(e, region))
+            and (pinned is None or e.pinned == pinned)
             and (start is None or e.time >= start)
             and (end is None or e.time <= end)
         ]

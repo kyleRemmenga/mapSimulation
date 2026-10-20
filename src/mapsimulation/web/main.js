@@ -107,7 +107,7 @@ const S = {
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
-  log: { events: [], total: 0, people: "", categories: new Set() },
+  log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
   relations: null, relationsPeople: "", // relations: rows for the Relations tab at S.time; null = not loaded
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
@@ -1124,6 +1124,7 @@ async function loadLog(reset = false) {
   const params = new URLSearchParams({ limit: "100", offset: String(S.log.events.length) });
   if (S.log.people) params.set("people", S.log.people);
   for (const kind of kindsFor(S.log.categories)) params.append("kind", kind);
+  if (S.log.pinnedOnly) params.set("pinned", "true");
   if (!reset) S.logMore = true;
   try {
     await guard(async () => {
@@ -1140,12 +1141,13 @@ async function loadLog(reset = false) {
 
 function eventCard(e) {
   const isWarning = e.kind === "note" && e.payload && e.payload.warning === "skipped_pinned_event";
-  return h("div", { className: `event${isWarning ? " note-warning" : ""}`, "data-id": e.id },
+  const canon = e.pinned || e.source === "dm"; // facts the DM fixed, set apart from simulated ones
+  return h("div", { className: `event${isWarning ? " note-warning" : ""}${canon ? " canon" : ""}`, "data-id": e.id },
     h("div", { className: "meta" },
       h("span", {}, formatYear(e.time)),
       h("span", {}, e.kind.replace(/_/g, " ")),
-      e.pinned ? h("span", { className: "badge" }, "pinned") : null,
-      e.source === "dm" ? h("span", { className: "badge" }, "yours") : null,
+      e.pinned ? h("span", { className: "badge canon", title: "Re-simulation keeps this as canon" }, "pinned") : null,
+      e.source === "dm" ? h("span", { className: "badge canon", title: "Written or edited by you" }, "yours") : null,
     ),
     h("div", {}, e.rendered),
     h("div", { className: "actions" },
@@ -1168,6 +1170,11 @@ function renderLogPanel() {
       onclick: () => { if (on) S.log.categories.delete(c.id); else S.log.categories.add(c.id); loadLog(true); },
     }, c.label);
   });
+  const pinnedChip = h("button", {
+    type: "button", className: `chip${S.log.pinnedOnly ? " on" : ""}`, "aria-pressed": String(S.log.pinnedOnly),
+    title: "Only the events you wrote, edited or pinned",
+    onclick: () => { S.log.pinnedOnly = !S.log.pinnedOnly; loadLog(true); },
+  }, "Pinned only");
   const events = S.log.events.map(eventCard);
   const more = S.log.events.length < S.log.total
     ? h("button", { type: "button", onclick: () => loadLog(false) }, `Load more (${S.log.total - S.log.events.length} left)`)
@@ -1181,7 +1188,7 @@ function renderLogPanel() {
   );
   setChildren(panel, 
     h("div", { className: "filters" }, peopleSelect),
-    h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips),
+    h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips, pinnedChip),
     h("p", { className: "muted" }, `${S.log.total} event${S.log.total === 1 ? "" : "s"}`),
     ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
     more,
