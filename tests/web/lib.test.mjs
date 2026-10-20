@@ -21,6 +21,7 @@ import {
   clampSideWidth,
   clampZoom,
   savedZoom,
+  pinchZoom,
   panStep,
   scrollForZoom,
   tabAfterKey,
@@ -371,6 +372,16 @@ test("clampZoom and zoomStep stay within the limits and snap back to fit", () =>
   assert.equal(zoom, ZOOM_MAX); // many steps in end at the limit
   for (let i = 0; i < 40; i++) zoom = zoomStep(zoom, -1);
   assert.equal(zoom, ZOOM_MIN); // and many out end exactly at fit
+});
+
+test("pinchZoom follows the finger spread within the limits", () => {
+  assert.equal(pinchZoom(1, 100, 200), 2);
+  assert.equal(pinchZoom(2, 100, 50), 1);
+  assert.equal(pinchZoom(1, 100, 10), ZOOM_MIN);
+  assert.equal(pinchZoom(1, 100, 1e6), ZOOM_MAX);
+  for (const start of [0, -5, NaN]) assert.equal(pinchZoom(1.5, start, 80), 1.5);
+  assert.equal(pinchZoom(1.5, 100, NaN), 1.5);
+  assert.equal(pinchZoom(1.5, 100, -3), 1.5);
 });
 
 test("savedZoom reads a stored zoom and falls back to fit", () => {

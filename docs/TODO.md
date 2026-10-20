@@ -28,7 +28,6 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Compare two seeds side by side.
 
 ## Tooling
-- [ ] Run `scripts/e2e.sh` in CI (needs Playwright installed in the workflow).
 
 ## Inbox
 - [ ] Sea gaps: let the width of a sea crossing affect sea settlement and sea wars the way land barriers do.
@@ -37,9 +36,10 @@ Add one with `/todo <idea>` or by editing this file.
       weighed below a distant stranger; an isolation "core" is the largest piece, not the capital's; `_river_crossings`
       also joins bays and lake slivers; extract a shared `_can_split()` from `_try_split`/`_try_isolation`.
 (new ideas land here; sort them into a heading when we next look)
-- [ ] Touch support for the map: pinch to zoom, two-finger pan.
 
 ## Done
+- [x] `scripts/e2e.sh` runs in CI as its own `e2e` job (Playwright installed in the workflow; first run on GitHub still to be watched).
+- [x] Touch support for the map: two-finger pinch to zoom and pan.
 - [x] `test_invariants_on_worlds_with_water` no longer trips Hypothesis's nested-given check (its `check_history` import ran inside the test body).
 - [x] Markdown export: each people's section now has Rulers, Wars, Culture, Faith and Places.
 - [x] Map zoom is remembered per project (localStorage `zoom:<slug>`).

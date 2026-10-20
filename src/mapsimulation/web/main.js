@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -500,6 +500,49 @@ function setZoom(zoom, at = null, { save = true } = {}) {
   }
 }
 
+/**
+ * Touch: two fingers zoom (pinch) and pan (both moving together). The pinch ends the instant a
+ * finger lifts, and none of its events reach the click, paint or stamp handlers.
+ */
+function setupPinch(canvas, wrap) {
+  const touches = new Map(); // pointerId -> { x, y } for fingers currently down
+  let pinch = null; // { distance, zoom, mid } as the second finger landed / last moved
+  const geometry = () => {
+    const [a, b] = [...touches.values()];
+    return { distance: Math.hypot(a.x - b.x, a.y - b.y), mid: { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 } };
+  };
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch") return;
+    touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touches.size === 2) {
+      const { distance, mid } = geometry();
+      pinch = { distance, zoom: S.zoom, mid };
+      event.stopImmediatePropagation();
+    } else if (touches.size > 2) {
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  canvas.addEventListener("pointermove", (event) => {
+    if (event.pointerType !== "touch" || !touches.has(event.pointerId)) return;
+    touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (!pinch || touches.size !== 2) return;
+    event.stopImmediatePropagation();
+    const { distance, mid } = geometry();
+    setZoom(pinchZoom(pinch.zoom, pinch.distance, distance), mid);
+    wrap.scrollLeft -= mid.clientX - pinch.mid.clientX;
+    wrap.scrollTop -= mid.clientY - pinch.mid.clientY;
+    pinch.mid = mid;
+  }, true);
+  const lift = (event) => {
+    if (event.pointerType !== "touch") return;
+    if (pinch) event.stopImmediatePropagation(); // (the lift that ends a pinch is not a tap)
+    touches.delete(event.pointerId);
+    if (touches.size < 2) pinch = null;
+  };
+  canvas.addEventListener("pointerup", lift, true);
+  canvas.addEventListener("pointercancel", lift, true);
+}
+
 function setupZoom() {
   const wrap = $(".canvas-wrap");
   const canvas = $("#map");
@@ -560,6 +603,7 @@ function setupZoom() {
   canvas.addEventListener("pointerup", end, true);
   canvas.addEventListener("pointercancel", end, true);
   canvas.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); }); // (no autoscroll)
+  setupPinch(canvas, wrap);
   showZoom();
 }
 

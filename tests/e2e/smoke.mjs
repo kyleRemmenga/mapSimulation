@@ -502,6 +502,26 @@ assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and 
   await page.keyboard.press("0");
   assert.equal(await label(), "100%");
   assert.ok(Math.abs((await width()) - fit) < 1.5, "0 fits the whole map again");
+
+  // touch: two fingers moving apart zoom in, and moving together zoom back out
+  const pinch = (from, to) => page.evaluate(([a, b]) => {
+    const canvas = document.querySelector("#map");
+    const box = canvas.getBoundingClientRect();
+    const fire = (type, id, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId: id, pointerType: "touch", clientX: box.left + x, clientY: box.top + y, bubbles: true, isPrimary: id === 1,
+    }));
+    fire("pointerdown", 1, box.width / 2 - a, box.height / 2);
+    fire("pointerdown", 2, box.width / 2 + a, box.height / 2);
+    fire("pointermove", 1, box.width / 2 - b, box.height / 2);
+    fire("pointermove", 2, box.width / 2 + b, box.height / 2);
+    fire("pointerup", 1, box.width / 2 - b, box.height / 2);
+    fire("pointerup", 2, box.width / 2 + b, box.height / 2);
+  }, [from, to]);
+  await pinch(40, 80);
+  assert.equal(await label(), "200%", "spreading two fingers doubles the zoom");
+  await pinch(80, 40);
+  assert.equal(await label(), "100%", "pinching them together zooms back out");
+
   await page.keyboard.press("+");
   await page.keyboard.press("+");
   await page.keyboard.press("+");

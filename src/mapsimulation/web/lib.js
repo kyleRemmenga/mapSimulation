@@ -415,6 +415,16 @@ export function clampZoom(zoom) {
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
 }
 
+/**
+ * The zoom a pinch gives: the zoom when the second finger landed, scaled by how far the fingers
+ * have moved apart or together since (`startDistance` -> `distance`), kept within the limits. A
+ * start distance that is not positive (both fingers on one spot) leaves the zoom unchanged.
+ */
+export function pinchZoom(startZoom, startDistance, distance) {
+  if (!(startDistance > 0) || !Number.isFinite(distance) || distance < 0) return clampZoom(startZoom);
+  return clampZoom(startZoom * (distance / startDistance));
+}
+
 /** A zoom read back from storage: `clampZoom` of it, or fit (1) when it is missing or not a number. */
 export function savedZoom(raw) {
   if (raw === null || raw === undefined || raw === "") return ZOOM_MIN;

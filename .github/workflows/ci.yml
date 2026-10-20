@@ -16,3 +16,22 @@ jobs:
           node-version: 22
       - run: uv sync --locked
       - run: ./scripts/check.sh
+
+  e2e:   # drives the real UI in Chromium (not part of check.sh)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: uv sync --locked
+      - name: Install Playwright (not a project dependency)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null
+          npm i playwright@1.64.1
+          npx playwright install --with-deps chromium
+      - run: PLAYWRIGHT_FROM="$RUNNER_TEMP/pw/" ./scripts/e2e.sh
