@@ -14,7 +14,7 @@ Add one with `/todo <idea>` or by editing this file.
 ## Lore
 - [ ] Eras and legends: named ages after great events (a meteor, a collapse), epithets for peoples, myths grown from
       real events.
-- [ ] Named treaties and peace settlements; wars with several fronts.
+- [ ] Wars with several fronts.
 - [ ] Let the DM rename or rewrite a war, faith, culture or place without editing raw events.
 
 ## Export and sharing
@@ -34,6 +34,8 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Named treaties: every war ends under a named truce or peace ("the Peace of the Red Ford"), stored as `treaty` in the `war_ended` payload; lore only (`DECISIONS` unchanged). Shown in the log text, the Details wars and the export.
+- [x] Isolation's core is the piece holding the capital (the richest piece when there is none or several).
 - [x] Faiths drive more wars: a rival creed among the peoples one can reach raises its odds of going to war by `faith_effect` x the rivalry (`_crusade`; no extra draw). Balance over 12 worlds x 1000 years, effect 0 -> 0.3: 4 peoples wars/century 1.77 -> 1.86, extinct 0.14 -> 0.12; 8 peoples 3.58 -> 3.75, 0.32 -> 0.29. `GOLDEN` re-pinned.
 - [x] Places boost capacity (`SimParams.place_effect`, default 0.2; capital 1.0, port 0.6, city 0.5 of a region's capacity). Which places stand is now rolled on the fate stream. Balance over 12 worlds x 1000 years, effect 0 -> 0.2: 4 peoples wars/century 1.65 -> 1.84, extinct share 0.18 -> 0.15; 8 peoples 3.2 -> 3.54, 0.29 -> 0.29. `GOLDEN` re-pinned.
 - [x] Capital moves: a people that loses its capital (conquest, sack, disaster) raises a new one in its richest held region (`_reseat`; place event `reason: relocation`). `GOLDEN` re-pinned.

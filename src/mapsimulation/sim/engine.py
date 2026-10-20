@@ -271,6 +271,7 @@ class _Engine:
         self.faith_ids: set[str] = set()  # faith ids already taken
         self.faith_names: set[str] = set()
         self.war_names: set[str] = set()  # names taken so far (also those of a kept past)
+        self.treaty_names: set[str] = set()  # likewise for the treaties that end wars
         self.past: tuple[Event, ...] = ()  # events before the cut when resuming (for war causes)
         self.end = end
         self.state = WorldState(ctx, start)
@@ -951,6 +952,9 @@ class _Engine:
         name = lore.clean_name(event.payload.get("war_name"))
         if opens and name:
             self.war_names.add(name)
+        treaty = lore.clean_name(event.payload.get("treaty"))
+        if event.kind == EventKind.WAR_ENDED and treaty:
+            self.treaty_names.add(treaty)
 
     def _recent(self) -> Iterator[Event]:
         """The history newest first: what this run produced, then what came before the cut."""
@@ -1324,9 +1328,10 @@ class _Engine:
     def _try_isolation(self, pid: str, time: float) -> bool:
         """A piece of the realm cut off from its core may secede peacefully.
 
-        The core is the piece holding the most capacity. The chance grows with the share of the
-        realm that is cut off and shrinks with cohesion; it is only drawn when a piece is cut
-        off, so an undivided realm (or ``isolation_effect`` 0) leaves the random stream alone.
+        The core is the piece holding the capital (the richest, with several or none). The chance
+        grows with the share of the realm that is cut off and shrinks with cohesion; it is only
+        drawn when a piece is cut off, so an undivided realm (or ``isolation_effect`` 0) leaves
+        the random stream alone.
         """
         params = self.ctx.params
         if params.isolation_effect <= 0.0 or not self._may_split(pid):
@@ -1341,7 +1346,13 @@ class _Engine:
         def weight(piece: list[int]) -> tuple[float, int]:
             return (sum(self.ctx.capacity[r] for r in piece), -piece[0])
 
-        core = max(pieces, key=weight)
+        seats = {
+            p.region
+            for p in self.state.places.values()
+            if p.kind == "capital" and p.fell is None and p.region in owned
+        }
+        seated = [piece for piece in pieces if seats & set(piece)]
+        core = max(seated or pieces, key=weight)  # (the capital's piece, else the richest)
         cut_off = [p for p in pieces if p is not core]
         total = sum(self.ctx.capacity[r] for r in owned)
         if total <= 0.0:
@@ -2065,6 +2076,14 @@ class _Engine:
             payload["battle"] = battle
         if commander:
             payload["commander"] = commander
+        treaty = lore.treaty_name(
+            self.lrng,
+            outcome,
+            str(battle["name"]) if battle else None,
+            self.treaty_names,
+        )
+        payload["treaty"] = treaty
+        text += f" It is sealed by {treaty}."
         self._emit(time, EventKind.WAR_ENDED, (a, d), text, payload=payload)
         if winner is not None and loser is not None and taken:  # a conquered people may convert
             self._spread_faith(winner, loser, time, "conquest")

@@ -168,3 +168,20 @@ def heresy_rate(isolated: bool) -> float:
 
 def test_a_province_cut_off_follows_a_heresy_more_often() -> None:
     assert heresy_rate(True) > heresy_rate(False) + 0.1
+
+
+def test_the_core_is_the_piece_with_the_capital_not_just_the_richest() -> None:
+    ctx, region = world(1.0)
+    held = ["PLAINS", "MOUNTAIN"]
+    richest = max(held, key=lambda n: ctx.capacity[region[n]])
+    poorer = next(n for n in held if n != richest)
+    seceded: set[tuple[int, ...]] = set()
+    for seed in range(300):
+        engine, _ = realm(1.0, seed, held)
+        engine._new_place("a", region[poorer], 0.5, "capital")  # pyright: ignore[reportPrivateUsage]
+        if engine._try_isolation("a", 1.0):  # pyright: ignore[reportPrivateUsage]
+            (split,) = [e for e in engine.events if e.kind == K.SPLIT]
+            seceded.add(tuple(split.payload["regions"]))  # type: ignore[arg-type]
+    assert seceded == {(region[richest],)}, (
+        "the richer piece leaves; the capital's piece is the core"
+    )

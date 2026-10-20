@@ -192,6 +192,9 @@ def _war_line(war: Mapping[str, object], self_id: str, names: Mapping[str, str])
     commander = _name_of(war.get("commander"))
     if commander:
         parts.append(f"commander {commander}")
+    treaty = war.get("treaty")
+    if isinstance(treaty, str):
+        parts.append(f"sealed by {treaty}")
     battle = _name_of(war.get("battle"))
     if battle:
         parts.append(f"decided at {battle}")

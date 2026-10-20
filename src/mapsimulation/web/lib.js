@@ -258,6 +258,9 @@ export function describeWar(war, selfId, nameOf, regionName = (r) => `region ${r
     if (status === "won") lines.push(`Led by ${war.commander.name}${war.commander.ruler ? " (its ruler)" : ""}`);
     else if (status === "lost") lines.push(`Beaten by an army under ${war.commander.name}`);
   }
+  if (typeof war.treaty === "string" && war.treaty) {
+    lines.push(`Sealed by ${war.treaty.charAt(0).toUpperCase()}${war.treaty.slice(1)}`);
+  }
   if (war.battle && typeof war.battle.name === "string" && war.battle.name) {
     const name = war.battle.name.charAt(0).toUpperCase() + war.battle.name.slice(1);
     lines.push(`${name}${Number.isInteger(war.battle.region) ? ` (${regionName(war.battle.region)})` : ""} decided it`);

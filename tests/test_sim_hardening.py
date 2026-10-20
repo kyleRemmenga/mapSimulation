@@ -59,10 +59,10 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 # (The reference run holds no isolation split either; tests/test_isolation.py covers that rule.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "f4423b21b7354cc9697c9505d41291422982fb3917d4b317bc8c472544952151"
+GOLDEN = "08c890c430e9f469898e8baa7320393dedf17ad22665f7353c6c11352710b2ef"
 
 
-LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander"})
+LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander", "treaty"})
 LORE_KINDS = frozenset({K.SUCCESSION, K.CULTURE, K.FAITH, K.PLACE})
 # Rules that read lore (kinship) are switched off for the decisions pin, which therefore holds the
 # history exactly as it was before cultures existed.
@@ -433,6 +433,6 @@ def test_a_win_that_takes_no_land_says_so_in_the_log() -> None:
     params = SimParams(stalemate_chance=0.0)
     texts = [e.text for e in duel_events(600, 500, 3, params=params, regions_each=1)]
     ended = next(t for t in texts if "defeat" in t)
-    assert ended.endswith("but take no land.")
+    assert "but take no land. It is sealed by " in ended
     land = [e.text for e in duel_events(50_000, 400, 3, params=params, regions_each=3)]
     assert any("taking {region:" in t for t in land)

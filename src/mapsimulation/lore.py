@@ -247,6 +247,39 @@ def battle_name(rng: random.Random) -> str:
     return rng.choice(_BATTLES)
 
 
+_TRUCES: tuple[str, ...] = (
+    "the Long Truce", "the Grey Truce", "the Truce of Embers", "the Truce of Weary Hands",
+    "the Quiet Accord", "the Winter Truce", "the Truce of the Ford", "the Hollow Truce",
+)  # fmt: skip
+_PEACES: tuple[str, ...] = (
+    "the Peace of the Hearth", "the Peace of Salt and Iron", "the Peace of Open Gates",
+    "the Hard Peace", "the Peace of the Harvest", "the Peace of Broken Spears",
+)  # fmt: skip
+
+
+def treaty_name(rng: random.Random, outcome: str, battle: str | None, taken: set[str]) -> str:
+    """A name for the settlement that ends a war, not in ``taken`` (which it then joins).
+
+    A stalemate ends in a truce; a decisive war in a peace named for its deciding battle when it
+    had one ("the Peace of the Red Ford"), else a stock peace. A repeat gets an ordinal
+    ("the Second Hard Peace"). Names are kept with their article, lower-case, like battles.
+    """
+    if outcome == "stalemate":
+        base = rng.choice(_TRUCES)
+    elif battle:
+        site = battle.split(" of ", 1)[1] if " of " in battle else battle
+        base = f"the Peace of {site}"
+    else:
+        base = rng.choice(_PEACES)
+    name, count = base, 1
+    while name in taken:
+        count += 1
+        ordinal = _ORDINALS[count - 2] if count - 2 < len(_ORDINALS) else f"{count}th"
+        name = f"the {ordinal} {base.removeprefix('the ')}"
+    taken.add(name)
+    return name[:MAX_NAME]
+
+
 def the(name: str) -> str:
     """ "the War of X" from a stored war name (names are kept without the article)."""
     return f"the {name}"
@@ -339,6 +372,9 @@ def wars_of(
                 record["commander"] = commander
             taken = payload.get("regions_taken")
             record["regions_taken"] = len(taken) if isinstance(taken, list) else 0
+            treaty = clean_name(payload.get("treaty"))
+            if treaty:
+                record["treaty"] = treaty
     for (
         record
     ) in open_by_pair.values():  # (a collapse can kill a combatant with no extinction event)

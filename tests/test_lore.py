@@ -625,3 +625,54 @@ def test_a_resumed_run_crowns_living_peoples_that_have_no_ruler() -> None:
     )
     for pid in "ab":  # and the reigns go on from there
         assert len([e for e in result.events if e.kind == K.SUCCESSION and e.actors[0] == pid]) > 2
+
+
+# ---- treaties ---------------------------------------------------------------------------------
+
+
+def test_treaty_names_follow_the_outcome_and_the_battle_and_never_repeat() -> None:
+    taken: set[str] = set()
+    rng = random.Random(1)
+    truce = lore.treaty_name(rng, "stalemate", None, taken)
+    assert "Truce" in truce or "Accord" in truce
+    peace = lore.treaty_name(rng, "attacker_victory", "the Battle of the Red Ford", taken)
+    assert peace == "the Peace of the Red Ford"
+    again = lore.treaty_name(rng, "defender_victory", "the Battle of the Red Ford", taken)
+    assert again == "the Second Peace of the Red Ford"
+    stock = lore.treaty_name(rng, "attacker_victory", None, taken)
+    assert stock.startswith("the ")
+    assert "Peace" in stock
+    assert len(taken) == 4
+
+
+def test_every_ended_war_in_a_history_is_sealed_by_its_own_treaty() -> None:
+    from test_places import busy_run
+
+    names: list[str] = []
+    for seed in range(1, 5):
+        seen: set[str] = set()
+        for e in busy_run(seed).events:
+            if e.kind != EventKind.WAR_ENDED:
+                continue
+            treaty = e.payload["treaty"]
+            assert isinstance(treaty, str)
+            assert treaty not in seen
+            assert treaty in e.text
+            seen.add(treaty)
+            names.append(treaty)
+    assert names
+
+
+def test_wars_of_carries_the_treaty_and_tolerates_its_absence() -> None:
+    ended = make_event_with(
+        EventKind.WAR_ENDED,
+        ("a", "b"),
+        5.0,
+        {"outcome": "stalemate", "winner": None, "treaty": "the Grey Truce"},
+    )
+    declared = make_event_with(EventKind.WAR_DECLARED, ("a", "b"), 1.0, {})
+    (war,) = lore.wars_of([declared, ended], "a")
+    assert war["treaty"] == "the Grey Truce"
+    bare = make_event_with(EventKind.WAR_ENDED, ("a", "b"), 5.0, {"outcome": "stalemate"})
+    (plain,) = lore.wars_of([declared, bare], "a")
+    assert "treaty" not in plain
