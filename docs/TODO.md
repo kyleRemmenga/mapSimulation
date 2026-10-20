@@ -6,7 +6,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
 - [ ] Expand the real-maps feature entirely: maps from the DM's own images (ingest, terrain recognition and correction, scale, sea range tied to map size) should be as capable as generated ones.
-- [ ] Look into a sharper map in general: the canvas is drawn at a fixed scale (about 900 px across) and then stretched, so see whether it can render at the screen's resolution (and zoom level) instead. (Place names and markers are already crisp: they are drawn on an overlay canvas at screen resolution.)
 
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
@@ -28,6 +27,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Sharper terrain: the map canvas is redrawn at whole device pixels per cell for its displayed size (zoom, window and hi-dpi aware, debounced, bitmap capped at 3072 px); the layout size is unchanged (`S.layoutWidth`).
 - [x] Plot armor: `People.favor` (0..1, DM-set, "Favour of fate" slider in the add/edit forms): full favour fights as if twice as strong, halves war and disaster losses and settles free land 50% more readily; no draws, neutral at 0. One favoured people in 6 on a continent, 80 worlds x 1000 years, favour 0 -> 0.5 -> 1: mean regions held 13 -> 22 -> 30 of ~108, survived 0.82 -> 0.94 -> 0.96, held a quarter of the map 17% -> 40% -> 56%.
 - [x] README rewritten: Install, Run (all server options), a five-step "Your first world", and the feature list regrouped (Maps, History, tunable Rules, Editing, UI) instead of one long paragraph; Develop notes the pre-commit hook.
 - [x] Islands never settled on big maps: `sea_range` is absolute cells, so wide gaps left whole island groups with no sea link (and groups with no founding people stay empty, which is fine). `SimParams.sea_bridge` (default 100, schema 6 zeroes it for saved projects) adds the shortest crossing that joins each separate group; checked on 300x200 islands maps over 6000 years: every landmass in a group a people can reach is now settled. Balance on water maps not re-run.

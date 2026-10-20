@@ -316,10 +316,24 @@ function ownerColor(regionId, people) {
   return hexToRgb(peopleColor(owner, people));
 }
 
+/** Whole device pixels per map cell for the map as displayed now (never below the layout scale; bitmap held to MAP_MAX_SIDE). */
+function bitmapScale(width, height, layoutScale) {
+  const shown = $("#map").clientWidth || S.layoutWidth || width * layoutScale;
+  const wanted = Math.ceil((shown * (window.devicePixelRatio || 1)) / width);
+  return Math.max(layoutScale, Math.min(wanted, Math.floor(MAP_MAX_SIDE / Math.max(width, height))));
+}
+
+const MAP_MAX_SIDE = 3072; // the longest side of the terrain bitmap, in device pixels
+
 function drawMap() {
   const { width, height } = S.terrain;
   const canvas = $("#map");
-  const scale = Math.max(1, Math.floor(900 / Math.max(width, height)));
+  // The layout size stays what the old fixed drawing gave (fit and zoom are worked out from it); the bitmap itself
+  // is drawn at whole device pixels per cell for the size now displayed, so it is sharp when zoomed or on a hi-dpi screen.
+  const layoutScale = Math.max(1, Math.floor(900 / Math.max(width, height)));
+  S.layoutWidth = width * layoutScale;
+  S.layoutHeight = height * layoutScale;
+  const scale = bitmapScale(width, height, layoutScale);
   S.scale = scale;
   canvas.width = width * scale;
   canvas.height = height * scale;
@@ -376,10 +390,12 @@ function drawMap() {
     }
   }
   ctx.putImageData(image, 0, 0);
+  if (S.zoom <= 1) canvas.style.width = `${S.layoutWidth}px`; // (a bigger bitmap must not make the map bigger)
   drawOverlay();
   $("#place-key-wrap").hidden = !$("#show-places").checked;
   $("#backdrop").hidden = !$("#show-backdrop").checked;
   canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
+  sharpenSoon(); // (the first draw happens before the map has its displayed size)
 }
 
 /** Draws one place marker of `kind` centred on (x, y): a ruin is hollow and grey. */
@@ -517,13 +533,13 @@ function describeRegion(region) {
  * (Worked out from sizes, not measured: scrollbars on a zoomed frame would change a measurement.)
  */
 function fitWidth() {
-  return Math.min($("#map").width, $(".canvas-wrap").getBoundingClientRect().width);
+  return Math.min(S.layoutWidth ?? $("#map").width, $(".canvas-wrap").getBoundingClientRect().width);
 }
 
 /** The height of the frame when the map fits it (so a zoomed frame keeps that size). */
 function fitHeight() {
   const canvas = $("#map");
-  return canvas.height ? (fitWidth() * canvas.height) / canvas.width : 0;
+  return canvas.height ? (fitWidth() * canvas.height) / canvas.width : 0; // (the bitmap's aspect equals the layout's)
 }
 
 /** Re-applies the zoom after the frame changed size (a window or panel resize). */
@@ -533,6 +549,20 @@ function refreshZoom() {
   $("#map").style.width = `${fitWidth() * S.zoom}px`;
   wrap.style.height = `${fitHeight()}px`;
   if (S.terrain) drawOverlay();
+  sharpenSoon();
+}
+
+let sharpenTimer = null;
+
+/** Redraws the terrain when the map's displayed size now wants a different bitmap resolution (debounced: zooming is bursty). */
+function sharpenSoon() {
+  clearTimeout(sharpenTimer);
+  sharpenTimer = setTimeout(() => {
+    if (!S.terrain || !S.regions) return;
+    const { width, height } = S.terrain;
+    const layoutScale = Math.max(1, Math.floor(900 / Math.max(width, height)));
+    if (bitmapScale(width, height, layoutScale) !== S.scale) drawMap();
+  }, 150);
 }
 
 function showZoom() {
@@ -561,7 +591,7 @@ function setZoom(zoom, at = null, { save = true } = {}) {
   // the frame keeps the height it had when fitted, so zooming scrolls it instead of growing it
   wrap.style.height = next === 1 ? "" : `${fitHeight()}px`;
   S.zoom = next;
-  canvas.style.width = next === 1 ? "" : `${fit * next}px`;
+  canvas.style.width = next === 1 ? `${S.layoutWidth}px` : `${fit * next}px`;
   canvas.style.maxWidth = next === 1 ? "" : "none";
   wrap.classList.toggle("zoomed", next > 1);
   const to = scrollForZoom({ scrollLeft: wrap.scrollLeft, scrollTop: wrap.scrollTop, pointerX, pointerY, oldZoom, newZoom: next });
@@ -569,6 +599,7 @@ function setZoom(zoom, at = null, { save = true } = {}) {
   wrap.scrollTop = to.top;
   showZoom();
   if (S.terrain) drawOverlay(); // (marks and names keep their screen size and stay crisp)
+  sharpenSoon();
   if (save && S.slug) {
     try { localStorage.setItem(`zoom:${S.slug}`, String(next)); } catch { /* storage unavailable */ }
   }

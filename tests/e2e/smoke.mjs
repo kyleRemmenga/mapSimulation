@@ -550,6 +550,8 @@ assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and 
   assert.equal(await label(), "125%");
   assert.ok((await width()) > fit * 1.2, "the wheel zooms in");
   assert.equal(await page.evaluate(() => window.scrollY), 0, "zooming does not scroll the page");
+  // the terrain is redrawn at the displayed size, so a zoomed map is sharper than the fitted one
+  await page.waitForFunction(() => document.querySelector("#map").width > 880);
   const once = await spot();
   assert.ok(Math.abs(once.x - was.x) < 0.006 && Math.abs(once.y - was.y) < 0.006, `the pointer drifted (${JSON.stringify(was)} -> ${JSON.stringify(once)})`);
   await page.mouse.wheel(0, -120);
