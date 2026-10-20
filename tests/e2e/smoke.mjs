@@ -523,6 +523,20 @@ await page.setViewportSize({ width: 1280, height: 900 });
 assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and widening the window keeps the panel width you chose");
 }
 
+// hovering never changes the toolbar's height (a wrapping hover line once pushed the map down under the cursor)
+{
+  const wideView = page.viewportSize();
+  await page.setViewportSize({ width: 520, height: wideView.height });
+  const bar = () => page.evaluate(() => document.querySelector(".map-tools").getBoundingClientRect().height);
+  const box = await page.locator("#map").boundingBox();
+  const idle = await bar();
+  for (let k = 1; k < 8; k++) {
+    await page.mouse.move(box.x + (box.width * k) / 8, box.y + (box.height * k) / 8);
+    assert.equal(await bar(), idle, "the toolbar keeps its height while hovering");
+  }
+  await page.setViewportSize(wideView);
+}
+
 // ---- zooming and panning the map ------------------------------------------------------------
 {
   const canvas = page.locator("#map");

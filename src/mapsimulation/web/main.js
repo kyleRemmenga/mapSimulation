@@ -784,7 +784,9 @@ function setupMapEvents() {
       const last = dragPath[dragPath.length - 1];
       if (last.x !== cell.x || last.y !== cell.y) dragPath.push(cell);
     }
-    $("#hover-info").textContent = cell ? describeRegion(regionAtCell(cell)) : "";
+    const info = cell ? describeRegion(regionAtCell(cell)) : "";
+    $("#hover-info").textContent = info;
+    $("#hover-info").title = info; // (the line is cut to one row; the tooltip has all of it)
   });
   const stop = () => { painting = false; dragPath = null; };
   canvas.addEventListener("pointerup", () => {

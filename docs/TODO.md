@@ -6,7 +6,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
 - [ ] Expand the real-maps feature entirely: maps from the DM's own images (ingest, terrain recognition and correction, scale, sea range tied to map size) should be as capable as generated ones.
-- [ ] Bug: moving the cursor across the map, past a certain point the map starts to jump around (find the trigger: hover line, scrollbars or frame size changing under the cursor).
 - [ ] DM's hand toolset: quick tools to throw in a disaster, force a war to start and so on at a chosen moment, then re-simulate from there (builds on `insert_event` with `mode="resimulate"`).
 
 ## Lore
@@ -29,6 +28,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Bug: the map jumped while hovering. The hover line wrapped the toolbar onto a second row once a region description was long (narrow windows), pushing the map down under the cursor. It is now one ellipsised line (full text in its tooltip); e2e hovers at a narrow width and checks the toolbar keeps its height.
 - [x] Sharper terrain: the map canvas is redrawn at whole device pixels per cell for its displayed size (zoom, window and hi-dpi aware, debounced, bitmap capped at 3072 px); the layout size is unchanged (`S.layoutWidth`).
 - [x] Plot armor: `People.favor` (0..1, DM-set, "Favour of fate" slider in the add/edit forms): full favour fights as if twice as strong, halves war and disaster losses and settles free land 50% more readily; no draws, neutral at 0. One favoured people in 6 on a continent, 80 worlds x 1000 years, favour 0 -> 0.5 -> 1: mean regions held 13 -> 22 -> 30 of ~108, survived 0.82 -> 0.94 -> 0.96, held a quarter of the map 17% -> 40% -> 56%.
 - [x] README rewritten: Install, Run (all server options), a five-step "Your first world", and the feature list regrouped (Maps, History, tunable Rules, Editing, UI) instead of one long paragraph; Develop notes the pre-commit hook.
