@@ -190,7 +190,7 @@ class SimContext:
             "value",
             tuple(region_value(r, self.params.land_value) for r in self.regions.regions),
         )
-        gaps = compute_sea_gaps(self.regions, self.params.sea_range)
+        gaps = compute_sea_gaps(self.regions, self.params.sea_range, self.params.sea_bridge)
         object.__setattr__(self, "sea_gap", gaps)
         sea = links_from_gaps(len(self.regions.regions), gaps)
         object.__setattr__(self, "sea", sea)

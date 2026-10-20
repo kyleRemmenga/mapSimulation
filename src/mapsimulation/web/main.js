@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -376,7 +376,7 @@ function drawMap() {
     }
   }
   ctx.putImageData(image, 0, 0);
-  if ($("#show-places").checked) drawPlaces(ctx, scale);
+  drawOverlay();
   $("#place-key-wrap").hidden = !$("#show-places").checked;
   $("#backdrop").hidden = !$("#show-backdrop").checked;
   canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
@@ -414,22 +414,47 @@ function drawPlaceMark(ctx, kind, ruin, x, y, r) {
   ctx.restore();
 }
 
+/**
+ * Draws place markers and names on the overlay canvas, which is sized to the map's displayed size times
+ * the device pixel ratio (not the low-resolution map canvas), so they stay crisp at any zoom.
+ */
+function drawOverlay() {
+  const overlay = $("#overlay");
+  const canvas = $("#map");
+  const ctx = overlay.getContext("2d");
+  const wide = canvas.clientWidth;
+  const high = canvas.clientHeight;
+  const draw = Boolean(S.terrain && S.regions && $("#show-places").checked && wide && high);
+  // (browsers cap a canvas's size, so the bitmap is held to OVERLAY_MAX_SIDE px however far the map is zoomed)
+  const ratio = draw ? Math.min(window.devicePixelRatio || 1, OVERLAY_MAX_SIDE / Math.max(wide, high)) : 1;
+  overlay.style.left = `${canvas.offsetLeft}px`;
+  overlay.style.top = `${canvas.offsetTop}px`;
+  overlay.style.width = `${wide}px`;
+  overlay.style.height = `${high}px`;
+  overlay.width = draw ? Math.max(1, Math.round(wide * ratio)) : 1; // (resizing also clears it)
+  overlay.height = draw ? Math.max(1, Math.round(high * ratio)) : 1;
+  if (!draw) return;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  drawPlaces(ctx, wide / S.terrain.width);
+}
+
+const OVERLAY_MAX_SIDE = 4096; // the longest side of the overlay's bitmap, in device pixels
+
 const NAME_ZOOM = 1.5; // place names appear on the map from this zoom
 
-/** One small mark per region with places: the most important place there, hollow if a ruin. */
-function drawPlaces(ctx, scale) {
+/** One small mark per region with places: the most important place there, hollow if a ruin. `perCell` is CSS px per map cell. */
+function drawPlaces(ctx, perCell) {
   const places = S.world?.places ?? {};
-  // names are written at a steady on-screen size, and only once the map is zoomed enough to hold them
-  const shown = ctx.canvas.getBoundingClientRect().width || ctx.canvas.width;
-  const fontPx = Math.round(12 * (ctx.canvas.width / shown));
+  // marks and names are drawn at a steady on-screen size; names only once the map is zoomed enough to hold them
+  const fontPx = 12;
   const showNames = $("#show-place-names").checked && S.zoom >= NAME_ZOOM;
   for (const [id, list] of Object.entries(places)) {
     const mark = placeMark(list);
     const region = S.regions.regions[Number(id)];
     if (!mark || !region) continue;
-    const x = region.centroid[0] * scale;
-    const y = region.centroid[1] * scale;
-    const r = Math.max(3, scale * 1.4);
+    const x = region.centroid[0] * perCell;
+    const y = region.centroid[1] * perCell;
+    const r = 4;
     drawPlaceMark(ctx, mark.kind, mark.ruin, x, y, r);
     if (showNames) {
       ctx.save();
@@ -503,10 +528,11 @@ function fitHeight() {
 
 /** Re-applies the zoom after the frame changed size (a window or panel resize). */
 function refreshZoom() {
-  if (S.zoom <= 1) return;
+  if (S.zoom <= 1) { if (S.terrain) drawOverlay(); return; }
   const wrap = $(".canvas-wrap");
   $("#map").style.width = `${fitWidth() * S.zoom}px`;
   wrap.style.height = `${fitHeight()}px`;
+  if (S.terrain) drawOverlay();
 }
 
 function showZoom() {
@@ -542,7 +568,7 @@ function setZoom(zoom, at = null, { save = true } = {}) {
   wrap.scrollLeft = to.left;
   wrap.scrollTop = to.top;
   showZoom();
-  if (S.terrain && $("#show-places").checked && $("#show-place-names").checked && (next >= NAME_ZOOM || oldZoom >= NAME_ZOOM)) drawMap(); // (names keep their screen size)
+  if (S.terrain) drawOverlay(); // (marks and names keep their screen size and stay crisp)
   if (save && S.slug) {
     try { localStorage.setItem(`zoom:${S.slug}`, String(next)); } catch { /* storage unavailable */ }
   }
@@ -1042,7 +1068,7 @@ function renderPeoples() {
   const add = h("form", { id: "add-people", onsubmit: (event) => { event.preventDefault(); addPeople(new FormData(event.target)); } },
     section("peoples-add", "Add a people", [
       h("label", {}, "Name", h("input", { name: "name", required: true, maxlength: 80, autocomplete: "off" })),
-      traitSliders("add", () => 0.5),
+      traitSliders("add", (key) => (key === "favor" ? 0 : 0.5)),
       h("div", { className: "buttons left" }, h("button", { type: "submit" }, "Add people")),
     ], { open: empty }),
   );
@@ -1072,7 +1098,7 @@ async function addPeople(form) {
     method: "POST",
     json: {
       id, name, color: palette[S.summary.peoples.length % palette.length],
-      ...readTraits(form),
+      ...readTraits(form), ...readFavor(form),
     },
   }, `Added ${name}.`);
 }
@@ -1090,15 +1116,17 @@ function beginHomeland(id) {
 
 /** One slider per personality axis, grouped, each with a hint and its current value. */
 function traitSliders(prefix, valueOf) {
-  return h("div", { className: "trait-groups" }, TRAIT_GROUPS.map((group) =>
-    h("fieldset", { className: "trait-group" },
-      h("legend", {}, group.title),
-      group.traits.map(({ key, label, hint }) => {
-        const input = h("input", { id: `${prefix}-${key}`, type: "range", min: 0, max: 1, step: 0.05, name: key, value: valueOf(key), title: hint });
-        const shown = h("span", { className: "trait-value" }, String(valueOf(key)));
-        input.addEventListener("input", () => { shown.textContent = input.value; });
-        return h("div", { className: "trait-row", title: hint }, h("label", { for: `${prefix}-${key}` }, label), input, shown);
-      }))));
+  const slider = ({ key, label, hint }) => {
+    const value = valueOf(key) ?? 0;
+    const input = h("input", { id: `${prefix}-${key}`, type: "range", min: 0, max: 1, step: 0.05, name: key, value, title: hint });
+    const shown = h("span", { className: "trait-value" }, String(value));
+    input.addEventListener("input", () => { shown.textContent = input.value; });
+    return h("div", { className: "trait-row", title: hint }, h("label", { for: `${prefix}-${key}` }, label), input, shown);
+  };
+  return h("div", { className: "trait-groups" },
+    TRAIT_GROUPS.map((group) =>
+      h("fieldset", { className: "trait-group" }, h("legend", {}, group.title), group.traits.map(slider))),
+    h("fieldset", { className: "trait-group" }, h("legend", {}, "The DM's hand"), slider(FAVOR)));
 }
 
 function editPeople(id) {
@@ -1134,7 +1162,7 @@ function editPeople(id) {
       method: "PATCH",
       json: {
         name: String(data.get("name")).trim(), color: data.get("color"),
-        ...readTraits(data),
+        ...readTraits(data), ...readFavor(data),
       },
     }, "Saved.");
   }, { once: true });
@@ -1614,6 +1642,7 @@ const SIM_LABELS = {
   isolation_effect: "Chance a cut-off province secedes (0 = none)",
   place_effect: "Extra people a capital, port or city supports (0 = none)",
   sea_gap_effect: "Difficulty of crossing wide water (0 = none)",
+  sea_bridge: "Extra reach to join far-off islands (cells; 0 = none)",
   barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
 };
 

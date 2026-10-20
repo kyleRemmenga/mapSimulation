@@ -38,7 +38,7 @@ from mapsimulation.mapgrid import ALLOWED_FORMATS
 from mapsimulation.model import Event, People, ProjectConfig
 from mapsimulation.project import Project, ProjectError
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 PROJECT_FILE = "project.json"
 MAX_MAP_BYTES = 50 * 1024 * 1024
 MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -124,12 +124,19 @@ def _migrate_4_to_5(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+# Schema 6 added ``sim.sea_bridge`` (boats join far-off islands): off for a saved project.
+def _migrate_5_to_6(data: dict[str, Any]) -> dict[str, Any]:
+    _switch_off(data, ("sea_bridge",))
+    return data
+
+
 # version -> function upgrading a parsed document from that version to the next.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _migrate_1_to_2,
     2: _migrate_2_to_3,
     3: _migrate_3_to_4,
     4: _migrate_4_to_5,
+    5: _migrate_5_to_6,
 }
 
 

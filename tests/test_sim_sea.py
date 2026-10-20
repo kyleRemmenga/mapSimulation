@@ -85,7 +85,9 @@ def test_land_expansion_without_a_payload_still_works() -> None:
 
 def test_the_reducer_does_not_second_guess_sea_links() -> None:
     """History events are facts: a later change to sea_range must not invalidate them."""
-    ctx = two_islands(gap=30, peoples=(make_people("a"),))  # far beyond the default range
+    ctx = two_islands(  # far beyond the default range
+        gap=30, peoples=(make_people("a"),), params=SimParams(sea_bridge=0.0)
+    )
     assert not any(ctx.sea)
     state = WorldState(ctx, 0.0)
     state.apply(make_event(K.FOUNDING, ("a",), region=0, population=100))
@@ -116,7 +118,10 @@ def test_a_crowded_people_with_no_free_land_sails_to_the_next_island() -> None:
 
 
 def test_nobody_sails_when_sea_travel_is_off_or_out_of_range() -> None:
-    for params in (SimParams(sea_range=0.0), SimParams(sea_range=3.0)):  # gap 4 needs range 5
+    for params in (
+        SimParams(sea_range=0.0),
+        SimParams(sea_range=3.0, sea_bridge=0.0),
+    ):  # gap 4 needs range 5
         ctx = two_islands(
             peoples=(make_people("a", ambition=1.0, seafaring=1.0, belligerence=0.0, martial=0.0),),
             params=params,
@@ -124,6 +129,16 @@ def test_nobody_sails_when_sea_travel_is_off_or_out_of_range() -> None:
         result = run(ctx, {"a": 0})
         assert not by_sea(result.events, K.EXPANSION)
         assert result.state.owner == ["a", None]
+
+
+def test_a_bridge_lets_a_people_sail_beyond_the_range() -> None:
+    ctx = two_islands(
+        gap=30,
+        peoples=(make_people("a", ambition=1.0, seafaring=1.0, belligerence=0.0, martial=0.0),),
+        params=SimParams(sea_settlement_chance=1.0, sea_gap_effect=0.0),
+    )
+    assert ctx.sea[0] == frozenset({1})
+    assert by_sea(run(ctx, {"a": 0}).events, K.EXPANSION)
 
 
 def test_a_people_must_be_crowded_before_it_sails() -> None:

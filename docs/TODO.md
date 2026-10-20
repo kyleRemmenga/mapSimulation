@@ -5,8 +5,12 @@ build an item just because it is listed. Mark one done by changing `[ ]` to `[x]
 Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
+- [ ] Expand the real-maps feature entirely: maps from the DM's own images (ingest, terrain recognition and correction, scale, sea range tied to map size) should be as capable as generated ones.
+- [ ] Look into a sharper map in general: the canvas is drawn at a fixed scale (about 900 px across) and then stretched, so see whether it can render at the screen's resolution (and zoom level) instead. (Place names and markers are already crisp: they are drawn on an overlay canvas at screen resolution.)
 
 ## Lore
+- [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
+- [ ] Ask questions across the whole history: index the events (RAG over the chronicle, lore and state) so the DM can prompt about details anywhere in the sim and get answers that cite events. Shares the open model/key question with the AI summaries above.
 - [ ] Wars with several fronts.
 
 ## Export and sharing
@@ -20,9 +24,14 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 - [ ] Review follow-up: `_river_crossings` also joins bays and lake slivers (changes histories: re-pin `GOLDEN` and
       run the balance check).
+- [ ] Map generation: more templates and more interesting generated terrain (beyond continent, islands, mountainous and river valley).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Plot armor: `People.favor` (0..1, DM-set, "Favour of fate" slider in the add/edit forms): full favour fights as if twice as strong, halves war and disaster losses and settles free land 50% more readily; no draws, neutral at 0. One favoured people in 6 on a continent, 80 worlds x 1000 years, favour 0 -> 0.5 -> 1: mean regions held 13 -> 22 -> 30 of ~108, survived 0.82 -> 0.94 -> 0.96, held a quarter of the map 17% -> 40% -> 56%.
+- [x] README rewritten: Install, Run (all server options), a five-step "Your first world", and the feature list regrouped (Maps, History, tunable Rules, Editing, UI) instead of one long paragraph; Develop notes the pre-commit hook.
+- [x] Islands never settled on big maps: `sea_range` is absolute cells, so wide gaps left whole island groups with no sea link (and groups with no founding people stay empty, which is fine). `SimParams.sea_bridge` (default 100, schema 6 zeroes it for saved projects) adds the shortest crossing that joins each separate group; checked on 300x200 islands maps over 6000 years: every landmass in a group a people can reach is now settled. Balance on water maps not re-run.
+- [x] Crisp place markers and names: drawn on an overlay canvas sized to the displayed map times the device pixel ratio (`drawOverlay`), so they no longer blur when scaled or zoomed. The terrain canvas is still drawn at a fixed scale (see the sharper-map item).
 - [x] Sea gaps: `SimParams.sea_gap_effect` (default 0.5; 0 = off) weighs sea settlement targets, the chance of sailing and naval war targets by 1 / (1 + effect x boat distance / sea_range) (`sea.compute_sea_gaps`, `SimContext.sea_gap`, schema 5 zeroes it for saved projects). The 12-world balance run had no water, so `GOLDEN` and the numbers did not move; check it on an islands map.
 - [x] Epithets for peoples and tales from their greatest victories (`lore.epithet_of`, `lore.myths_of`, derived from wars, voyages and treaties): shown on the Details page ("Known as", a Tales section) and in each people's export section.
 - [x] Printable chronicle by age and a per-region gazetteer: the Markdown export groups the chronicle under each age and ends with a Gazetteer (`history.gazetteer`); `GET /print.html` and a "Print chronicle" button open a print-ready page (all text escaped).

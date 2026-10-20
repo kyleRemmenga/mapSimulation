@@ -1,9 +1,9 @@
 # Project status
 
-Last updated: 2026-10-19. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
+Last updated: 2026-10-20. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
 Layers menu and map zoom). PRs #11 (`feature/geography`: border strength, a versioned natural region layout for new projects, land value and
 travel cost, isolation splits) and #12 (`feature/todo-batch`, stacked on it) are open. `feature/lore-rules` is stacked on
-#12; PR #13 (`feature/lore-rules`, 7 commits, below) is open too. `feature/seeds-and-more` is stacked on #13 (5 commits, below) and is committed but has no PR yet.
+#12; PR #13 (`feature/lore-rules`, 7 commits, below) is open too. `feature/seeds-and-more` is stacked on #13 (5 commits committed, below, plus the uncommitted work under it) and has no PR yet.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -195,9 +195,28 @@ usage is in `README.md`.
     odds of sailing, and `_sea_ease` weights sea war targets; sailors leave from the narrowest shore; exactly 1.0 when off,
     no extra draw. Storage schema 5 (`_migrate_4_to_5`) sets it to 0 on saved projects. `NO_LORE_RULES` also sets
     `sea_gap_effect=0`. No balance check with the effect on is recorded here.
+- Seeds and more, uncommitted work on the same branch (reported by the author; I read the code and collected the tests but did not run the suite or the balance checks):
+  - Sea bridges: `SimParams.sea_bridge` (default 100 cells; 0 = off). `sea_range` is absolute cells, so on big maps whole island
+    groups had no sea link. `sea.compute_sea_gaps(regions, max_distance, bridge_distance)` also collects crossings up to
+    `sea_range + sea_bridge` and adds, Kruskal-style (shortest first), only those that join landmass groups the in-range links leave
+    apart; in-range links are unchanged. `sea_gap_effect` weighs a long bridge down like any gap. Storage schema 6
+    (`_migrate_5_to_6`) sets it to 0 on saved projects; `NO_LORE_RULES` has `sea_bridge=0`; Settings label added. Reported balance,
+    islands maps, 60 worlds x 1000 years, `sea_bridge` 0 -> 100: 4 peoples wars/century 0.44 -> 0.53, extinct share 0.062 -> 0.054;
+    8 peoples 1.31 -> 1.67, 0.110 -> 0.138. On 300x200 islands maps over 6000 years every landmass in a reachable group is now settled.
+  - Plot armor: `People.favor` (0..1, default 0, DM-set; not a trait axis, so never rolled and not in the temperament). Engine
+    constants `_FAVOR_STRENGTH` 1.0 (war strength x up to 2), `_FAVOR_SHELTER` 0.5 (`_sheltered`: war and disaster casualty shares
+    x up to 0.5) and `_FAVOR_GROWTH` 0.5 (free-land expansion odds x up to 1.5); neutral at 0, no extra draws. `_person_json` omits
+    `favor` from a born people when it is 0, so stored events, `GOLDEN` and `DECISIONS` are unchanged; no migration. `PATCH /peoples/{id}`
+    accepts `favor`; UI: a "Favour of fate" slider (`lib.js FAVOR`, `readFavor`) in the add and edit forms. Reported balance, one favoured
+    people of 6 on a continent, 80 worlds x 1000 years, favour 0 / 0.5 / 1: mean regions held 13.3 / 22.0 / 30.0 of ~108, survived
+    0.82 / 0.94 / 0.96.
+  - Crisp place markers and names: drawn on a separate `#overlay` canvas sized to the displayed map times the device pixel ratio
+    (`main.js drawOverlay`), redrawn on zoom; the terrain canvas is still drawn at a fixed scale, so the land itself is still soft when zoomed.
+  - README rewritten (Install, Run, Your first world, feature groups). `docs/TODO.md` gained map-realism, AI-summary and
+    history-Q&A ideas.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1241 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1255 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (the geography branch, phases 1-4; not re-run for later branches by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

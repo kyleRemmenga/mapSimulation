@@ -184,3 +184,17 @@ def test_time_and_target_upper_bounds() -> None:
         Event(id="e", time=1e300, kind=EventKind.NOTE)
     with pytest.raises(ValidationError):
         ProjectConfig(name="w", target_cells_per_region=10**9)
+
+
+def test_a_born_people_is_stored_without_favour_unless_it_has_some() -> None:
+    from dataclasses import replace
+
+    from mapsimulation.model import People, people_payload
+
+    plain = People(id="x", name="X", origin="split")
+    stored = people_payload(plain)
+    assert isinstance(stored, dict)
+    assert "favor" not in stored  # (as it was stored before plot armor existed)
+    kept = people_payload(replace(plain, favor=0.4))
+    assert isinstance(kept, dict)
+    assert kept["favor"] == 0.4

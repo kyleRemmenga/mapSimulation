@@ -23,6 +23,7 @@ def duel(
     params: SimParams | None = None,
     attacker_martial: float = 0.5,
     attacker_belligerence: float = 0.5,
+    attacker_favor: float = 0.0,
     regions_each: int = 2,
 ) -> dict[str, object]:
     """Resolve one war between two bordering peoples; return the war_ended payload."""
@@ -33,6 +34,7 @@ def duel(
         params=params,
         attacker_martial=attacker_martial,
         attacker_belligerence=attacker_belligerence,
+        attacker_favor=attacker_favor,
         regions_each=regions_each,
     )
     return dict(next(e for e in events if e.kind == K.WAR_ENDED).payload)
@@ -46,10 +48,13 @@ def duel_events(
     params: SimParams | None = None,
     attacker_martial: float = 0.5,
     attacker_belligerence: float = 0.5,
+    attacker_favor: float = 0.0,
     regions_each: int = 2,
 ) -> list[Event]:
     """Resolve one war between two bordering peoples of the given populations."""
-    a = make_people("a", belligerence=attacker_belligerence, martial=attacker_martial)
+    a = make_people(
+        "a", belligerence=attacker_belligerence, martial=attacker_martial, favor=attacker_favor
+    )
     b = make_people("b", belligerence=0.5, martial=0.5)
     # a strip of regions, so the two sides' holdings meet at one border
     ctx = make_ctx(width=120, height=4, target=32, peoples=(a, b), params=params)
@@ -259,3 +264,52 @@ def test_no_other_axis_changes_the_pace_of_decisions(axis: str) -> None:
 def test_unwinnable_war_for_a_dwarf_ends_it_as_the_loser(seed: int) -> None:
     payload = duel(30, 5000, seed, params=SimParams(stalemate_chance=0.0))
     assert payload["winner"] == "b"
+
+
+# ---- plot armor (People.favor) --------------------------------------------------------------
+
+
+def test_a_favoured_people_wins_more_wars() -> None:
+    plain = attacker_win_rate(500, 500)
+    favoured = attacker_win_rate(500, 500, attacker_favor=1.0)
+    assert favoured > plain + 0.2
+
+
+def test_favour_is_neutral_at_zero() -> None:
+    # (identical dice, identical result: favour 0 must not move a single draw)
+    for seed in range(20):
+        assert duel(500, 500, seed) == duel(500, 500, seed, attacker_favor=0.0)
+
+
+def test_a_favoured_people_loses_fewer_people_in_a_war() -> None:
+    def mean_loss(favor: float) -> float:
+        losses: list[float] = []
+        for seed in range(TRIALS):
+            payload = duel(
+                500, 500, seed, params=SimParams(stalemate_chance=1.0), attacker_favor=favor
+            )
+            casualties: dict[str, float] = payload["casualties"]  # type: ignore[assignment]
+            losses.append(casualties["a"])
+        return statistics.mean(losses)
+
+    assert mean_loss(1.0) < 0.6 * mean_loss(0.0)  # (half, up to the dice)
+
+
+def test_casualties_in_a_disaster_are_lightened_by_favour() -> None:
+    a = make_people("a", favor=1.0)
+    b = make_people("b")
+    engine = _Engine(make_ctx(peoples=(a, b)), random.Random(0), 0.0, 100.0)
+    assert engine._sheltered({"a": 0.4, "b": 0.4}) == {"a": 0.2, "b": 0.4}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_favoured_people_settles_free_land_sooner() -> None:
+    def regions_held(favor: float) -> float:
+        held: list[int] = []
+        for seed in range(40):
+            p = make_people("a", ambition=0.5, belligerence=0.0, favor=favor)
+            ctx = make_ctx(width=60, height=4, target=8, peoples=(p,))
+            result = simulate(ctx, {"a": 0}, rng=random.Random(seed), start=0.0, end=80.0)
+            held.append(sum(owner == "a" for owner in result.state.owner))
+        return statistics.mean(held)
+
+    assert regions_held(1.0) > regions_held(0.0)

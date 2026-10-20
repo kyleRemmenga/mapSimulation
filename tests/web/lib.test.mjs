@@ -42,6 +42,8 @@ import {
   kindsFor,
   mix,
   readTraits,
+  readFavor,
+  FAVOR,
   simplifyPoints,
   slugify,
   undoStamp,
@@ -164,6 +166,12 @@ test("trait groups cover every axis once and readTraits reads them all", () => {
   const read = readTraits(data);
   assert.equal(Object.keys(read).length, TRAIT_KEYS.length);
   assert.equal(read[TRAIT_KEYS[3]], 0.3);
+});
+
+test("favour is its own field, not a personality axis, and reads as 0 when missing", () => {
+  assert.ok(!TRAIT_KEYS.includes(FAVOR.key));
+  assert.deepEqual(readFavor(new Map([["favor", "0.6"]])), { favor: 0.6 });
+  assert.deepEqual(readFavor(new Map()), { favor: 0 });
 });
 
 test("describeRelation ranks war over treaties over trade and tallies the history", () => {

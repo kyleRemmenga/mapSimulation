@@ -196,6 +196,19 @@ export const TRAIT_GROUPS = [
 ];
 export const TRAIT_KEYS = TRAIT_GROUPS.flatMap((g) => g.traits.map((t) => t.key));
 
+/** The DM's plot armor: not a personality axis, so it is kept out of `TRAIT_GROUPS`. */
+export const FAVOR = {
+  key: "favor",
+  label: "Favour of fate",
+  hint: "Plot armor: 0 = none. The more, the likelier it wins wars, the fewer people it loses in wars and disasters, and the likelier it settles new land",
+};
+
+/** Read the favour from a FormData-like object (0 when the field is missing). */
+export function readFavor(data) {
+  const value = Number(data.get(FAVOR.key));
+  return { [FAVOR.key]: Number.isFinite(value) ? value : 0 };
+}
+
 /** Read every trait from a FormData-like object (`get(name)`) into {key: number}. */
 export function readTraits(data) {
   return Object.fromEntries(TRAIT_KEYS.map((key) => [key, Number(data.get(key))]));

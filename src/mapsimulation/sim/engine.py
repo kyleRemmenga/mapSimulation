@@ -37,7 +37,15 @@ from pydantic import JsonValue, TypeAdapter
 from mapsimulation import lore
 from mapsimulation.history import homelands
 from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import MAX_ACTORS, TRAIT_FIELDS, Event, EventKind, People, children_of
+from mapsimulation.model import (
+    MAX_ACTORS,
+    TRAIT_FIELDS,
+    Event,
+    EventKind,
+    People,
+    children_of,
+    people_payload,
+)
 from mapsimulation.project import SimulationTooLargeError
 from mapsimulation.sim.setup import make_name
 from mapsimulation.sim.state import (
@@ -71,12 +79,6 @@ def _lore_id(prefix: str, name: str, taken: set[str]) -> str:
 
 def _p(pid: str) -> str:
     return "{people:" + pid + "}"
-
-
-def _person_json(person: People) -> JsonValue:
-    """A People as the plain JSON object stored in a split or collapse event's payload."""
-    data: JsonValue = TypeAdapter(People).dump_python(person, mode="json")
-    return data
 
 
 def _r(region: int) -> str:
@@ -161,6 +163,12 @@ _REFORM = {"usurpation": 0.15, "heir": 0.03}  # chance a new ruler leads a schis
 # Splitting (SimParams has the main knobs): fraction of a split's regions, who breaks away how.
 _DRIFT_ISOLATION = 0.45  # a province cut off from the realm drifts into a culture of its own
 _HERESY_ISOLATION = 0.25  # ...and follows a heresy of its parent's faith more often
+# Plot armor (``People.favor``, 0..1): at full favour a people fights as if twice as strong, loses
+# half as many people in wars and disasters, and settles free land 50% more readily. Each is
+# exactly neutral at 0 and takes no extra draw.
+_FAVOR_STRENGTH = 1.0
+_FAVOR_SHELTER = 0.5
+_FAVOR_GROWTH = 0.5
 _SEA_BARRIER = 0.5  # how hard a sea crossing counts as when weighing alliance and trade partners
 _ISOLATION_BARRIER = 0.5  # a border at least this hard (mountains, a river) cuts a realm in two
 _MIN_SPLIT_REGIONS = 3  # a people needs at least this many regions to fracture
@@ -1223,7 +1231,12 @@ class _Engine:
 
         eases = [self._route_ease(pid, r) for r in free] if free and crowded else []
         way_in = max(eases, default=1.0)
-        if free and crowded and self.rng.random() < (0.2 + 0.7 * people.ambition) * way_in:
+        if (
+            free
+            and crowded
+            and self.rng.random()
+            < ((0.2 + 0.7 * people.ambition) * way_in * (1.0 + _FAVOR_GROWTH * people.favor))
+        ):
             region = self.rng.choices(
                 free, weights=[self._appeal(r) * e for r, e in zip(free, eases, strict=True)]
             )[0]
@@ -1408,7 +1421,7 @@ class _Engine:
                 f"{_p(child.id)}{_taking(regions[1:])}."
             )
         payload: dict[str, JsonValue] = {
-            "child": _person_json(child),
+            "child": people_payload(child),
             "cause": "isolation"
             if cut_off is not None
             else "civil_war"
@@ -1463,7 +1476,7 @@ class _Engine:
         for _ in groups:  # (one at a time, so siblings never share a name or id)
             children.append(self._new_people(parent, children))
         entries: list[JsonValue] = [
-            {"child": _person_json(c), "regions": list(g), "population_share": share}
+            {"child": people_payload(c), "regions": list(g), "population_share": share}
             for c, g, share in zip(children, groups, shares, strict=True)
         ]
         names = ", ".join(_p(c.id) for c in children)
@@ -2050,6 +2063,7 @@ class _Engine:
     def _strength(self, pid: str, time: float, *, defending: bool) -> float:
         people: People = self.state.person(pid)
         base = self.state.population_at(pid, time) * (0.6 + 0.8 * people.martial)
+        base *= 1.0 + _FAVOR_STRENGTH * people.favor
         bonus = self.ctx.params.defender_bonus if defending else 1.0
         return max(base * bonus, 1e-9)
 
@@ -2096,6 +2110,7 @@ class _Engine:
             text = (
                 f"The {_p(winner)} defeat the {_p(loser)}{where} under {commander['name']}{land}."
             )
+        casualties = self._sheltered(casualties)
         payload: dict[str, JsonValue] = {
             "outcome": outcome,
             "winner": winner,
@@ -2136,6 +2151,13 @@ class _Engine:
         for pid in (a, d):
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
+
+    def _sheltered(self, casualties: dict[str, float]) -> dict[str, float]:
+        """Casualty shares lightened by each people's favour (unchanged at 0; no draw)."""
+        return {
+            pid: share * (1.0 - _FAVOR_SHELTER * self.state.person(pid).favor)
+            for pid, share in casualties.items()
+        }
 
     def _battle(self, winner: str, loser: str, taken: list[int]) -> dict[str, JsonValue] | None:
         """The deciding battle: fought in a region the victor took, else on the loser's border."""
@@ -2242,6 +2264,7 @@ class _Engine:
         if severity >= _RUIN_SEVERITY and epicentre not in ruined:
             ruined.append(epicentre)
         lost = sorted(r for r in ruined if self.state.owner[r] is not None)
+        # (judged before favour lightens losses: favour never changes which disasters are recorded)
         if not meteor and not lost and max(casualties.values(), default=0.0) < _NOTABLE_LOSS:
             return
         self._emit_disaster(time, kind, epicentre, severity, owners, hit, casualties, lost, ruined)
@@ -2268,6 +2291,7 @@ class _Engine:
         with its own casualties and the ruined regions of its own peoples (ruined land nobody held
         goes in the first).
         """
+        casualties = self._sheltered(casualties)
         recovers = time + self.ctx.params.ruin_years
         unowned = [r for r in ruined if r not in lost]  # (listed once, in the first chunk)
         chunks = [owners[i : i + MAX_ACTORS] for i in range(0, len(owners), MAX_ACTORS)] or [[]]

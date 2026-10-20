@@ -42,7 +42,7 @@ from typing import Any, Literal, cast
 from pydantic import TypeAdapter, ValidationError
 
 from mapsimulation.lore import MAX_NAME
-from mapsimulation.model import Event, EventKind, People, children_of
+from mapsimulation.model import Event, EventKind, People, children_of, people_payload
 from mapsimulation.project import EventNotFoundError, Project, ProjectError
 from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, replay
@@ -130,7 +130,7 @@ def edit_born_people(project: Project, updated: People) -> EditResult:
         if updated.id not in (c.id for c in children_of(event)):
             continue
         payload: dict[str, Any] = json.loads(json.dumps(event.payload))  # (a deep copy)
-        stored = TypeAdapter(People).dump_python(updated, mode="json")
+        stored = people_payload(updated)
         if event.kind == EventKind.SPLIT:
             payload["child"] = stored
         else:

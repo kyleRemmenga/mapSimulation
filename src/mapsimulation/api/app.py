@@ -686,7 +686,7 @@ def create_app(
 
     @router.patch("/projects/{slug}/peoples/{people_id}")
     def patch_people(slug: Slug, people_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        allowed = {"name", "color", *TRAIT_FIELDS}
+        allowed = {"name", "color", "favor", *TRAIT_FIELDS}
         if set(body) - allowed:
             msg = f"editable fields: {sorted(allowed)}"
             raise ProjectError(msg)

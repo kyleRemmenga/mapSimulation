@@ -320,6 +320,11 @@ def test_peoples_lifecycle(client: TestClient) -> None:
     ash = patched.json()["peoples"][0]
     assert (ash["honor"], ash["name"], ash["belligerence"]) == (0.2, "Ash Folk", 0.9)
     assert ash["temperament"]  # derived label, never stored
+    assert ash["favor"] == 0.0  # (plot armor starts off)
+    favoured = client.patch("/api/projects/aldoria/peoples/ash", json={"favor": 0.8})
+    assert favoured.status_code == 200
+    assert favoured.json()["peoples"][0]["favor"] == 0.8
+    assert client.patch("/api/projects/aldoria/peoples/ash", json={"favor": 2}).status_code == 400
     assert (
         client.patch("/api/projects/aldoria/peoples/ash", json={"id": "other"}).status_code == 400
     )

@@ -94,6 +94,7 @@ main {
 .canvas-wrap { position: relative; background: var(--panel-2); border-radius: 6px; overflow: auto; text-align: center; }
 #map { display: block; margin: 0 auto; max-width: 100%; height: auto; image-rendering: pixelated; cursor: crosshair; touch-action: none; }
 #backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+#overlay { position: absolute; pointer-events: none; }
 .timeline { display: flex; align-items: center; gap: .6rem; margin-top: .6rem; }
 .timeline input { flex: 1; }
 .timeline output { min-width: 6.5rem; text-align: right; font-variant-numeric: tabular-nums; }

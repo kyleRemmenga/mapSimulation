@@ -311,3 +311,54 @@ def test_gaps_give_each_links_boat_distance_and_agree_with_the_links() -> None:
         assert min(gaps.values()) == gap + 1, "the boat distance counts the water crossed plus one"
         assert links_from_gaps(len(regions.regions), gaps) == compute_sea_links(regions, 8)
     assert compute_sea_gaps(two_islands(1), 1) == {}
+
+
+# ---- bridges: far-off islands are joined, but only as far as needed ------------------------
+
+
+def three_islands(first: int, second: int) -> RegionMap:
+    """Three 10x10 islands in a row with ``first`` then ``second`` water cells between them."""
+    cells = np.zeros((10, 30 + first + second), dtype=np.uint8)
+    cells[:, :10] = PLAINS
+    cells[:, 10 + first : 20 + first] = PLAINS
+    cells[:, 20 + first + second :] = PLAINS
+    return layout(cells)
+
+
+def test_a_bridge_joins_islands_the_range_leaves_apart() -> None:
+    from mapsimulation.sea import compute_sea_gaps
+
+    regions = two_islands(30)
+    assert compute_sea_gaps(regions, 10) == {}
+    assert compute_sea_gaps(regions, 10, 20) == {}  # 31 cells: beyond range + bridge (30)
+    assert compute_sea_gaps(regions, 10, 21) == {(0, 1): 31}
+
+
+def test_a_bridge_adds_only_the_crossings_that_join_separate_groups() -> None:
+    from mapsimulation.sea import compute_sea_gaps
+
+    regions = three_islands(4, 30)
+    near = compute_sea_gaps(regions, 10)
+    assert len(near) == 1  # the first two islands only
+    bridged = compute_sea_gaps(regions, 10, 40)
+    assert set(near) < set(bridged)
+    assert len(bridged) == 2
+    assert all(bridged[k] == v for k, v in near.items())  # in-range links are untouched
+
+
+@given(first=st.integers(1, 12), second=st.integers(1, 40), bridge=st.floats(0, 60))
+@settings(deadline=None, max_examples=40)
+def test_bridges_never_change_links_within_range(first: int, second: int, bridge: float) -> None:
+    from mapsimulation.sea import compute_sea_gaps
+
+    regions = three_islands(first, second)
+    base = compute_sea_gaps(regions, 10)
+    bridged = compute_sea_gaps(regions, 10, bridge)
+    assert {k: v for k, v in bridged.items() if v <= 10} == base
+    assert all(v <= 10 + bridge for v in bridged.values())
+
+
+def test_no_bridge_when_sea_travel_is_off() -> None:
+    from mapsimulation.sea import compute_sea_gaps
+
+    assert compute_sea_gaps(two_islands(3), 0, 50) == {}

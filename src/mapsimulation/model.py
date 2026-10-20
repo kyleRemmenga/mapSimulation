@@ -162,6 +162,10 @@ class People:
     mercantilism: Trait = 0.5
     honor: Trait = 0.5
     cohesion: Trait = 0.5
+    # Plot armor, set by the DM (not a personality axis, so never rolled or named as a temperament):
+    # 0 = none; the more, the likelier it wins wars, the lighter its war and disaster losses and the
+    # likelier it settles new land. It tilts the odds and draws nothing, so 0 changes no history.
+    favor: Trait = 0.0
     home_region: Annotated[int, Field(ge=0)] | None = None
     origin: Literal["dm", "generated", "split"] = "dm"
 
@@ -186,6 +190,18 @@ class Event:
             msg = "actors must be distinct"
             raise ValueError(msg)
         return self
+
+
+def people_payload(person: People) -> JsonValue:
+    """A People as the plain JSON object stored in a split or collapse event's payload.
+
+    ``favor`` is left out when 0, so a born people is stored exactly as it was before plot armor
+    existed (the field defaults to 0 on reading).
+    """
+    data = _PEOPLE_ADAPTER.dump_python(person, mode="json")
+    if not person.favor:
+        del data["favor"]
+    return data
 
 
 MAX_SUCCESSORS = 6  # most peoples one collapse may create
@@ -356,6 +372,10 @@ class SimParams:
     # weighed by 1 / (1 + effect x gap / sea_range), the gap being the boat distance in cells, and
     # a people sails less often when its best crossing is wide. 0 = off; no extra draw.
     sea_gap_effect: _Fraction = 0.5
+    # Sea bridges: extra cells of open water, beyond ``sea_range``, that boats may cross to join a
+    # group of islands to the rest (only the shortest crossing between two groups is added), so no
+    # island is out of reach for ever. Wide ones are weighed down by ``sea_gap_effect``. 0 = off.
+    sea_bridge: Annotated[float, Field(ge=0.0, le=1024.0, allow_inf_nan=False)] = 100.0
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)
