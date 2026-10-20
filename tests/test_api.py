@@ -736,6 +736,18 @@ def test_export_sections_carry_what_the_details_page_shows(client: TestClient) -
     assert "{region:" not in text
 
 
+def test_state_names_each_peoples_culture_and_faith(client: TestClient) -> None:
+    simulated(client)
+    peoples = client.get("/api/projects/aldoria/state").json()["peoples"]
+    cultures = [v["culture"] for v in peoples.values() if v["alive"]]
+    assert cultures
+    for found in cultures:
+        assert found is None or (found["id"] and found["name"])
+    assert any(c is not None for c in cultures)
+    faiths = [v["faith"] for v in peoples.values()]
+    assert all(f is None or (f["id"] and f["name"]) for f in faiths)
+
+
 def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
     make(client)
     assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text

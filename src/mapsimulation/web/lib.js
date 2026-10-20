@@ -36,6 +36,30 @@ export function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
+/**
+ * A steady colour (`#rrggbb`) for a culture or faith id: the same id always gives the same
+ * colour, and different ids spread around the hue wheel. Anything that is not a string reads as "".
+ */
+export function groupColor(id) {
+  const text = typeof id === "string" ? id : "";
+  let hash = 2166136261; // FNV-1a
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+  const hue = (hash % 360) / 360;
+  const sat = 0.55 + ((hash >>> 9) % 20) / 100;
+  const light = 0.5;
+  const q = light + sat * Math.min(light, 1 - light);
+  const p = 2 * light - q;
+  const channel = (t) => {
+    const u = ((t % 1) + 1) % 1;
+    if (u < 1 / 6) return p + (q - p) * 6 * u;
+    if (u < 1 / 2) return q;
+    if (u < 2 / 3) return p + (q - p) * (2 / 3 - u) * 6;
+    return p;
+  };
+  const hex = (v) => Math.round(v * 255).toString(16).padStart(2, "0");
+  return `#${hex(channel(hue + 1 / 3))}${hex(channel(hue))}${hex(channel(hue - 1 / 3))}`;
+}
+
 /** Mix colour `a` toward `b` by fraction t (arrays of [r, g, b]). */
 export function mix(a, b, t) {
   return [0, 1, 2].map((i) => Math.round(a[i] * (1 - t) + b[i] * t));

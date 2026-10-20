@@ -10,7 +10,7 @@ changed) and 413 (too large).
 import hmac
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import replace
 from io import BytesIO
@@ -755,6 +755,13 @@ def create_app(
             "related": [p for p in others if state.kinship(pid, p) == 0.5],
         }
 
+    def group_ref(
+        pid: str, held: Mapping[str, str], name_of: Callable[[str], str]
+    ) -> dict[str, str] | None:
+        """``{id, name}`` of the culture or faith ``pid`` holds in ``held``, or None."""
+        ident = held.get(pid)
+        return None if ident is None else {"id": ident, "name": name_of(ident)}
+
     def place_view(p: Place) -> dict[str, Any]:
         return {
             "id": p.id,
@@ -833,6 +840,8 @@ def create_app(
                 "alive": s.alive,
                 "population": round(state.population_at(pid, at), 1),
                 "regions": len(state.regions_of.get(pid, ())),
+                "culture": group_ref(pid, state.culture_of, lambda c: state.cultures[c].name),
+                "faith": group_ref(pid, state.faith_of, lambda f: state.faiths[f].name),
             }
             for pid, s in sorted(state.peoples.items())
         }

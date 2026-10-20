@@ -22,6 +22,7 @@ import {
   clampZoom,
   savedZoom,
   pinchZoom,
+  groupColor,
   panStep,
   scrollForZoom,
   tabAfterKey,
@@ -372,6 +373,14 @@ test("clampZoom and zoomStep stay within the limits and snap back to fit", () =>
   assert.equal(zoom, ZOOM_MAX); // many steps in end at the limit
   for (let i = 0; i < 40; i++) zoom = zoomStep(zoom, -1);
   assert.equal(zoom, ZOOM_MIN); // and many out end exactly at fit
+});
+
+test("groupColor is a steady hex colour per id", () => {
+  assert.match(groupColor("cul-abc"), /^#[0-9a-f]{6}$/);
+  assert.equal(groupColor("cul-abc"), groupColor("cul-abc"));
+  const colors = new Set(["cul-a", "cul-b", "cul-c", "fth-a", "fth-b", "fth-c"].map(groupColor));
+  assert.ok(colors.size >= 5, "different ids mostly differ");
+  for (const junk of [undefined, null, 5, {}]) assert.match(groupColor(junk), /^#[0-9a-f]{6}$/);
 });
 
 test("pinchZoom follows the finger spread within the limits", () => {

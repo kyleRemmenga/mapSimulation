@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -113,6 +113,7 @@ const S = {
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
   generation: 0, // bumped whenever the project changes, so late responses about the old one are dropped
   logToken: 0, logMore: false,
+  colorBy: "people", // what the map colours regions by: "people", "culture" or "faith"
   playing: null, scale: 1, hover: null, zoom: 1,
 };
 
@@ -287,11 +288,20 @@ async function mutate(path, options, message) {
 const allPeoples = () => [...S.summary.peoples, ...(S.summary.derived_peoples ?? [])];
 const peopleById = () => new Map(allPeoples().map((p) => [p.id, p]));
 
+/** The colour a living people shows on the map: its own, or its culture's or faith's (grey when it has none). */
+function peopleColor(id, people) {
+  if (S.colorBy !== "people") {
+    const group = S.world.peoples[id]?.[S.colorBy];
+    return group ? groupColor(group.id) : "#888888";
+  }
+  const p = people.get(id);
+  return p ? p.color : "#888888";
+}
+
 function ownerColor(regionId, people) {
   const owner = S.world && S.world.owners[regionId];
   if (owner === null || owner === undefined) return null;
-  const p = people.get(owner);
-  return hexToRgb(p ? p.color : "#888888");
+  return hexToRgb(peopleColor(owner, people));
 }
 
 function drawMap() {
@@ -828,6 +838,15 @@ function setupLayout() {
   layers.addEventListener("focusout", (event) => { // tabbing out of the menu closes it
     if (layers.open && event.relatedTarget && !layers.contains(event.relatedTarget)) layers.open = false;
   });
+  const colorBy = $("#color-by");
+  try { const saved = localStorage.getItem("colorBy"); if (["people", "culture", "faith"].includes(saved)) S.colorBy = saved; } catch { /* storage unavailable */ }
+  colorBy.value = S.colorBy;
+  colorBy.addEventListener("change", () => {
+    S.colorBy = colorBy.value;
+    try { localStorage.setItem("colorBy", S.colorBy); } catch { /* storage unavailable */ }
+    drawMap();
+    renderLegend();
+  });
   const keyWrap = $("#place-key-wrap");
   keyWrap.open = readFold("place-key", true);
   keyWrap.addEventListener("toggle", () => {
@@ -878,6 +897,19 @@ function renderLegend() {
   renderPlaceKey();
   const people = peopleById();
   const living = Object.entries(S.world.peoples).filter(([, v]) => v.alive);
+  if (S.colorBy !== "people") { // one swatch per culture or faith, naming the peoples that hold it
+    const groups = new Map();
+    for (const [id, v] of living) {
+      const group = v[S.colorBy];
+      const key = group ? group.id : "";
+      if (!groups.has(key)) groups.set(key, { name: group ? group.name : `No ${S.colorBy}`, color: peopleColor(id, people), members: [] });
+      groups.get(key).members.push(people.get(id)?.name ?? id);
+    }
+    legend.replaceChildren(...[...groups.values()].map((g) =>
+      h("span", { className: "legend-item", title: g.members.join(", ") },
+        h("span", { className: "swatch", style: `background:${g.color}` }), `${g.name} (${g.members.length})`)));
+    return;
+  }
   legend.replaceChildren(
     ...living.map(([id, v]) => {
       const p = people.get(id);

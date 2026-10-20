@@ -260,6 +260,18 @@ assert.ok(await page.locator("#place-key").isHidden(), "the key hides with the m
 assert.ok(await page.locator("#place-key-wrap").isHidden(), "and so does its heading");
 await page.check("#show-places");
 assert.ok(await page.locator("#show-places").isChecked(), "places toggle");
+
+// colouring the map by culture, then faith, relabels the legend by group; People restores it
+const legendText = () => page.locator("#legend").innerText();
+const byPeople = await legendText();
+await page.selectOption("#color-by", "culture");
+const byCulture = await legendText();
+assert.notEqual(byCulture, byPeople, "the legend follows the colour mode");
+assert.match(byCulture, /\(\d+\)/, "each culture shows how many peoples hold it");
+await page.selectOption("#color-by", "faith");
+assert.match(await legendText(), /\(\d+\)/, "and so does each faith");
+await page.selectOption("#color-by", "people");
+assert.equal(await legendText(), byPeople, "People restores the usual legend");
 assert.ok(await page.locator("#place-key").isVisible(), "the key returns with the markers");
 await page.uncheck("#show-borders"); // (the other layers draw without trouble)
 await page.check("#show-borders");
