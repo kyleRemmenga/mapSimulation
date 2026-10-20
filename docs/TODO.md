@@ -34,10 +34,11 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 - [ ] Review follow-ups: `_border_ease` treats "no land border" as 1.0 for alliance/trade, so a walled-off neighbour is
       weighed below a distant stranger; an isolation "core" is the largest piece, not the capital's; `_river_crossings`
-      also joins bays and lake slivers; extract a shared `_can_split()` from `_try_split`/`_try_isolation`.
+      also joins bays and lake slivers. (Each of the first two changes histories: re-pin `GOLDEN` and run the balance check.)
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] `_try_split` and `_try_isolation` share one `_may_split` guard (no change to any history).
 - [x] `scripts/e2e.sh` runs in CI as its own `e2e` job (Playwright installed in the workflow; first run on GitHub still to be watched).
 - [x] Touch support for the map: two-finger pinch to zoom and pan.
 - [x] `test_invariants_on_worlds_with_water` no longer trips Hypothesis's nested-given check (its `check_history` import ran inside the test body).

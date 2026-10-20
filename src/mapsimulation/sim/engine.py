@@ -1204,6 +1204,17 @@ class _Engine:
         """Peoples this history holds so far, dead ones included (the reducer's cap counts them)."""
         return len(self.ctx.peoples) + len(self.state.extra_peoples)
 
+    def _may_split(self, pid: str) -> bool:
+        """Whether ``pid`` could lose land to a new people at all (splitting on, room for another
+        people, nothing pending that ends it); shared by every cause so none can drift."""
+        params = self.ctx.params
+        return not (
+            params.split_chance <= 0.0
+            or len(self.state.living()) >= params.max_peoples
+            or self._ever_born() + 1 > MAX_TOTAL_PEOPLES
+            or frozenset((pid,)) in self.pending["extinct"]  # (a pinned extinction awaits it)
+        )
+
     def _try_split(self, pid: str, time: float) -> bool:
         """An overextended people may fracture: a province secedes, rebels rise, or it collapses.
 
@@ -1212,14 +1223,8 @@ class _Engine:
         well-bound peoples leave the random stream alone.
         """
         params = self.ctx.params
-        if (
-            params.split_chance <= 0.0
-            or len(self.state.living()) >= params.max_peoples
-            or self._ever_born() + 1 > MAX_TOTAL_PEOPLES
-        ):
+        if not self._may_split(pid):
             return False
-        if frozenset((pid,)) in self.pending["extinct"]:
-            return False  # a pinned extinction is waiting for this people
         owned = sorted(self.state.regions_of.get(pid, ()))
         if len(owned) < _MIN_SPLIT_REGIONS:
             return False
@@ -1275,13 +1280,7 @@ class _Engine:
         off, so an undivided realm (or ``isolation_effect`` 0) leaves the random stream alone.
         """
         params = self.ctx.params
-        if (
-            params.isolation_effect <= 0.0
-            or params.split_chance <= 0.0
-            or len(self.state.living()) >= params.max_peoples
-            or self._ever_born() + 1 > MAX_TOTAL_PEOPLES
-            or frozenset((pid,)) in self.pending["extinct"]
-        ):
+        if params.isolation_effect <= 0.0 or not self._may_split(pid):
             return False
         owned = sorted(self.state.regions_of.get(pid, ()))
         if len(owned) < 2:
