@@ -129,6 +129,8 @@ main {
 .event .actions { display: flex; gap: .3rem; flex-wrap: wrap; margin-top: .25rem; }
 .event.note-warning { background: var(--warn-bg); border-left: 3px solid var(--warn-line); padding-left: .5rem; }
 .event.canon { border-left: 3px solid var(--accent); padding-left: .5rem; }
+.age { padding: .3rem 0; border-bottom: 1px solid var(--line); }
+.age p { margin: .15rem 0 0; font-style: italic; }
 .badge.canon { border-color: var(--accent); color: var(--accent); }
 .badge { font-size: .72rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem; }
 .filters { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: .5rem; }

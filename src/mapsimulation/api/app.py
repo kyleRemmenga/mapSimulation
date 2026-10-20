@@ -48,6 +48,7 @@ from mapsimulation.edit import (
     warnings_in,
 )
 from mapsimulation.history import (
+    era_views,
     export_markdown,
     key_events,
     people_log,
@@ -911,6 +912,12 @@ def create_app(
             "faith_history": faith_history(chosen, people_id, deaths.get(people_id)),
             "relations": [relation_view(r) for r in relations(chosen, state, people_id)],
         }
+
+    @router.get("/projects/{slug}/eras")
+    def list_eras(slug: Slug) -> dict[str, Any]:
+        """The named ages of the history, with legends, as they read now (names resolved)."""
+        project = store.load(slug)
+        return {"eras": era_views(project)}
 
     @router.get("/projects/{slug}/events")
     def list_events(

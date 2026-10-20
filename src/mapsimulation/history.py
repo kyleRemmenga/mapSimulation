@@ -13,6 +13,7 @@ from typing import cast
 
 from mapsimulation.lore import (
     culture_history,
+    eras_of,
     faith_history,
     places_founded,
     rulers_of,
@@ -256,6 +257,19 @@ def _people_sections(
     return lines
 
 
+def era_views(project: Project) -> list[dict[str, object]]:
+    """The history's ages with their legends worded in today's names (see ``lore.eras_of``)."""
+    ordered = project.ordered_events()
+    peoples = {p.id: p.name for p in project.all_peoples()}
+    names = project.region_names() if project.layout_status() != "changed" else ()
+    ages = eras_of(ordered, project.config.start_year, project.config.end_year)
+    for age in ages:
+        legend = age["legend"]
+        if isinstance(legend, str):
+            age["legend"] = render_text(legend, peoples=peoples, regions=names)
+    return ages
+
+
 def export_markdown(project: Project, deaths: Mapping[str, float] | None = None) -> str:
     """The whole history as Markdown: a chronicle, then one section per people.
 
@@ -269,7 +283,17 @@ def export_markdown(project: Project, deaths: Mapping[str, float] | None = None)
     names = {p.id: p.name for p in project.all_peoples()}
     trustworthy = project.layout_status() != "changed"
     region_names = project.region_names() if trustworthy else ()
-    lines = [f"# {_line(project.config.name)}", "", "## Chronicle", ""]
+    ages = era_views(project) if ordered else []
+    lines = [f"# {_line(project.config.name)}", ""]
+    if len(ages) > 1:  # (a history with no great event is one age, which says nothing)
+        lines += ["## Ages", ""]
+        for age in ages:
+            legend = f" — {_line(str(age['legend']))}" if age["legend"] else ""
+            span = _span(age["start"], age["end"])
+            title = _line(str(age["name"]))
+            lines.append(f"- **{title[:1].upper()}{title[1:]}** ({span}){legend}")
+        lines.append("")
+    lines += ["## Chronicle", ""]
     lines += [f"- **{format_year(e.time)}** — {_line(texts[e.id])}" for e in ordered] or [
         "_No history yet._"
     ]

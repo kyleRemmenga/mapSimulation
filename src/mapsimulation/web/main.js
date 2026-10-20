@@ -107,6 +107,7 @@ const S = {
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
+  eras: [], // the history's named ages (GET /eras), loaded with the log
   log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
   relations: null, relationsPeople: "", // relations: rows for the Relations tab at S.time; null = not loaded
@@ -1153,6 +1154,7 @@ async function loadLog(reset = false) {
       if (token !== S.logToken) return;
       S.log.events = [...S.log.events, ...page.events];
       S.log.total = page.total;
+      if (reset) S.eras = (await api(`/projects/${S.slug}/eras`)).eras;
       renderLogPanel();
     });
   } finally {
@@ -1225,7 +1227,14 @@ function renderLogPanel() {
       h("button", { type: "submit" }, "Add to history"),
     ], { open: false }),
   );
+  const ages = S.eras.length > 1 ? section("log-ages", "Ages of the world", S.eras.map((age) =>
+    h("div", { className: "age" },
+      h("strong", {}, `${age.name.charAt(0).toUpperCase()}${age.name.slice(1)}`),
+      h("span", { className: "muted" }, ` ${formatYear(age.start)} – ${formatYear(age.end)}`),
+      age.legend ? h("p", { className: "muted legend-text" }, age.legend) : null)),
+    { open: false, count: S.eras.length }) : null;
   setChildren(panel, 
+    ages,
     h("div", { className: "filters" }, peopleSelect),
     h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips, pinnedChip),
     h("div", { className: "filters", role: "group", "aria-label": "Filter by place and time" }, year("from", "From"), year("to", "to"), regionChip, clearNarrow),

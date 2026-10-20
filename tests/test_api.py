@@ -1001,3 +1001,18 @@ def test_regions_report_their_value_and_the_setting_is_validated(client: TestCli
     assert {r["value"] for r in regions} == {1.0}
     config["sim"]["land_value"] = 1.5
     assert client.put("/api/projects/aldoria/config", json={"config": config}).status_code == 400
+
+
+def test_eras_are_served_and_appear_in_the_export(client: TestClient) -> None:
+    simulated(client)
+    eras = client.get("/api/projects/aldoria/eras").json()["eras"]
+    assert eras[0]["name"] == "the Dawn Age"
+    assert all(
+        "{people:" not in str(e["legend"]) and "{region:" not in str(e["legend"]) for e in eras
+    )
+    assert [e["start"] for e in eras] == sorted(e["start"] for e in eras)
+    text = client.get("/api/projects/aldoria/export.md").text
+    if len(eras) > 1:
+        assert "## Ages" in text
+        assert str(eras[1]["name"])[:1].upper() + str(eras[1]["name"])[1:] in text
+    assert client.get("/api/projects/nope/eras").status_code == 404

@@ -928,3 +928,112 @@ def places_founded(events: Sequence[Event], people_id: str) -> list[dict[str, ob
                 made[ident]["fell"] = event.time
                 made[ident]["cause"] = cause if cause in PLACE_CAUSES else None
     return [made[i] for i in order]
+
+
+# ---- eras and legends -------------------------------------------------------------------------
+
+MIN_ERA_YEARS = (
+    100.0  # a great event closer than this to the last boundary is not an age of its own
+)
+MAX_ERAS = 12
+
+_ERA_NAMES: dict[str, tuple[str, ...]] = {
+    "meteor": ("the Age of the Falling Star", "the Age of Fire from Heaven", "the Ashen Sky"),
+    "collapse": ("the Age of Shattered Crowns", "the Sundering", "the Age of Broken Thrones"),
+    "extinction": ("the Age of Silence", "the Age of Empty Halls", "the Long Mourning"),
+}
+_ERA_LEGENDS: dict[str, tuple[str, ...]] = {
+    "meteor": (
+        "Old tales say the sky wept fire over {region}, and the world began again.",
+        "It is told that a star fell at {region}, and nothing was the same after.",
+    ),
+    "collapse": (
+        "Songs tell how the realm of {people} broke apart like a dropped jar.",
+        "They say the crown of {people} split into many hands, and none could mend it.",
+    ),
+    "extinction": (
+        "They say the {people} went out of the world, and their fires were never relit.",
+        "Elders speak of the day the {people} were no more, and the hills kept quiet.",
+    ),
+    "war": (
+        "Bards remember how {people} won the {war}, and the borders were redrawn.",
+        "Even now the {war} is told by fires, for {people} came out of it changed.",
+    ),
+}
+
+
+def _pick(options: tuple[str, ...], key: str) -> str:
+    """One of ``options`` chosen by a hash of ``key`` (never ``hash()``: stable across runs)."""
+    return options[int(hashlib.sha256(key.encode()).hexdigest(), 16) % len(options)]
+
+
+def _great_event(event: Event) -> tuple[str, str, str] | None:
+    """``(kind, name, legend)`` if ``event`` is great enough to open a new age, else None.
+
+    Legends carry ``{people:id}`` / ``{region:n}`` placeholders, filled in when displayed so that
+    renaming a people renames the legend. The age's own name is fixed text.
+    """
+    payload = event.payload
+    if event.kind == EventKind.DISASTER and payload.get("type") == "meteor":
+        kind = "meteor"
+        where = f"{{region:{event.region}}}" if event.region is not None else "the world"
+        legend = _pick(_ERA_LEGENDS[kind], event.id).replace("{region}", where)
+        return kind, _pick(_ERA_NAMES[kind], event.id), legend
+    if event.kind in (EventKind.COLLAPSE, EventKind.EXTINCTION) and event.actors:
+        kind = "collapse" if event.kind == EventKind.COLLAPSE else "extinction"
+        legend = _pick(_ERA_LEGENDS[kind], event.id).replace(
+            "{people}", f"{{people:{event.actors[0]}}}"
+        )
+        return kind, _pick(_ERA_NAMES[kind], event.id), legend
+    if event.kind == EventKind.WAR_ENDED and event.actors:
+        taken = payload.get("regions_taken")
+        name = clean_name(payload.get("war_name"))
+        winner = payload.get("winner")
+        if name and isinstance(winner, str) and isinstance(taken, list) and len(taken) >= 3:
+            legend = (
+                _pick(_ERA_LEGENDS["war"], event.id)
+                .replace("{people}", f"{{people:{winner}}}")
+                .replace("{war}", name)
+            )
+            return "war", f"the Age after {the(name)}", legend
+    return None
+
+
+def eras_of(events: Sequence[Event], start: float, end: float) -> list[dict[str, object]]:
+    """The named ages of a history, folded from its events (nothing stored).
+
+    The history opens in "the Dawn Age"; each great event (a meteor, a realm's collapse, a people
+    dying out, a war that took three regions or more) that falls at least ``MIN_ERA_YEARS`` after
+    the last boundary opens a new age named for it, with a legend. A repeated name gets an
+    ordinal. At most ``MAX_ERAS`` ages, so a long history keeps only its earliest great events.
+    Records: ``name``, ``start``, ``end``, ``kind``, ``legend`` (None for the dawn), ``event``.
+    """
+    ages: list[dict[str, object]] = [
+        {"name": "the Dawn Age", "start": start, "end": end, "kind": "dawn", "legend": None,
+         "event": None}
+    ]  # fmt: skip
+    used = {"the Dawn Age"}
+    for event in sorted(events, key=lambda e: e.time):
+        if len(ages) >= MAX_ERAS or event.time > end:
+            break
+        great = _great_event(event)
+        if great is None:
+            continue
+        last = ages[-1]
+        began = last["start"]
+        if not isinstance(began, int | float) or event.time - began < MIN_ERA_YEARS:
+            continue
+        kind, name, legend = great
+        count = 1
+        base = name
+        while name in used:
+            count += 1
+            ordinal = _ORDINALS[count - 2] if count - 2 < len(_ORDINALS) else f"{count}th"
+            name = f"the {ordinal} {base.removeprefix('the ')}"
+        used.add(name)
+        last["end"] = event.time
+        ages.append(
+            {"name": name[:MAX_NAME], "start": event.time, "end": end, "kind": kind,
+             "legend": legend, "event": event.id}
+        )  # fmt: skip
+    return ages
