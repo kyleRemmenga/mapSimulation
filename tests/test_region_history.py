@@ -171,7 +171,7 @@ def test_event_regions_collects_every_way_an_event_names_a_region() -> None:
         payload={
             "regions_taken": [1, 2, True, "x"], "lost_regions": [3], "from_region": 5,
             "children": [{"regions": [6]}, "junk", {"regions": "no"}],
-            "ruins": {"7": 100.0, "bad": 1.0},
+            "ruins": {"7": 100.0, "bad": 1.0, "9" * 5000: 1.0, "١٢": 1.0},
         },
     )  # fmt: skip
     assert event_regions(event) == {1, 2, 3, 4, 5, 6, 7, 9, 10}

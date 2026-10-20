@@ -835,3 +835,21 @@ def test_myths_come_from_the_biggest_named_victories_and_carry_a_people_placehol
     assert "Battle of big" in str(tales[0]["text"])
     assert len(lore.myths_of(events, "a", limit=1)) == 1
     assert lore.myths_of([], "a") == []
+
+
+def test_a_name_containing_a_template_word_is_not_substituted_twice() -> None:
+    declared, ended = tale_war(100, "a", 3, tag="x")
+    odd: dict[str, JsonValue] = {
+        "war_name": "{war}",
+        "commander": {"name": "{battle} {people}", "ruler": True},
+    }
+    events = [
+        Event(
+            id=e.id, time=e.time, kind=e.kind, actors=e.actors, region=3, text="",
+            payload={**e.payload, **odd},
+        )
+        for e in (declared, ended)
+    ]  # fmt: skip
+    (tale,) = lore.myths_of(events, "a")
+    assert "{battle} {people}" in str(tale["text"]), "the commander's name is kept as written"
+    assert str(tale["text"]).count("{people:a}") <= 1

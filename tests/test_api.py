@@ -1147,3 +1147,22 @@ def test_details_carry_an_epithet_and_tales_and_the_export_repeats_them(client: 
             assert tale["war"] in text
     assert epithets > 0, "an 8-people world earns somebody an epithet"
     assert tales > 0
+
+
+def test_markdown_to_html_escapes_everything_a_name_can_carry() -> None:
+    from mapsimulation.history import markdown_to_html
+
+    page = markdown_to_html(
+        '# <script>alert(1)</script> & "Co"\n\n'
+        "- **<img src=x onerror=y>** — _a <b>name</b>_ & more\n"
+        "## **bold** heading\n",
+        "<title>x</title>",
+    )
+    assert "<script>" not in page
+    assert "<img" not in page
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;Co&quot;" in page
+    assert "<strong>&lt;img src=x onerror=y&gt;</strong>" in page
+    assert "<em>a &lt;b&gt;name&lt;/b&gt;</em>" in page
+    assert "<h2><strong>bold</strong> heading</h2>" in page
+    assert "<title>&lt;title&gt;x&lt;/title&gt;</title>" in page
+    assert page.count("<ul>") == page.count("</ul>") == 1

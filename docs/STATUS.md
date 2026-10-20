@@ -3,7 +3,7 @@
 Last updated: 2026-10-19. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
 Layers menu and map zoom). PRs #11 (`feature/geography`: border strength, a versioned natural region layout for new projects, land value and
 travel cost, isolation splits) and #12 (`feature/todo-batch`, stacked on it) are open. `feature/lore-rules` is stacked on
-#12 (7 commits, below) and is committed but has no PR yet.
+#12; PR #13 (`feature/lore-rules`, 7 commits, below) is open too. `feature/seeds-and-more` is stacked on #13 (5 commits, below) and is committed but has no PR yet.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -175,9 +175,29 @@ usage is in `README.md`.
     apart, at most 12) with legends; `GET .../eras`, an Ages section in the History tab and in the export. Derived.
   - DM renaming: `edit.rename_lore`, `POST .../rename`, "Rename..." buttons on the Details page.
   - Migration: storage schema 4 (`_migrate_3_to_4`) sets `place_effect` to 0 on saved projects, so their recorded populations replay as written. `NO_LORE_RULES` also sets `place_effect=0`.
+- Seeds and more (`feature/seeds-and-more`, committed, 5 commits):
+  - Map dimming: `GET /events?touched=true` adds `touched` (region id -> how many of all the chosen events concern it,
+    via `history.event_regions`); with a narrowed log the map greys regions outside it (Layers: **Dim regions outside the
+    log filter**, on by default).
+  - Alternate timelines: `POST /compare {variant}` re-rolls the whole history from the start (pinned facts and homelands
+    kept) and returns `current` and `alternate` as `compare.timeline_stats` (event counts, peoples alive, each people's
+    population and land share) plus a `warnings` count; it saves nothing. Settings > **Alternate timelines** shows the table
+    and **Keep the other timeline**, which posts the same `variant` to `/reroll` from the first year. These are timelines,
+    not seeds, because changing the seed redraws the map and discards the history.
+  - Export: the chronicle is grouped by age when there is more than one, and ends with a Gazetteer (`history.gazetteer`:
+    named regions with terrain, holder, places, event count, ruin; skipped if the layout changed). `GET .../print.html`
+    and a **Print chronicle** button give a print-ready page (`history.markdown_to_html` escapes all text).
+  - Epithets and tales: `lore.epithet_of` (derived: vanished, unbroken, victorious, conquering, embattled, seafaring,
+    sworn; reason included) and `lore.myths_of` (up to 3 tales from the biggest won wars that have a commander and battle).
+    `GET .../details` adds `epithet` and `myths`; Details shows "Known as ..." and a Tales section; both are in the export.
+  - Sea gaps: `SimParams.sea_gap_effect` (default 0.5; 0 = off). `sea.compute_sea_gaps` gives each sea link's boat distance;
+    `SimContext.sea_gap`; `engine._gap_ease` = 1 / (1 + effect x gap / sea_range) weights sea-settlement targets and the
+    odds of sailing, and `_sea_ease` weights sea war targets; sailors leave from the narrowest shore; exactly 1.0 when off,
+    no extra draw. Storage schema 5 (`_migrate_4_to_5`) sets it to 0 on saved projects. `NO_LORE_RULES` also sets
+    `sea_gap_effect=0`. No balance check with the effect on is recorded here.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1223 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1241 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (the geography branch, phases 1-4; not re-run for later branches by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

@@ -569,3 +569,19 @@ def test_a_version_4_project_keeps_the_crossings_it_was_recorded_with(tmp_path: 
     write_doc(tmp_path, doc)
 
     assert load_project(tmp_path).config.sim.sea_gap_effect == 0.0
+
+
+def test_an_old_file_with_no_sim_block_gets_every_later_setting_switched_off(
+    tmp_path: Path,
+) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 2
+    doc["config"].pop("layout_version", None)
+    doc["config"].pop("sim", None)
+    write_doc(tmp_path, doc)
+
+    sim = load_project(tmp_path).config.sim
+
+    assert (sim.land_value, sim.barrier_effect, sim.isolation_effect) == (0.0, 0.0, 0.0)
+    assert (sim.place_effect, sim.sea_gap_effect) == (0.0, 0.0)

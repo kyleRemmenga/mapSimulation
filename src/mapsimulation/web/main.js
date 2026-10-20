@@ -107,7 +107,7 @@ const S = {
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
-  compare: null, // the last "Alternate timelines" result (GET-free: POST /compare), dropped on any change
+  compare: null, // the last "Alternate timelines" result (POST /compare), dropped on any change
   eras: [], // the history's named ages (GET /eras), loaded with the log
   log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null, touched: null },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time

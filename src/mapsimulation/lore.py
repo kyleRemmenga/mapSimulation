@@ -12,6 +12,7 @@ are the one lore that is its own event kind (``succession``), so the DM can edit
 
 import hashlib
 import random
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from itertools import islice
 from typing import cast
@@ -1131,12 +1132,17 @@ def myths_of(
         taken = int(str(war.get("regions_taken") or 0))
         leader = cast("Mapping[str, object]", commander)
         fight = cast("Mapping[str, object]", battle)
-        text = (
-            _pick(_MYTH_FORMS, f"{people_id}:{name}")
-            .replace("{commander}", str(leader.get("name", "its commander")))
-            .replace("{people}", f"{{people:{people_id}}}")
-            .replace("{battle}", str(fight.get("name", "the field")))
-            .replace("{war}", name)
+        fills = {
+            "commander": str(leader.get("name", "its commander")),
+            "people": f"{{people:{people_id}}}",
+            "battle": str(fight.get("name", "the field")),
+            "war": name,
+        }
+        # (one pass, so a name that happens to contain "{war}" is never substituted again)
+        text = re.sub(
+            r"\{(commander|people|battle|war)\}",
+            lambda m, fills=fills: fills[m.group(1)],
+            _pick(_MYTH_FORMS, f"{people_id}:{name}"),
         )
         candidates.append((taken, float(ended), {"war": name, "year": float(ended), "text": text}))
     candidates.sort(key=lambda c: (-c[0], c[1]))

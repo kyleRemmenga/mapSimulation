@@ -117,7 +117,11 @@ def event_regions(event: Event) -> set[int]:
                 found |= _numbers(cast("dict[str, object]", entry).get("regions"))
     ruins = payload.get("ruins")
     if isinstance(ruins, dict):
-        found |= {int(k) for k in cast("dict[str, object]", ruins) if k.isdecimal()}
+        found |= {
+            int(k)
+            for k in cast("dict[str, object]", ruins)
+            if k.isascii() and k.isdecimal() and len(k) <= 9  # (as long as a {region:n} reference)
+        }
     found |= {int(m) for m in _REGION_REF.findall(event.text)}
     return found
 
@@ -234,7 +238,7 @@ def _people_sections(
     lines: list[str] = []
     known = epithet_of(events, people_id, death)
     if known:
-        lines += ["", f"_Known as {known['epithet']}: it {known['because']}._"]
+        lines += ["", f"_Known as {_line(known['epithet'])}: it {_line(known['because'])}._"]
 
     def add(title: str, items: list[str]) -> None:
         if items:
@@ -251,8 +255,8 @@ def _people_sections(
     add(
         "Tales",
         [
-            f"- **{m['war']}** ({format_year(float(str(m['year'])))}) — "
-            + render_text(str(m["text"]), peoples=names, regions=())
+            f"- **{_line(str(m['war']))}** ({format_year(float(str(m['year'])))}) — "
+            + _line(render_text(str(m["text"]), peoples=names, regions=()))
             for m in myths_of(events, people_id, death)
         ],
     )
@@ -401,7 +405,9 @@ def export_markdown(
             lines += ["", "## Gazetteer", ""]
             for row in places:
                 bits = [str(row["terrain"]) + (", coastal" if row["coastal"] else "")]
-                bits.append(f"held by {row['holder']}" if row["holder"] else "unclaimed")
+                bits.append(
+                    f"held by {_line(str(row['holder']))}" if row["holder"] else "unclaimed"
+                )
                 if row["ruined"]:
                     bits.append("in ruins")
                 standing = cast("list[dict[str, object]]", row["places"])
@@ -409,7 +415,8 @@ def export_markdown(
                     bits.append(
                         "places: "
                         + ", ".join(
-                            f"{p['name']}" + ("" if p["standing"] else " (ruin)") for p in standing
+                            _line(str(p["name"])) + ("" if p["standing"] else " (ruin)")
+                            for p in standing
                         )
                     )
                 bits.append(f"{row['events']} event{'' if row['events'] == 1 else 's'}")

@@ -82,45 +82,45 @@ def _migrate_1_to_2(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _switch_off(data: dict[str, Any], names: tuple[str, ...]) -> None:
+    """Set each of ``names`` to 0 in ``config.sim`` unless the file already has it.
+
+    A saved project keeps the rules it was recorded under, so a setting added later starts off
+    for it. A file with no ``sim`` block meant all-default settings then, so one is made.
+    """
+    config: object = data.get("config")
+    if not isinstance(config, dict):
+        return
+    typed = cast("dict[str, Any]", config)  # a parsed JSON object: str keys
+    sim: object = typed.get("sim")
+    if sim is None:
+        sim = typed["sim"] = {}
+    if isinstance(sim, dict):
+        typed_sim = cast("dict[str, Any]", sim)
+        for name in names:
+            typed_sim.setdefault(name, 0.0)
+
+
 # Schema 3 added ``config.layout_version`` (how regions are drawn). Every earlier project keeps its
 # classic regions, so its stored region ids stay valid; new projects are made with natural ones.
-# The geography effects (land value, barriers, isolation) are switched off for it too, so
-# re-simulating an old project keeps the rules it was made under.
-_GEOGRAPHY_EFFECTS = ("land_value", "barrier_effect", "isolation_effect")
-
-
+# The geography effects (land value, barriers, isolation) are switched off for it too.
 def _migrate_2_to_3(data: dict[str, Any]) -> dict[str, Any]:
     config: object = data.get("config")
     if isinstance(config, dict):
-        typed = cast("dict[str, Any]", config)  # a parsed JSON object: str keys
-        typed.setdefault("layout_version", 1)
-        sim: object = typed.get("sim")
-        if isinstance(sim, dict):
-            typed_sim = cast("dict[str, Any]", sim)
-            for name in _GEOGRAPHY_EFFECTS:
-                typed_sim.setdefault(name, 0.0)
+        cast("dict[str, Any]", config).setdefault("layout_version", 1)
+    _switch_off(data, ("land_value", "barrier_effect", "isolation_effect"))
     return data
 
 
-# Schema 4 added ``sim.place_effect`` (places raise capacity). A saved project keeps the capacity it
-# was recorded with, so its effect is off; new projects get the default.
+# Schema 4 added ``sim.place_effect`` (places raise capacity): off for a saved project.
 def _migrate_3_to_4(data: dict[str, Any]) -> dict[str, Any]:
-    config: object = data.get("config")
-    if isinstance(config, dict):
-        sim: object = cast("dict[str, Any]", config).get("sim")
-        if isinstance(sim, dict):
-            cast("dict[str, Any]", sim).setdefault("place_effect", 0.0)
+    _switch_off(data, ("place_effect",))
     return data
 
 
-# Schema 5 added ``sim.sea_gap_effect`` (a wider sea is harder to cross); saved projects keep the
-# crossings they were recorded with.
+# Schema 5 added ``sim.sea_gap_effect`` (a wider sea is harder to cross): off for a saved project.
 def _migrate_4_to_5(data: dict[str, Any]) -> dict[str, Any]:
-    config: object = data.get("config")
-    if isinstance(config, dict):
-        sim: object = cast("dict[str, Any]", config).get("sim")
-        if isinstance(sim, dict):
-            cast("dict[str, Any]", sim).setdefault("sea_gap_effect", 0.0)
+    _switch_off(data, ("sea_gap_effect",))
     return data
 
 
