@@ -50,6 +50,7 @@ from mapsimulation.edit import (
 )
 from mapsimulation.history import (
     era_views,
+    event_regions,
     export_markdown,
     key_events,
     people_log,
@@ -933,6 +934,7 @@ def create_app(
         kind: Annotated[list[EventKind] | None, Query(max_length=len(EventKind))] = None,
         region: Annotated[int | None, Query(ge=0, le=10**9)] = None,
         pinned: bool | None = None,
+        touched: bool = False,
         start: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         end: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         offset: Annotated[int, Query(ge=0, le=10**9)] = 0,
@@ -955,11 +957,20 @@ def create_app(
         ]
         page = chosen[offset : offset + limit]
         texts = render_events(project, page)
-        return {
+        body: dict[str, Any] = {
             "total": len(chosen),
             "offset": offset,
             "events": [event_view(e, t) for e, t in zip(page, texts, strict=True)],
         }
+        if (
+            touched
+        ):  # how many of ALL the chosen events concern each region (the map highlights them)
+            counts: dict[str, int] = {}
+            for e in chosen:
+                for r in event_regions(e):
+                    counts[str(r)] = counts.get(str(r), 0) + 1
+            body["touched"] = counts
+        return body
 
     @router.get("/projects/{slug}/peoples/{people_id}/log")
     def people_history(slug: Slug, people_id: str) -> dict[str, Any]:

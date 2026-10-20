@@ -1047,3 +1047,17 @@ def test_a_place_can_be_renamed_over_the_api(client: TestClient) -> None:
         ).status_code
         == 404
     )
+
+
+def test_events_can_report_which_regions_the_chosen_ones_touch(client: TestClient) -> None:
+    simulated(client)
+    base = "/api/projects/aldoria/events"
+    assert "touched" not in client.get(base).json()
+    everything = client.get(f"{base}?touched=true&limit=1").json()
+    assert everything["touched"]
+    assert all(v >= 1 for v in everything["touched"].values())
+    region = int(next(iter(everything["touched"])))
+    only = client.get(f"{base}?touched=true&region={region}&limit=1").json()
+    assert only["total"] == only["touched"][str(region)]  # (every chosen event touches it)
+    none = client.get(f"{base}?touched=true&start=1e9").json()
+    assert none["touched"] == {}

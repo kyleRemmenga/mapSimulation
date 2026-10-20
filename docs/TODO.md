@@ -5,11 +5,6 @@ build an item just because it is listed. Mark one done by changing `[ ]` to `[x]
 Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
-- [ ] Map layers: colour the map by culture or faith, not only by people (kinship and holy-war lines at a glance).
-- [ ] Place names as labels on the map (hover or zoom), not only markers; click a marker to open its region.
-- [ ] Clearer display of pinned (DM) facts versus simulated ones.
-- [ ] Map filters by location (a region, landmass or people's holdings) and by time period (a span of years), to show
-      or highlight only what happened there and then.
 
 ## Lore
 - [ ] Epithets for peoples, and myths grown from real events beyond the age legends (e.g. a hero's tale per great war).
@@ -32,6 +27,11 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] The map dims regions that the log's filters (people, kind, pinned, years, region) do not touch (`GET /events?touched=true` counts the regions of all chosen events; Layers: "Dim regions outside the log filter").
+- [x] Map layers: Layers menu "Colour by" People / Culture / Faith (legend groups the peoples; `/state` now names each people's culture and faith).
+- [x] Place names as labels on the map (Layers: "Place names", drawn from 150% zoom at a steady on-screen size).
+- [x] Pinned (DM) facts stand out in the log (accent edge and badges) and a "Pinned only" filter (`GET /events?pinned=`).
+- [x] Log filters by span of years and by the selected region ("Selected region only"); the map itself is not yet dimmed by them.
 - [x] DM renaming of wars, faiths, cultures and places (`edit.rename_lore`, `POST /rename`, "Rename…" buttons on the Details page): rewritten in payloads and event text as a record edit; lore events are pinned so a re-simulation keeps the name, a war's are not.
 - [x] Eras and legends: named ages folded from the events (`lore.eras_of`: a meteor, a collapse, an extinction or a war that took 3+ regions opens one, at least 100 years apart, at most 12), each with a legend; `GET /eras`, an Ages section in the History tab and an Ages section in the export. Derived, nothing stored.
 - [x] Named treaties: every war ends under a named truce or peace ("the Peace of the Red Ford"), stored as `treaty` in the `war_ended` payload; lore only (`DECISIONS` unchanged). Shown in the log text, the Details wars and the export.

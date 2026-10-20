@@ -108,7 +108,7 @@ const S = {
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
   eras: [], // the history's named ages (GET /eras), loaded with the log
-  log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null },
+  log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null, touched: null },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
   relations: null, relationsPeople: "", // relations: rows for the Relations tab at S.time; null = not loaded
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
@@ -182,6 +182,7 @@ async function loadProject(slug) {
   S.log.from = "";
   S.log.to = "";
   S.log.region = null;
+  S.log.touched = null;
   S.story = null;
   setZoom(1, null, { save: false }); // (fitted until the map is drawn; the project's own zoom comes back below)
   S.relations = null;
@@ -324,6 +325,7 @@ function drawMap() {
   const people = peopleById();
   const showOwners = $("#show-owners").checked;
   const showBorders = $("#show-borders").checked;
+  const dim = Boolean(S.log.touched) && $("#dim-filtered").checked;
   const palette = Object.fromEntries(
     Object.entries(S.terrain.legend).map(([ch, name]) => [ch, hexToRgb(TERRAIN_COLORS[name])]),
   );
@@ -345,6 +347,7 @@ function drawMap() {
       if (region >= 0) {
         const tint = regionTint.get(region);
         if (tint) rgb = mix(rgb, tint, 0.58);
+        if (dim && !S.log.touched[region]) rgb = mix(rgb, [70, 70, 70], 0.65); // outside the log filter
         if (region === S.selected) rgb = mix(rgb, [255, 255, 255], 0.4);
       }
       cellColor[i] = rgb;
@@ -730,7 +733,7 @@ function setupMapEvents() {
   });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
-  for (const id of ["show-owners", "show-borders", "show-places", "show-place-names", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
+  for (const id of ["show-owners", "show-borders", "show-places", "show-place-names", "dim-filtered", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
 }
 
 // ---- timeline -------------------------------------------------------------------------------------------------
@@ -1147,6 +1150,8 @@ async function loadLog(reset = false) {
   if (S.log.from !== "") params.set("start", S.log.from);
   if (S.log.to !== "") params.set("end", S.log.to);
   if (S.log.region !== null) params.set("region", String(S.log.region));
+  const narrowed = S.log.people || S.log.categories.size || S.log.pinnedOnly || S.log.from !== "" || S.log.to !== "" || S.log.region !== null;
+  if (reset && narrowed) params.set("touched", "true");
   if (!reset) S.logMore = true;
   try {
     await guard(async () => {
@@ -1154,8 +1159,10 @@ async function loadLog(reset = false) {
       if (token !== S.logToken) return;
       S.log.events = [...S.log.events, ...page.events];
       S.log.total = page.total;
+      if (reset) S.log.touched = narrowed ? page.touched ?? {} : null; // regions the chosen events concern
       if (reset) S.eras = (await api(`/projects/${S.slug}/eras`)).eras;
       renderLogPanel();
+      if (reset) drawMap();
     });
   } finally {
     if (!reset) S.logMore = false;

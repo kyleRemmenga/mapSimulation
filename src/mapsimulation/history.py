@@ -79,32 +79,47 @@ def key_events(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:
 _REGION_LISTS = ("regions", "lost_regions", "regions_taken")  # payload lists of region numbers
 
 
-def touches_region(event: Event, region: int) -> bool:
-    """Does ``event`` concern ``region``?
+_REGION_REF = re.compile(r"\{region:(\d{1,9})\}")
 
-    True for an event placed there (founding, expansion, a disaster's epicentre), one whose
-    payload names it (hit, lost, ruined or conquered by a war, or the shore a voyage left
-    from), and any entry whose text refers to it as ``{region:<number>}``.
+
+def _numbers(value: object) -> set[int]:
+    if not isinstance(value, list):
+        return set()
+    items = cast("list[object]", value)
+    return {n for n in items if isinstance(n, int) and not isinstance(n, bool)}
+
+
+def event_regions(event: Event) -> set[int]:
+    """Every region ``event`` concerns.
+
+    The one it is placed in (founding, expansion, a disaster's epicentre), those its payload names
+    (hit, lost, ruined or conquered by a war, or the shore a voyage left from) and any its text
+    refers to as ``{region:<number>}``.
     """
-    if event.region == region:
-        return True
+    found: set[int] = set()
+    if event.region is not None:
+        found.add(event.region)
     payload = event.payload
     for key in _REGION_LISTS:
-        listed = payload.get(key)
-        if isinstance(listed, list) and region in listed:
-            return True
-    if payload.get("from_region") == region:
-        return True
+        found |= _numbers(payload.get(key))
+    origin = payload.get("from_region")
+    if isinstance(origin, int) and not isinstance(origin, bool):
+        found.add(origin)
     successors = payload.get("children")
     if isinstance(successors, list):
-        for entry in successors:
-            listed = entry.get("regions") if isinstance(entry, dict) else None
-            if isinstance(listed, list) and region in listed:
-                return True
+        for entry in cast("list[object]", successors):
+            if isinstance(entry, dict):
+                found |= _numbers(cast("dict[str, object]", entry).get("regions"))
     ruins = payload.get("ruins")
-    if isinstance(ruins, dict) and str(region) in ruins:
-        return True
-    return f"{{region:{region}}}" in event.text
+    if isinstance(ruins, dict):
+        found |= {int(k) for k in cast("dict[str, object]", ruins) if k.isdecimal()}
+    found |= {int(m) for m in _REGION_REF.findall(event.text)}
+    return found
+
+
+def touches_region(event: Event, region: int) -> bool:
+    """Does ``event`` concern ``region``? (See ``event_regions``.)"""
+    return region in event_regions(event)
 
 
 def homelands(events: tuple[Event, ...]) -> dict[str, int]:

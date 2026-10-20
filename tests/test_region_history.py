@@ -159,3 +159,21 @@ def test_a_peoples_history_can_be_narrowed_to_diplomacy(client: TestClient) -> N
         assert {e["kind"] for e in diplomatic} <= {"alliance", "treaty_broken", "trade"}
         seen += len(diplomatic)
     assert seen > 0
+
+
+def test_event_regions_collects_every_way_an_event_names_a_region() -> None:
+    from mapsimulation.history import event_regions
+    from mapsimulation.model import Event, EventKind
+
+    event = Event(
+        id="e1", time=1.0, kind=EventKind.WAR_ENDED, actors=("a", "b"), region=4,
+        text="Won {region:9} and lost {region:10}.",
+        payload={
+            "regions_taken": [1, 2, True, "x"], "lost_regions": [3], "from_region": 5,
+            "children": [{"regions": [6]}, "junk", {"regions": "no"}],
+            "ruins": {"7": 100.0, "bad": 1.0},
+        },
+    )  # fmt: skip
+    assert event_regions(event) == {1, 2, 3, 4, 5, 6, 7, 9, 10}
+    bare = Event(id="e2", time=0.0, kind=EventKind.NOTE, actors=(), text="Nothing here.")
+    assert event_regions(bare) == set()
