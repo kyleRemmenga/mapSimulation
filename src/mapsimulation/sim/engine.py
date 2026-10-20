@@ -797,6 +797,20 @@ class _Engine:
             return 1.0 + 2.0 * effect * -bond
         return 1.0
 
+    def _crusade(self, pid: str) -> float:
+        """Factor by which a rival creed next door raises ``pid``'s odds of going to war at all.
+
+        1 + ``faith_effect`` x the strongest rivalry among the peoples it can reach (1 for a
+        heresy, 0.5 for another creed; a shared faith or no faith adds nothing). Exactly 1.0
+        when the effect is off or no neighbour is a rival, and it takes no draw.
+        """
+        effect = self.ctx.params.faith_effect
+        if effect <= 0.0:
+            return 1.0
+        by_land, by_sea = self._contacts(pid)
+        rivalry = max((-self.state.bond(pid, o) for o in sorted(by_land | by_sea)), default=0.0)
+        return 1.0 + effect * max(0.0, rivalry)
+
     def _kin(self, a: str, b: str) -> float:
         """Factor (1 or more) by which kinship raises the odds of an alliance or a trade route.
 
@@ -1229,7 +1243,7 @@ class _Engine:
         ):
             return
 
-        war_odds = params.war_chance * _WAR_SCALE * people.belligerence
+        war_odds = params.war_chance * _WAR_SCALE * people.belligerence * self._crusade(pid)
         if (crowded or not free) and self.rng.random() < war_odds:
             self._maybe_declare_war(pid, time)
 
