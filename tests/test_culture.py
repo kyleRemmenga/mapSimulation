@@ -321,22 +321,22 @@ def test_every_living_people_has_a_culture_and_every_birth_gives_one_at_once() -
 
 
 def test_a_child_takes_its_parents_culture_or_drifts_from_exactly_that_one() -> None:
-    events = busy_run().events
-    parent_of = {
-        c: e.actors[0] for e in events if e.kind in (K.SPLIT, K.COLLAPSE) for c in e.actors[1:]
-    }
-    assert parent_of
-    current: dict[str, str] = {}
     checked = 0
-    for e in events:
-        if e.kind != K.CULTURE:
-            continue
-        pid, reason, found = e.actors[0], e.payload["reason"], body(e)
-        if pid in parent_of and reason in ("birth", "drift"):
-            inherited = current[parent_of[pid]]
-            assert (found["id"] if reason == "birth" else found["parent"]) == inherited
-            checked += 1
-        current[pid] = str(found["id"])
+    for seed in (7, 8, 9):  # one seed alone may hold only a few births
+        events = busy_run(seed).events
+        parent_of = {
+            c: e.actors[0] for e in events if e.kind in (K.SPLIT, K.COLLAPSE) for c in e.actors[1:]
+        }
+        current: dict[str, str] = {}
+        for e in events:
+            if e.kind != K.CULTURE:
+                continue
+            pid, reason, found = e.actors[0], e.payload["reason"], body(e)
+            if pid in parent_of and reason in ("birth", "drift"):
+                inherited = current[parent_of[pid]]
+                assert (found["id"] if reason == "birth" else found["parent"]) == inherited
+                checked += 1
+            current[pid] = str(found["id"])
     assert checked > 3
 
 
@@ -390,7 +390,7 @@ def test_rebels_drift_into_new_cultures_more_often_than_secessionists() -> None:
         for e in events:
             if (
                 e.kind == K.CULTURE
-                and e.actors[0] in by_child
+                and by_child.get(e.actors[0]) in total
                 and e.payload["reason"] in ("drift", "birth")
             ):
                 total[by_child[e.actors[0]]] += 1

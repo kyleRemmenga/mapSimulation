@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -1368,8 +1368,11 @@ function renderRegion() {
     choose,
     h("h2", {}, region.name),
     h("p", {}, `${region.dominant_terrain}${region.coastal ? ", coastal" : ""} · ${region.cells} cells · landmass ${region.landmass}`),
+    region.value > 1 ? h("p", { className: "muted" }, `Worth ${region.value.toFixed(2)}× an ordinary region${region.coastal ? " (fresh water)" : ""}.`) : null,
     h("p", {}, owner ? `Held by ${people.get(owner)?.name ?? owner} at ${formatYear(S.time)}.` : `Unclaimed at ${formatYear(S.time)}${ruinNote(region.id)}.`),
-    h("p", { className: "muted" }, `Borders: ${region.neighbors.map((n) => S.regions.regions[n].name).join(", ") || "none (an island)"}`),
+    h("p", { className: "muted" }, region.neighbors.length ? "Borders:" : "Borders: none (an island)"),
+    region.neighbors.length ? h("ul", { className: "muted" }, ...region.neighbors.map((n) =>
+      h("li", {}, `${S.regions.regions[n].name} (${borderWord(region.barriers?.[String(n)])})`))) : null,
     h("form", { onsubmit: (event) => { event.preventDefault(); renameRegion(region, nameInput.value.trim()); } },
       h("label", {}, "Name", nameInput),
       h("div", { className: "buttons left" },
@@ -1408,6 +1411,9 @@ const SIM_LABELS = {
   ruin_years: "Ruin recovery (years)", split_chance: "Chance an overextended people splits",
   cohesion_share: "Share of the map a middling people holds", collapse_share: "Share of the map where a realm may shatter",
   civil_war_share: "Share of its land that rebels take", max_peoples: "Most peoples alive (no splits above)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
+  land_value: "Worth of coasts, ore and good soil (0 = none)",
+  isolation_effect: "Chance a cut-off province secedes (0 = none)",
+  barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
 };
 
 function renderSettings() {
@@ -1426,7 +1432,10 @@ function renderSettings() {
         h("label", {}, "Seed", num("seed", c.seed, { min: 0 })),
         h("label", {}, "Region size (cells)", num("target_cells_per_region", c.target_cells_per_region, { min: 1 })),
       ),
-      h("p", { className: "muted" }, "Changing the seed or region size redraws the regions and discards existing history."),
+      h("label", {}, "Region layout", h("select", { name: "layout_version" },
+        h("option", { value: "1", selected: c.layout_version === 1 }, "Classic (even blobs)"),
+        h("option", { value: "2", selected: c.layout_version === 2 }, "Follows ridges and rivers"))),
+      h("p", { className: "muted" }, "Changing the seed, region size or layout redraws the regions and discards existing history."),
     ]),
     section("settings-sim", "How the world behaves", [
       h("p", { className: "muted" }, "Rates and limits for wars, alliances, trade, disasters, splits, kinship and faith."),
@@ -1487,7 +1496,8 @@ async function saveConfig(form) {
   const config = {
     ...c, name: String(form.get("name")).trim(), start_year: Number(form.get("start_year")),
     end_year: Number(form.get("end_year")), seed: Number(form.get("seed")),
-    target_cells_per_region: Number(form.get("target_cells_per_region")), sim,
+    target_cells_per_region: Number(form.get("target_cells_per_region")),
+    layout_version: Number(form.get("layout_version")), sim,
   };
   await guard(async () => {
     const summary = await withDiscardRetry((discard) =>

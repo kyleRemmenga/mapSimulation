@@ -27,7 +27,7 @@ import tempfile
 from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from PIL import Image
 from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
@@ -38,7 +38,7 @@ from mapsimulation.mapgrid import ALLOWED_FORMATS
 from mapsimulation.model import Event, People, ProjectConfig
 from mapsimulation.project import Project, ProjectError
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 PROJECT_FILE = "project.json"
 MAX_MAP_BYTES = 50 * 1024 * 1024
 MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -82,8 +82,31 @@ def _migrate_1_to_2(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+# Schema 3 added ``config.layout_version`` (how regions are drawn). Every earlier project keeps its
+# classic regions, so its stored region ids stay valid; new projects are made with natural ones.
+# The geography effects (land value, barriers, isolation) are switched off for it too, so
+# re-simulating an old project keeps the rules it was made under.
+_GEOGRAPHY_EFFECTS = ("land_value", "barrier_effect", "isolation_effect")
+
+
+def _migrate_2_to_3(data: dict[str, Any]) -> dict[str, Any]:
+    config: object = data.get("config")
+    if isinstance(config, dict):
+        typed = cast("dict[str, Any]", config)  # a parsed JSON object: str keys
+        typed.setdefault("layout_version", 1)
+        sim: object = typed.get("sim")
+        if isinstance(sim, dict):
+            typed_sim = cast("dict[str, Any]", sim)
+            for name in _GEOGRAPHY_EFFECTS:
+                typed_sim.setdefault(name, 0.0)
+    return data
+
+
 # version -> function upgrading a parsed document from that version to the next.
-_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_1_to_2}
+_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    1: _migrate_1_to_2,
+    2: _migrate_2_to_3,
+}
 
 
 @dataclass(frozen=True, config=ConfigDict(extra="forbid", strict=True))

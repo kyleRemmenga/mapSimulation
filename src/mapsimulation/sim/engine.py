@@ -159,6 +159,9 @@ _FAITH_OF_FAITHLESS = 0.3  # chance a people born of a faithless parent founds a
 _SPREAD = {"trade": 0.06, "alliance": 0.10, "conquest": 0.35}  # chance a faith is taken up
 _REFORM = {"usurpation": 0.15, "heir": 0.03}  # chance a new ruler leads a schism, by how they rose
 # Splitting (SimParams has the main knobs): fraction of a split's regions, who breaks away how.
+_DRIFT_ISOLATION = 0.45  # a province cut off from the realm drifts into a culture of its own
+_HERESY_ISOLATION = 0.25  # ...and follows a heresy of its parent's faith more often
+_ISOLATION_BARRIER = 0.5  # a border at least this hard (mountains, a river) cuts a realm in two
 _MIN_SPLIT_REGIONS = 3  # a people needs at least this many regions to fracture
 _SECESSION_SHARE = (0.15, 0.30)  # of its regions a seceding province takes
 _COLLAPSE_ODDS = 0.35  # chance an over-large realm shatters instead of losing one province
@@ -505,7 +508,13 @@ class _Engine:
         )
 
     def _inherit_culture(
-        self, child: str, inherited: str | None, time: float, *, civil_war: bool
+        self,
+        child: str,
+        inherited: str | None,
+        time: float,
+        *,
+        civil_war: bool,
+        isolated: bool = False,
     ) -> None:
         """A people born of a split takes its parent's culture, or drifts from it (lore stream).
 
@@ -514,7 +523,9 @@ class _Engine:
         """
         if inherited is None:
             self._new_culture(child, time, "founding")
-        elif self.frng.random() < (_DRIFT_CIVIL_WAR if civil_war else _DRIFT):
+        elif self.frng.random() < (
+            _DRIFT_CIVIL_WAR if civil_war else _DRIFT_ISOLATION if isolated else _DRIFT
+        ):
             self._new_culture(child, time, "drift", parent=inherited)
         else:
             self._join_culture(child, time, inherited, "birth")
@@ -681,7 +692,13 @@ class _Engine:
             self._new_faith(pid, time, "founding")
 
     def _inherit_faith(
-        self, child: str, inherited: str | None, time: float, *, civil_war: bool
+        self,
+        child: str,
+        inherited: str | None,
+        time: float,
+        *,
+        civil_war: bool,
+        isolated: bool = False,
     ) -> None:
         """A people born of a split follows its parent's faith, or a heresy of it (lore stream).
 
@@ -691,7 +708,9 @@ class _Engine:
         if inherited is None:
             if self.frng.random() < _FAITH_OF_FAITHLESS:
                 self._new_faith(child, time, "founding")
-        elif self.frng.random() < (_HERESY if civil_war else _HERESY_AT_BIRTH):
+        elif self.frng.random() < (
+            _HERESY if civil_war else _HERESY_ISOLATION if isolated else _HERESY_AT_BIRTH
+        ):
             self._new_faith(child, time, "heresy", parent=inherited)
         else:
             self._adopt_faith(child, time, inherited, "birth")
@@ -994,6 +1013,8 @@ class _Engine:
                     time,
                     civil_war=event.kind == EventKind.SPLIT
                     and event.payload.get("cause") == "civil_war",
+                    isolated=event.kind == EventKind.SPLIT
+                    and event.payload.get("cause") == "isolation",
                 )
                 self._inherit_faith(
                     child,
@@ -1001,6 +1022,8 @@ class _Engine:
                     time,
                     civil_war=event.kind == EventKind.SPLIT
                     and event.payload.get("cause") == "civil_war",
+                    isolated=event.kind == EventKind.SPLIT
+                    and event.payload.get("cause") == "isolation",
                 )
                 self._seat_of_power(child, time)
                 self._crown(child, time, "secession")
@@ -1142,11 +1165,15 @@ class _Engine:
         crowded = pressure >= params.expansion_threshold
         free = self._free_neighbors(pid, time)
 
-        if self._try_split(pid, time):
+        if self._try_split(pid, time) or self._try_isolation(pid, time):
             return
 
-        if free and crowded and self.rng.random() < 0.2 + 0.7 * people.ambition:
-            region = self.rng.choices(free, weights=[self.ctx.capacity[r] for r in free])[0]
+        eases = [self._route_ease(pid, r) for r in free] if free and crowded else []
+        way_in = max(eases, default=1.0)
+        if free and crowded and self.rng.random() < (0.2 + 0.7 * people.ambition) * way_in:
+            region = self.rng.choices(
+                free, weights=[self._appeal(r) * e for r, e in zip(free, eases, strict=True)]
+            )[0]
             self._emit(
                 time,
                 EventKind.EXPANSION,
@@ -1214,15 +1241,91 @@ class _Engine:
         )
         return self._split(pid, parent, owned, time, civil_war=civil_war)
 
+    def _holding_pieces(self, owned: list[int]) -> list[list[int]]:
+        """A people's holdings as land-connected pieces, joined only over passable borders.
+
+        Borders at least ``_ISOLATION_BARRIER`` hard (mountain walls, rivers) and sea links do not
+        join regions, so a realm split by them is several pieces. Each is sorted; the list is
+        ordered by its lowest region id.
+        """
+        held = set(owned)
+        seen: set[int] = set()
+        pieces: list[list[int]] = []
+        for start in owned:
+            if start in seen:
+                continue
+            piece = [start]
+            seen.add(start)
+            stack = [start]
+            while stack:
+                r = stack.pop()
+                for n in sorted(self.ctx.regions.neighbors[r] & held):
+                    if n not in seen and self.ctx.regions.barrier(r, n) < _ISOLATION_BARRIER:
+                        seen.add(n)
+                        piece.append(n)
+                        stack.append(n)
+            pieces.append(sorted(piece))
+        return pieces
+
+    def _try_isolation(self, pid: str, time: float) -> bool:
+        """A piece of the realm cut off from its core may secede peacefully.
+
+        The core is the piece holding the most capacity. The chance grows with the share of the
+        realm that is cut off and shrinks with cohesion; it is only drawn when a piece is cut
+        off, so an undivided realm (or ``isolation_effect`` 0) leaves the random stream alone.
+        """
+        params = self.ctx.params
+        if (
+            params.isolation_effect <= 0.0
+            or params.split_chance <= 0.0
+            or len(self.state.living()) >= params.max_peoples
+            or self._ever_born() + 1 > MAX_TOTAL_PEOPLES
+            or frozenset((pid,)) in self.pending["extinct"]
+        ):
+            return False
+        owned = sorted(self.state.regions_of.get(pid, ()))
+        if len(owned) < 2:
+            return False
+        pieces = self._holding_pieces(owned)
+        if len(pieces) < 2:
+            return False
+
+        def weight(piece: list[int]) -> tuple[float, int]:
+            return (sum(self.ctx.capacity[r] for r in piece), -piece[0])
+
+        core = max(pieces, key=weight)
+        cut_off = [p for p in pieces if p is not core]
+        total = sum(self.ctx.capacity[r] for r in owned)
+        if total <= 0.0:
+            return False
+        leaving = max(cut_off, key=weight)  # the largest cut-off piece is the one that secedes
+        away = weight(leaving)[0] / total
+        parent = self.state.person(pid)
+        rate = params.split_chance * params.isolation_effect * away * (1.0 - 0.5 * parent.cohesion)
+        if self.rng.random() >= min(1.0, rate):
+            return False
+        return self._split(pid, parent, owned, time, civil_war=False, cut_off=leaving)
+
     def _split(
-        self, pid: str, parent: People, owned: list[int], time: float, *, civil_war: bool
+        self,
+        pid: str,
+        parent: People,
+        owned: list[int],
+        time: float,
+        *,
+        civil_war: bool,
+        cut_off: list[int] | None = None,
     ) -> bool:
-        if civil_war:
-            low, high = (self.ctx.params.civil_war_share * f for f in (0.75, 1.25))
+        """A province breaks away: by secession, civil war, or (``cut_off`` given) isolation."""
+        if cut_off is not None:
+            regions = cut_off
         else:
-            low, high = _SECESSION_SHARE
-        wanted = max(1, min(len(owned) - 1, round(len(owned) * self.rng.uniform(low, high))))
-        regions = self._breakaway(owned, wanted)
+            if civil_war:
+                low, high = (self.ctx.params.civil_war_share * f for f in (0.75, 1.25))
+            else:
+                low, high = _SECESSION_SHARE
+            wanted = max(1, min(len(owned) - 1, round(len(owned) * self.rng.uniform(low, high))))
+            regions = self._breakaway(owned, wanted)
         share = self._capacity_share(regions, owned)
         floor = 2.0 * self.ctx.params.min_viable_population
         population = self.state.population_at(pid, time)
@@ -1230,7 +1333,12 @@ class _Engine:
             return False  # neither side would survive
         child = self._new_people(parent)
         name = lore.war_name(self.lrng, "secession", self.war_names) if civil_war else None
-        if civil_war:
+        if cut_off is not None:
+            text = (
+                f"Cut off from the rest of the {_p(pid)} realm, {_r(regions[0])} "
+                f"goes its own way as the {_p(child.id)}{_taking(regions[1:])}."
+            )
+        elif civil_war:
             text = (
                 f"Rebels rise against the {_p(pid)}: the {_p(child.id)} seize "
                 f"{_r(regions[0])} and the {name} begins{_taking(regions[1:])}."
@@ -1242,7 +1350,11 @@ class _Engine:
             )
         payload: dict[str, JsonValue] = {
             "child": _person_json(child),
-            "cause": "civil_war" if civil_war else "secession",
+            "cause": "isolation"
+            if cut_off is not None
+            else "civil_war"
+            if civil_war
+            else "secession",
             "regions": list(regions),
             "population_share": share,
         }
@@ -1259,8 +1371,9 @@ class _Engine:
             payload=payload,
         )
         self._schedule_action(child.id, time)
-        self._inherit_culture(child.id, inherited, time, civil_war=civil_war)
-        self._inherit_faith(child.id, inherited_faith, time, civil_war=civil_war)
+        isolated = cut_off is not None
+        self._inherit_culture(child.id, inherited, time, civil_war=civil_war, isolated=isolated)
+        self._inherit_faith(child.id, inherited_faith, time, civil_war=civil_war, isolated=isolated)
         self._seat_of_power(child.id, time)
         self._crown(child.id, time, "secession")
         if civil_war:
@@ -1478,7 +1591,7 @@ class _Engine:
         if self.rng.random() >= chance:
             return False
         options = sorted(targets)
-        target = self.rng.choices(options, weights=[self.ctx.capacity[r] for r in options])[0]
+        target = self.rng.choices(options, weights=[self._appeal(r) for r in options])[0]
         origin = targets[target]
         self._emit(
             time,
@@ -1519,6 +1632,60 @@ class _Engine:
                     if other is not None and other != pid:
                         found.add(other)
         return by_land, by_sea
+
+    def _ease(self, a: int, b: int) -> float:
+        """How easily one land border is crossed: 1 / (1 + ``barrier_effect`` x its barrier).
+
+        Exactly 1.0 when the effect is off or the regions do not touch by land: ships cross
+        water, not mountains, so a sea contact is deliberately unaffected by land barriers.
+        """
+        effect = self.ctx.params.barrier_effect
+        if effect <= 0.0:
+            return 1.0
+        return 1.0 / (1.0 + effect * self.ctx.regions.barrier(a, b))
+
+    def _route_ease(self, pid: str, region: int) -> float:
+        """The easiest way into ``region`` from the land ``pid`` holds (1.0 if only by sea)."""
+        if self.ctx.params.barrier_effect <= 0.0:
+            return 1.0
+        mine = self.state.regions_of.get(pid, ())
+        ways = [
+            self._ease(r, region) for r in sorted(mine) if region in self.ctx.regions.neighbors[r]
+        ]
+        return max(ways, default=1.0)
+
+    def _border_ease(self, pid: str, other: str) -> float:
+        """The easiest land crossing between two peoples (1.0 if none, or the effect is off)."""
+        if self.ctx.params.barrier_effect <= 0.0:
+            return 1.0
+        theirs = self.state.regions_of.get(other, ())
+        ways = [
+            self._ease(r, n)
+            for r in sorted(self.state.regions_of.get(pid, ()))
+            for n in sorted(self.ctx.regions.neighbors[r])
+            if n in theirs
+        ]
+        return max(ways, default=1.0)
+
+    def _appeal(self, region: int) -> float:
+        """How attractive a free region is to settle: its capacity, scaled by its value."""
+        return self.ctx.capacity[region] * self.ctx.value[region]
+
+    def _prize(self, pid: str, rival: str) -> float:
+        """How much the land ``rival`` holds within ``pid``'s reach is worth fighting for.
+
+        The mean value of those regions: exactly 1.0 when ``land_value`` is 0 (all regions equal).
+        """
+        if self.ctx.params.land_value <= 0.0:
+            return 1.0
+        mine = self.state.regions_of.get(pid, ())
+        reach: set[int] = set()
+        for r in sorted(mine):
+            reach |= self.ctx.reach[r]
+        theirs = [r for r in sorted(self.state.regions_of.get(rival, ())) if r in reach]
+        if not theirs:
+            return 1.0
+        return sum(self.ctx.value[r] for r in theirs) / len(theirs)
 
     def _rival_peoples(self, pid: str, time: float) -> dict[str, bool]:
         """Peoples ``pid`` could attack now, mapped to whether contact is by sea only."""
@@ -1571,6 +1738,7 @@ class _Engine:
                 (3.0 if fights_a_neighbour else 1.0)
                 * self._kin(pid, other)
                 * self._amity(pid, other)
+                * self._border_ease(pid, other)
             )
         if not options:
             return False
@@ -1623,6 +1791,7 @@ class _Engine:
                 (2.0 if key in self.state.alliances else 1.0)
                 * self._kin(pid, other)
                 * self._amity(pid, other)
+                * self._border_ease(pid, other)
             )
         if not options:
             return False
@@ -1724,6 +1893,8 @@ class _Engine:
                 * (_SEA_WAR_WEIGHT if rivals[rival] else 1.0)
                 / self._kin(pid, rival)
                 * self._zeal(pid, rival)
+                * self._prize(pid, rival)
+                * self._border_ease(pid, rival)
             )
         target = self.rng.choices(candidates, weights=weights)[0]
         naval = rivals[target]
@@ -1887,8 +2058,14 @@ class _Engine:
         border = [r for r in owned if neighbors[r] & held]
         queued = set(border)
         taken: list[int] = []
+        rich = self.ctx.params.land_value > 0.0
         while len(taken) < count and border:
-            i = self.rng.randrange(len(border))
+            if rich:  # richer border land is seized first (value 1 everywhere would be uniform)
+                i = self.rng.choices(
+                    range(len(border)), weights=[self.ctx.value[r] for r in border]
+                )[0]
+            else:
+                i = self.rng.randrange(len(border))
             border[i], border[-1] = border[-1], border[i]
             pick = border.pop()
             queued.discard(pick)

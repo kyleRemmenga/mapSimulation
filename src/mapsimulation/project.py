@@ -138,6 +138,7 @@ class Project:
             self.terrain_grid(),
             seed=self.config.seed,
             target_cells_per_region=self.config.target_cells_per_region,
+            layout=self.config.layout_version,
         )
 
     # ---- layout safety --------------------------------------------------------------------
@@ -375,6 +376,7 @@ def _layout_inputs_differ(a: Project, b: Project) -> bool:
             p.map_bytes,
             c.seed,
             c.target_cells_per_region,
+            c.layout_version,
             c.max_dimension,
             c.terrain_overrides,
         )

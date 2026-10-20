@@ -243,7 +243,7 @@ def _duplicate_first_event(d: dict[str, Any]) -> None:
 
 
 BAD_DOCS: list[tuple[Mutator, str]] = [
-    (_set(schema_version=3), "newer version"),
+    (_set(schema_version=4), "newer version"),
     (_set(schema_version=0), "unsupported"),
     (_set(schema_version=True), "schema_version"),
     (_drop("schema_version"), "schema_version"),
@@ -505,3 +505,30 @@ def test_malformed_peoples_in_an_old_file_fail_cleanly(tmp_path: Path, peoples: 
     write_doc(tmp_path, doc)
     with pytest.raises(ProjectError):
         load_project(tmp_path)
+
+
+def test_a_version_2_project_keeps_the_classic_region_layout(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 2
+    doc["config"].pop("layout_version", None)
+    write_doc(tmp_path, doc)
+
+    loaded = load_project(tmp_path)
+
+    assert loaded.config.layout_version == 1  # saved region ids must keep meaning the same cells
+    save_project(loaded, tmp_path)
+    assert read_doc(tmp_path)["schema_version"] == storage.SCHEMA_VERSION
+
+
+def test_a_version_2_project_keeps_the_rules_it_was_made_under(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 2
+    for name in ("land_value", "barrier_effect", "isolation_effect"):
+        doc["config"]["sim"].pop(name, None)
+    write_doc(tmp_path, doc)
+
+    sim = load_project(tmp_path).config.sim
+
+    assert (sim.land_value, sim.barrier_effect, sim.isolation_effect) == (0.0, 0.0, 0.0)

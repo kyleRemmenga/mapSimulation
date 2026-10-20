@@ -7,6 +7,7 @@ import {
   TRAIT_KEYS,
   applyStamp,
   borderMasks,
+  borderWord,
   correctionCount,
   cellAt,
   debounce,
@@ -393,4 +394,14 @@ test("panStep moves a tenth of the frame for arrow keys and nothing for others",
   assert.deepEqual(panStep("ArrowUp", 800, 600), { dx: 0, dy: -60 });
   assert.deepEqual(panStep("ArrowRight", 10, 10), { dx: 8, dy: 0 }); // a minimum step
   assert.equal(panStep("a", 800, 600), null);
+});
+
+test("borderWord describes a barrier strength and tolerates junk", () => {
+  assert.equal(borderWord(0), "open");
+  assert.equal(borderWord(0.3), "rough going");
+  assert.equal(borderWord(0.5), "over hills");
+  assert.equal(borderWord(0.6), "over a river");
+  assert.equal(borderWord(0.7), "over hills");
+  assert.equal(borderWord(1), "across mountains");
+  for (const junk of [undefined, null, NaN, "x", -1]) assert.equal(borderWord(junk), "open");
 });

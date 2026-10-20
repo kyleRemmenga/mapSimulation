@@ -36,9 +36,9 @@ war_ended  actors=(aggressor, defender), payload: outcome ("attacker_victory",
            stalemate), regions_taken [region ids], casualties {people: fraction}
 extinction actors=(people,); its remaining regions become unowned
 split      actors=(parent, child), payload: child (a full People, origin "split"; its id must be
-           the second actor), cause ("secession" or "civil_war"), regions [parent's regions that
-           pass to the child; the parent keeps at least one], population_share (0, 1) of the
-           parent's current population that goes with them. A civil war also opens a war with
+           the second actor), cause ("secession", "civil_war" or "isolation"), regions [parent's
+           regions that pass to the child; the parent keeps at least one], population_share (0, 1)
+           of the parent's current population that goes with them. A civil war also opens a war with
            the child as aggressor, which ends through the usual war_ended event.
 collapse   actors=(parent, child, child, ...) (two or more children), payload.children: a list
            (same order as the actors) of {child (a People), regions, population_share}; regions
@@ -98,8 +98,13 @@ from mapsimulation.lore import (
 )
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
-from mapsimulation.regions import RegionMap
+from mapsimulation.regions import Region, RegionMap
 from mapsimulation.sea import compute_sea_links
+
+# How much each resource adds to a region's value at ``land_value`` 1 (see ``region_value``).
+_WATER_RICHNESS = 0.5
+_ORE_RICHNESS = 1.0
+_GRAIN_RICHNESS = 0.5
 
 # People supported per map cell, relative to plains.
 TERRAIN_DENSITY: dict[Terrain, float] = {
@@ -122,7 +127,7 @@ DISASTER_TYPES = (
 )  # fmt: skip
 _FIGURE_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 OUTCOMES = ("attacker_victory", "defender_victory", "stalemate")
-SPLIT_CAUSES = ("secession", "civil_war")
+SPLIT_CAUSES = ("secession", "civil_war", "isolation")
 MAX_TOTAL_PEOPLES = 1_000  # peoples one history may hold (the DM's plus those born in it)
 
 
@@ -132,6 +137,21 @@ class InvalidEventError(ValueError):
 
 def pair_key(a: str, b: str) -> frozenset[str]:
     return frozenset((a, b))
+
+
+def region_value(region: Region, land_value: float) -> float:
+    """1 + ``land_value`` x richness: a coast (water), mountains (ore) and plains (grain).
+
+    Exactly 1.0 when ``land_value`` is 0, so the effect can be switched off without a trace.
+    """
+    if land_value <= 0.0 or region.cell_count == 0:
+        return 1.0
+    ore = (region.count(Terrain.MOUNTAIN) + region.count(Terrain.SNOW)) / region.cell_count
+    grain = region.count(Terrain.PLAINS) / region.cell_count
+    water = 1.0 if region.coastal else 0.0
+    return 1.0 + land_value * (
+        _WATER_RICHNESS * water + _ORE_RICHNESS * ore + _GRAIN_RICHNESS * grain
+    )
 
 
 @dataclass(frozen=True)
@@ -144,6 +164,7 @@ class SimContext:
     capacity: tuple[float, ...] = field(init=False)
     sea: tuple[frozenset[int], ...] = field(init=False)  # boat-reachable regions per region
     reach: tuple[frozenset[int], ...] = field(init=False)  # land neighbours plus sea links
+    value: tuple[float, ...] = field(init=False)  # how much each region is worth wanting (>= 1)
 
     def __post_init__(self) -> None:
         caps = tuple(
@@ -152,6 +173,11 @@ class SimContext:
             for r in self.regions.regions
         )
         object.__setattr__(self, "capacity", caps)
+        object.__setattr__(
+            self,
+            "value",
+            tuple(region_value(r, self.params.land_value) for r in self.regions.regions),
+        )
         sea = compute_sea_links(self.regions, self.params.sea_range)
         object.__setattr__(self, "sea", sea)
         reach = tuple(n | s for n, s in zip(self.regions.neighbors, sea, strict=True))

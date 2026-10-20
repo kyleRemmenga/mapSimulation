@@ -397,6 +397,17 @@ export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 8;
 const ZOOM_FACTOR = 1.25;
 
+/** A border's character in words, from its barrier strength (0 open .. 1 a wall; junk reads as open). */
+export function borderWord(barrier) {
+  const b = Number(barrier);
+  if (!Number.isFinite(b) || b < 0.15) return "open";
+  if (b < 0.45) return "rough going";
+  if (b < 0.58) return "over hills";
+  if (b < 0.62) return "over a river"; // a river crossing is exactly 0.6 (RIVER_BARRIER)
+  if (b < 0.8) return "over hills";
+  return "across mountains";
+}
+
 /** `zoom` kept within [`ZOOM_MIN`, `ZOOM_MAX`]; anything that is not a finite number gives the minimum. */
 export function clampZoom(zoom) {
   const value = Number(zoom);

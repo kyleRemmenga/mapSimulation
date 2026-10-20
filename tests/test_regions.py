@@ -55,7 +55,7 @@ def brute_force_adjacency(labels: NDArray[np.int32]) -> set[tuple[int, int]]:
     return pairs
 
 
-def check_invariants(grid: TerrainGrid, rm: RegionMap) -> None:
+def check_invariants(grid: TerrainGrid, rm: RegionMap, *, crossings: bool = False) -> None:
     land = grid.cells != int(W)
     assert np.array_equal(rm.labels >= 0, land)
     assert sum(r.cell_count for r in rm.regions) == int(land.sum())
@@ -67,7 +67,13 @@ def check_invariants(grid: TerrainGrid, rm: RegionMap) -> None:
         assert is_connected(rm.labels, r.id)
         assert r.id not in rm.neighbors_of(r.id)
     edges = {(a, b) for a, ns in enumerate(rm.neighbors) for b in ns}
-    assert edges == brute_force_adjacency(rm.labels)
+    touching = brute_force_adjacency(rm.labels)
+    if crossings:  # the natural layout also joins regions facing each other across a river
+        assert touching <= edges
+        assert all(rm.regions[a].landmass == rm.regions[b].landmass for a, b in edges - touching)
+        assert all((b, a) in edges for a, b in edges)
+    else:
+        assert edges == touching
 
 
 def test_all_water_has_no_regions() -> None:
@@ -258,3 +264,117 @@ def test_region_count_is_capped() -> None:
     with pytest.raises(ValueError, match="would create"):
         build_regions(grid, seed=0, target_cells_per_region=1)
     assert MAX_REGIONS == 20_000
+
+
+# --- layouts and border strength -------------------------------------------------------------
+
+# Classic region layout is what every saved project relies on; these pin it byte-for-byte.
+CLASSIC_FINGERPRINTS = {
+    ("continent", 1): "c200609fce8e1f4d",
+    ("continent", 2): "0f997c5888df6a91",
+    ("islands", 1): "ab0e1a7a32c52b12",
+    ("islands", 2): "145566b2b67851c3",
+    ("mountainous", 1): "a5165a6bbf981129",
+    ("mountainous", 2): "fc958aadd13ea36f",
+    ("river_valley", 1): "edcc37f40dd2ccc4",
+    ("river_valley", 2): "074c9cc518bd3ca0",
+}
+
+
+@pytest.mark.parametrize(("template", "seed"), sorted(CLASSIC_FINGERPRINTS))
+def test_classic_layout_is_pinned(template: str, seed: int) -> None:
+    from mapsimulation.mapgen import Template, generate_terrain
+
+    grid = generate_terrain(Template(template), 80, 56, seed)
+    rm = build_regions(grid, seed=seed, target_cells_per_region=40)
+    assert rm.fingerprint() == CLASSIC_FINGERPRINTS[(template, seed)]
+
+
+def test_unknown_layout_is_rejected() -> None:
+    with pytest.raises(ValueError, match="layout"):
+        build_regions(block(10, 10), seed=0, layout=99)
+
+
+def ridge_grid(ridge_x: int) -> TerrainGrid:
+    cells = np.full((20, 60), int(P), dtype=np.uint8)
+    cells[:, ridge_x : ridge_x + 2] = int(M)
+    return TerrainGrid(cells)
+
+
+def ridge_borders(layout: int) -> tuple[int, int]:
+    on = total = 0
+    for ridge_x in (20, 24, 28, 33):
+        for seed in range(6):
+            rm = build_regions(
+                ridge_grid(ridge_x), seed=seed, target_cells_per_region=300, layout=layout
+            )
+            row = rm.labels[10]
+            changes = [x for x in range(59) if row[x] != row[x + 1]]
+            total += len(changes)
+            on += sum(1 for x in changes if ridge_x - 1 <= x <= ridge_x + 2)
+    return on, total
+
+
+def test_natural_layout_puts_borders_on_ridges() -> None:
+    classic_on, _ = ridge_borders(1)
+    natural_on, total = ridge_borders(2)
+    assert natural_on >= classic_on + 8
+    assert natural_on * 3 >= total  # a third of all borders sit on the ridge
+
+
+def test_natural_layout_is_deterministic_and_covers_land() -> None:
+    grid = ridge_grid(24)
+    a = build_regions(grid, seed=3, target_cells_per_region=100, layout=2)
+    b = build_regions(grid, seed=3, target_cells_per_region=100, layout=2)
+    assert a.fingerprint() == b.fingerprint()
+    assert a.barriers == b.barriers
+    check_invariants(grid, a, crossings=True)
+
+
+def test_barrier_across_mountain_wall_is_strong_and_open_plain_is_free() -> None:
+    cells = np.full((6, 6), int(P), dtype=np.uint8)
+    cells[:, 2:4] = int(M)
+    labels = np.zeros((6, 6), dtype=np.int32)
+    labels[:, 3:] = 1
+    strength = regions_module._border_strengths(cells, labels, 2)  # pyright: ignore[reportPrivateUsage]
+    assert strength[(0, 1)] == pytest.approx(1.0)
+    flat = regions_module._border_strengths(  # pyright: ignore[reportPrivateUsage]
+        np.full((6, 6), int(P), dtype=np.uint8), labels, 2
+    )
+    assert flat[(0, 1)] == 0.0
+
+
+def test_barrier_lookup_is_symmetric_and_defaults_open() -> None:
+    rm = build_regions(ridge_grid(24), seed=1, target_cells_per_region=100, layout=2)
+    for (a, b), value in rm.barriers.items():
+        assert a < b
+        assert b in rm.neighbors[a]
+        assert 0.0 <= value <= 1.0
+        assert rm.barrier(a, b) == rm.barrier(b, a) == value
+    assert rm.barrier(0, 0) == 0.0
+
+
+def test_river_crossing_makes_neighbours_with_a_river_barrier() -> None:
+    cells = np.full((8, 20), int(P), dtype=np.uint8)
+    cells[:7, 9] = int(W)  # a one-cell river with a ford at the bottom: one landmass
+    crossings = rivers = 0
+    for seed in range(8):
+        rm = build_regions(TerrainGrid(cells), seed=seed, target_cells_per_region=40, layout=2)
+        for y in range(7):
+            a, b = int(rm.labels[y, 8]), int(rm.labels[y, 10])
+            if a != b:
+                crossings += 1
+                assert b in rm.neighbors[a]
+                rivers += rm.barrier(a, b) == regions_module.RIVER_BARRIER
+    assert crossings > 0
+    assert rivers > 0  # a pair that only the river joins is marked as a crossing
+
+
+@pytest.mark.parametrize("template", ["continent", "islands", "mountainous", "river_valley"])
+def test_natural_layout_keeps_region_sizes_balanced(template: str) -> None:
+    from mapsimulation.mapgen import Template, generate_terrain
+
+    grid = generate_terrain(Template(template), 128, 128, 2)
+    rm = build_regions(grid, seed=2, target_cells_per_region=60, layout=2)
+    check_invariants(grid, rm, crossings=True)
+    assert max(r.cell_count for r in rm.regions) <= 4 * 60

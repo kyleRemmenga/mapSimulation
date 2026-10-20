@@ -81,9 +81,17 @@ from mapsimulation.model import (
     TerrainOverride,
 )
 from mapsimulation.project import EventNotFoundError, Project, ProjectError, short_error
+from mapsimulation.regions import LAYOUT_NATURAL
 from mapsimulation.relations import Relation, relations
 from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
-from mapsimulation.sim.state import InvalidEventError, Place, SimContext, WorldState, replay
+from mapsimulation.sim.state import (
+    InvalidEventError,
+    Place,
+    SimContext,
+    WorldState,
+    region_value,
+    replay,
+)
 from mapsimulation.stamps import MAX_POINTS, MAX_SIZE, MIN_SIZE, StampError, StampKind, stamp_cells
 from mapsimulation.storage import MAX_MAP_BYTES
 from mapsimulation.traits import temperament
@@ -512,6 +520,9 @@ def create_app(
             "target_cells_per_region": target_cells_per_region,
         }
         config = parse(ProjectConfig, fields)  # (validates the seed etc. before any real work)
+        config = replace(
+            config, layout_version=LAYOUT_NATURAL
+        )  # (new projects get natural regions)
         if map is not None:
             data = map.file.read(MAX_MAP_BYTES + 1)
             if len(data) > MAX_MAP_BYTES:
@@ -609,7 +620,11 @@ def create_app(
                     "centroid": list(r.centroid),
                     "dominant_terrain": r.dominant_terrain.name.lower(),
                     "coastal": r.coastal,
+                    "value": region_value(r, project.config.sim.land_value),
                     "neighbors": sorted(regions.neighbors[r.id]),
+                    "barriers": {
+                        str(n): regions.barrier(r.id, n) for n in sorted(regions.neighbors[r.id])
+                    },
                 }
                 for r in regions.regions
             ],

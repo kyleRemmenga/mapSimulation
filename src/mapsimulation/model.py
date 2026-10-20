@@ -332,6 +332,21 @@ class SimParams:
     # of different faiths (bitterest between a faith and the heresy that split from it) do the
     # opposite. Like culture_affinity, a modifier on existing odds, never an extra draw; 0 = off.
     faith_effect: _Fraction = 0.3
+    # Land value: fresh water (a coast), ore (mountains) and fertile plains make a region worth more
+    # to settle and fight over. A modifier on existing odds (every region is worth exactly 1 at 0),
+    # never an extra draw; 0 = off. Population capacity is unaffected.
+    land_value: _Fraction = 0.3
+    # Travel cost: a border across mountains, hills or a river is harder to cross, so peoples settle
+    # past it, fight over it and trade across it less often (a weight of 1 / (1 + effect x barrier)
+    # on existing odds, never an extra draw); 0 = off. Sea links are unaffected. Expansion feels it
+    # twice: its chance scales with the easiest way in, then each region's weight with its own.
+    barrier_effect: _Fraction = 0.5
+    # Isolation: a people holding land cut off from its core (behind a mountain wall or river,
+    # across the sea, or beyond a gap another people holds) may see that piece secede peacefully,
+    # however modest its realm. A chance per decision scaled by how much of the realm is cut off;
+    # 0 = off, and no draw is taken unless a piece is cut off. It reads border strength directly,
+    # so it works even with barrier_effect at 0.
+    isolation_effect: _Fraction = 0.15
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)
@@ -354,6 +369,9 @@ class ProjectConfig:
     seed: Annotated[int, Field(ge=0, lt=2**63)] = 0
     max_dimension: Annotated[int, Field(ge=1, le=MAX_DIMENSION_LIMIT)] = DEFAULT_MAX_DIMENSION
     target_cells_per_region: Annotated[int, Field(ge=1, le=10**6)] = DEFAULT_TARGET_CELLS
+    # How regions are drawn: 1 "classic" (every project made before layouts existed keeps it) or
+    # 2 "natural" (borders follow ridges and rivers). Changing it redraws the regions.
+    layout_version: Annotated[int, Field(ge=1, le=2)] = 1
     start_year: Year = 0.0
     end_year: Year = 1000.0
     sim: SimParams = Field(default_factory=SimParams)
