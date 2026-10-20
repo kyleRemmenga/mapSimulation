@@ -1,9 +1,9 @@
 # Project status
 
 Last updated: 2026-10-19. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
-Layers menu and map zoom). PR #11 (`feature/geography`, phases 1-4: border strength, a versioned natural region layout
-for new projects, land value and travel cost, isolation splits) is open. `feature/todo-batch` is stacked on it (10
-commits of small TODO items, below) and is committed but has no PR yet.
+Layers menu and map zoom). PRs #11 (`feature/geography`: border strength, a versioned natural region layout for new projects, land value and
+travel cost, isolation splits) and #12 (`feature/todo-batch`, stacked on it) are open. `feature/lore-rules` is stacked on
+#12 (7 commits, below) and is committed but has no PR yet.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -83,8 +83,8 @@ usage is in `README.md`.
   fortress, holy_site, monument, battlefield; fall causes war, disaster, abandonment). `event.region` carries the
   region, so region history and the layout guard pick places up; at most 12 per region. Reducer state
   `WorldState.places` (a `Place` record: founder, founded, fell, fell_cause; `places_in`, `standing_in`). The holder is
-  derived (owner of the region now) and places survive their owner's extinction. Lore only: no rule reads places, all
-  draws are on the lore stream (`lrng`), `DECISIONS` is unchanged, `GOLDEN` re-pinned. Engine hooks: a capital in each
+  derived (owner of the region now) and places survive their owner's extinction. Originally lore only; since `feature/lore-rules` places raise capacity (see below).
+  Names are drawn on `lrng`, `GOLDEN` re-pinned. Engine hooks: a capital in each
   starting people's homeland (and for a forced founding); a seat of power for a people born of a split that holds no
   settlement; 12% of newly settled regions become a named settlement (port if coastal and sea-linked, fortress if
   mountain-dominant, else city; every sea settlement is a port); battlefields at decisive wars' battle regions;
@@ -156,10 +156,29 @@ usage is in `README.md`.
   and `region` parameters); `_Engine._may_split` is the one guard shared by `_try_split` and `_try_isolation` (no history
   changes); CI has a separate `e2e` job running `scripts/e2e.sh` with Playwright installed in the workflow; the
   water-invariant test now imports `check_history` at module level.
+- Lore feeds the rules (`feature/lore-rules`, committed, 7 commits; each re-pinned `GOLDEN`, `DECISIONS` unchanged):
+  - Sea crossings count as a moderate barrier (`engine._SEA_BARRIER` 0.5) in alliance and trade partner weights, so a
+    walled-off neighbour is no worse than a stranger across the water.
+  - Capital moves: a people that loses its capital raises a new one in its richest held region (`_reseat`, no draw; place
+    event `payload.reason == "relocation"`, `payload.replaces` = the old id).
+  - Places are no longer pure lore: `SimParams.place_effect` (default 0.2; 0 = off) raises a region's capacity while a
+    place stands (`state.PLACE_WEIGHT`: capital 1.0, port 0.6, city 0.5, holy site 0.25, monument 0.2, fortress 0.1,
+    battlefield 0; `WorldState.place_boost`). Whether a place exists (settlement, holy site, monument, sack) is now rolled on
+    the fate stream `frng` (names stay on `lrng`). Reported balance, 12 worlds x 1000 years, effect 0 -> 0.2: 4 peoples
+    wars/century 1.65 -> 1.84, extinct share 0.18 -> 0.15; 8 peoples 3.2 -> 3.54, 0.29 -> 0.29 (from `docs/TODO.md`; not re-run by me).
+  - `faith_effect` also raises a people's odds of war when a rival creed is within reach (`engine._crusade`, no draw).
+    Reported, effect 0 -> 0.3: 4 peoples wars/century 1.77 -> 1.86, extinct 0.14 -> 0.12; 8 peoples 3.58 -> 3.75, 0.32 -> 0.29.
+  - Isolation's core is the piece holding the capital (the richest if none or several).
+  - Named treaties: every war ends under a named truce or peace, stored as `treaty` in the `war_ended` payload
+    (`lore.treaty_name`, `lrng`); shown in the log, Details wars and export.
+  - Eras: `lore.eras_of` folds named ages (a meteor, collapse, extinction or a war taking 3+ regions; at least 100 years
+    apart, at most 12) with legends; `GET .../eras`, an Ages section in the History tab and in the export. Derived.
+  - DM renaming: `edit.rename_lore`, `POST .../rename`, "Rename..." buttons on the Details page.
+  - Migration: storage schema 4 (`_migrate_3_to_4`) sets `place_effect` to 0 on saved projects, so their recorded populations replay as written. `NO_LORE_RULES` also sets `place_effect=0`.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1196 tests collected; runs in the pre-commit hook, ~150 s).
-- Last recorded run (the geography branch, phases 1-4; not re-run for `feature/todo-batch` by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
+- `./scripts/check.sh` (format, ruff, pyright strict, 1223 tests collected; runs in the pre-commit hook, ~150 s).
+- Last recorded run (the geography branch, phases 1-4; not re-run for later branches by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
   was confirmed to fail when its feature was broken.
@@ -180,7 +199,6 @@ usage is in `README.md`.
 1. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
    (regenerated children get new names and ids); the warning now says so.
 2. Relationship view ideas: a graph drawing, and showing relations on the map.
-   Lore ideas: eras and legends.
 3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later

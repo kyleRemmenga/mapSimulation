@@ -193,6 +193,8 @@ test("describeWar tells the story of one war from either side", () => {
   assert.equal(won.title, "War of Tests");
   assert.equal(won.status, "won");
   assert.deepEqual(won.lines, ["Declared war on B", "To avenge an earlier defeat", "Year 10 to Year 14", "Victory, taking 2 regions", "The Battle of X (Hills 7) decided it"]);
+  const sealed = describeWar({ ...war, treaty: "the Peace of the Red Ford" }, "a", name);
+  assert.ok(sealed.lines.includes("Sealed by The Peace of the Red Ford"));
   const attacked = describeWar({ ...war, aggressor: "b" }, "a", name);
   assert.equal(attacked.status, "won"); // a is still the winner
   assert.equal(attacked.lines[0], "B declared war");

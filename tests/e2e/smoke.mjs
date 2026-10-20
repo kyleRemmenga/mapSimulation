@@ -100,6 +100,14 @@ await page.click('#edit-dialog button[type="submit"]');
 await page.waitForFunction(() => [...document.querySelectorAll("#panel-log .event")].some((e) => e.textContent.includes("bards still sing")));
 assert.equal(await page.locator("#panel-log .event").count(), before);
 
+// the named ages show above the log when the history has more than the dawn
+const ageCount = await page.evaluate(async () => {
+  const projects = await (await fetch("/api/projects")).json();
+  const slug = (projects.projects ?? projects)[0].slug;
+  return (await (await fetch(`/api/projects/${slug}/eras`)).json()).eras.length;
+});
+assert.equal(await page.locator('#panel-log [data-fold="log-ages"]').count(), ageCount > 1 ? 1 : 0, "the Ages section follows the eras");
+
 // the events the DM wrote or pinned are set apart, and can be listed on their own
 await page.click('#panel-log .chip:has-text("Pinned only")');
 await page.waitForFunction(() => document.querySelectorAll("#panel-log .event").length > 0
@@ -187,6 +195,17 @@ await page.click("#panel-details [data-fold='details-relations'] > summary"); //
 const detailsText = await page.locator("#panel-details").innerText();
 assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Places") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
 await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
+
+// rename a culture from its Details section: the new name shows there and in the log text
+const cultureRename = page.locator('[data-fold="details-culture"] button:has-text("Rename")');
+assert.ok(await cultureRename.count() > 0, "a people's culture can be renamed");
+{
+  await openFold(page, "details-culture");
+  page.once("dialog", (dialog) => dialog.accept("Renamed Folk"));
+  await cultureRename.first().click();
+  await page.waitForSelector(".toast:has-text('Renamed everywhere')");
+  await page.waitForFunction(() => document.querySelector('[data-fold="details-culture"]')?.innerText.includes("Renamed Folk"));
+}
 
 // edit a people (rename) from the Peoples tab
 await page.click("#tab-peoples");

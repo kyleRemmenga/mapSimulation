@@ -41,6 +41,7 @@ from typing import Any, Literal, cast
 
 from pydantic import TypeAdapter, ValidationError
 
+from mapsimulation.lore import MAX_NAME
 from mapsimulation.model import Event, EventKind, People, children_of
 from mapsimulation.project import EventNotFoundError, Project, ProjectError
 from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
@@ -141,6 +142,98 @@ def edit_born_people(project: Project, updated: People) -> EditResult:
         return edit_event(project, event.id, {"payload": payload}, mode="record")
     msg = f"unknown people {updated.id!r}"
     raise ProjectError(msg)
+
+
+RENAMEABLE = ("war", "faith", "culture", "place")  # what rename_lore can rename
+
+
+def rename_lore(project: Project, kind: str, ident: str, name: str) -> EditResult:
+    """Give a war, faith, culture or place a new name everywhere the record uses it.
+
+    ``ident`` is the thing's id (a war is known by its current name). The name is rewritten in
+    the payloads that define or repeat it and in the text of every event that mentions it, as a
+    record edit that changes no fact. Faiths, cultures and places are lore events, so the events
+    that define them are pinned (a re-simulation keeps the name); a war's events carry decisions,
+    so they are not, and a re-simulation from before the war draws it a fresh name.
+    """
+    if kind not in RENAMEABLE:
+        msg = f"only these can be renamed: {list(RENAMEABLE)}"
+        raise ProjectError(msg)
+    new = " ".join(name.split())
+    if not new or len(new) > MAX_NAME or any(c in new for c in "{}") or not new.isprintable():
+        msg = f"a name must be 1 to {MAX_NAME} printable characters without braces"
+        raise ProjectError(msg)
+    key = {"faith": "faith", "culture": "culture", "place": "place"}.get(kind)
+
+    def named(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+        """The nested {id, name} dict this payload holds for the thing, if any."""
+        found = payload.get(key) if key else None
+        if isinstance(found, dict):
+            entry = cast("dict[str, Any]", found)
+            if entry.get("id") == ident:
+                return entry
+        return None
+
+    old: str | None = ident if kind == "war" else None
+    taken: set[str] = set()
+    for event in project.events:
+        if kind == "war":
+            current = event.payload.get("war_name")
+            if isinstance(current, str):
+                taken.add(current)
+            continue
+        for k in ("faith", "culture", "place"):
+            if k != key:
+                continue
+            nested = event.payload.get(k)
+            if isinstance(nested, dict):
+                entry = cast("dict[str, Any]", nested)
+                label = entry.get("name")
+                if isinstance(label, str):
+                    taken.add(label)
+                    if entry.get("id") == ident and old is None:
+                        old = label
+    if old is None or (kind == "war" and ident not in taken):
+        msg = f"there is no such {kind} in this history"
+        raise ProjectError(msg)
+    if new == old:
+        return EditResult(project, ())
+    if new in taken:
+        msg = f"another {kind} already has that name"
+        raise ProjectError(msg)
+
+    # only whole names are replaced (not the same letters inside a longer word or name)
+    whole = re.compile(rf"(?<!\w){re.escape(old)}(?!\w)")
+    events: list[Event] = []
+    for event in project.ordered_events():
+        payload: dict[str, Any] = json.loads(json.dumps(event.payload))
+        changed = False
+        if kind == "war":
+            if payload.get("war_name") == old:
+                payload["war_name"] = new
+                changed = True
+        else:
+            nested = named(payload)
+            if nested is not None:
+                nested["name"] = new
+                changed = True
+        text = whole.sub(lambda _: new, event.text)
+        if not changed and text == event.text:
+            events.append(event)
+            continue
+        pinned = event.pinned or (changed and event.kind in _LORE_KINDS)
+        events.append(
+            replace(
+                event,
+                payload=payload,
+                text=text,
+                pinned=pinned,
+                source="dm" if pinned and not event.pinned else event.source,
+            )
+        )
+    ctx = _context(project)
+    _replay_or_conflict(ctx, events, project.config.start_year, "that rename broke the history")
+    return EditResult(_rebuilt(project, events), ())
 
 
 def delete_event(project: Project, event_id: str, *, mode: Mode = "resimulate") -> EditResult:

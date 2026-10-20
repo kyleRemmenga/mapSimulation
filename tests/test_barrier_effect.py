@@ -142,3 +142,25 @@ def test_with_the_effect_off_barriers_change_nothing() -> None:
     homes = assign_homes(peoples, ctx_on, random.Random(5))
     changed = simulate(ctx_on, homes, rng=random.Random(5), start=0.0, end=600.0).events
     assert changed != run(regions)  # and with it on, the barriers really do matter
+
+
+def test_a_sea_crossing_is_harder_than_open_ground_but_easier_than_a_wall() -> None:
+    from mapsimulation.model import SimParams
+    from test_sim_sea import two_islands
+
+    ctx = two_islands(
+        params=SimParams(barrier_effect=1.0), peoples=(make_people("a"), make_people("b"))
+    )
+    engine = engine_with(ctx)
+    last = len(ctx.regions.regions) - 1
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=0, population=100))
+    engine.state.apply(make_event(K.FOUNDING, ("b",), region=last, population=100))
+    assert last not in ctx.regions.neighbors[0]  # (only the sea joins them)
+    assert engine._border_ease("a", "b") == 1.0  # pyright: ignore[reportPrivateUsage]
+    over_sea = engine._border_ease("a", "b", sea=True)  # pyright: ignore[reportPrivateUsage]
+    assert over_sea == pytest.approx(1 / 1.5)
+    wall, region = strip_world(0.0, 1.0)
+    walled = engine_with(wall)
+    walled.state.apply(make_event(K.FOUNDING, ("a",), region=region["PLAINS"], population=100))
+    walled.state.apply(make_event(K.FOUNDING, ("b",), region=region["MOUNTAIN"], population=100))
+    assert walled._border_ease("a", "b", sea=True) < over_sea  # pyright: ignore[reportPrivateUsage]

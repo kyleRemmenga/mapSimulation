@@ -625,3 +625,142 @@ def test_a_resumed_run_crowns_living_peoples_that_have_no_ruler() -> None:
     )
     for pid in "ab":  # and the reigns go on from there
         assert len([e for e in result.events if e.kind == K.SUCCESSION and e.actors[0] == pid]) > 2
+
+
+# ---- treaties ---------------------------------------------------------------------------------
+
+
+def test_treaty_names_follow_the_outcome_and_the_battle_and_never_repeat() -> None:
+    taken: set[str] = set()
+    rng = random.Random(1)
+    truce = lore.treaty_name(rng, "stalemate", None, taken)
+    assert "Truce" in truce or "Accord" in truce
+    peace = lore.treaty_name(rng, "attacker_victory", "the Battle of the Red Ford", taken)
+    assert peace == "the Peace of the Red Ford"
+    again = lore.treaty_name(rng, "defender_victory", "the Battle of the Red Ford", taken)
+    assert again == "the Second Peace of the Red Ford"
+    stock = lore.treaty_name(rng, "attacker_victory", None, taken)
+    assert stock.startswith("the ")
+    assert "Peace" in stock
+    assert len(taken) == 4
+
+
+def test_every_ended_war_in_a_history_is_sealed_by_its_own_treaty() -> None:
+    from test_places import busy_run
+
+    names: list[str] = []
+    for seed in range(1, 5):
+        seen: set[str] = set()
+        for e in busy_run(seed).events:
+            if e.kind != EventKind.WAR_ENDED:
+                continue
+            treaty = e.payload["treaty"]
+            assert isinstance(treaty, str)
+            assert treaty not in seen
+            assert treaty in e.text
+            seen.add(treaty)
+            names.append(treaty)
+    assert names
+
+
+def test_wars_of_carries_the_treaty_and_tolerates_its_absence() -> None:
+    ended = make_event_with(
+        EventKind.WAR_ENDED,
+        ("a", "b"),
+        5.0,
+        {"outcome": "stalemate", "winner": None, "treaty": "the Grey Truce"},
+    )
+    declared = make_event_with(EventKind.WAR_DECLARED, ("a", "b"), 1.0, {})
+    (war,) = lore.wars_of([declared, ended], "a")
+    assert war["treaty"] == "the Grey Truce"
+    bare = make_event_with(EventKind.WAR_ENDED, ("a", "b"), 5.0, {"outcome": "stalemate"})
+    (plain,) = lore.wars_of([declared, bare], "a")
+    assert "treaty" not in plain
+
+
+# ---- eras and legends -------------------------------------------------------------------------
+
+
+def great(
+    kind: EventKind, time: float, eid: str, actors: tuple[str, ...] = ("a",), **payload: JsonValue
+) -> Event:
+    event = make_event_with(kind, actors, time, dict(payload))
+    return Event(
+        id=eid, time=event.time, kind=event.kind, actors=event.actors, region=3, text="",
+        payload=event.payload,
+    )  # fmt: skip
+
+
+def test_a_quiet_history_is_one_dawn_age() -> None:
+    ages = lore.eras_of([], 0.0, 500.0)
+    assert [a["name"] for a in ages] == ["the Dawn Age"]
+    assert ages[0]["start"] == 0.0
+    assert ages[0]["end"] == 500.0
+    assert ages[0]["legend"] is None
+
+
+def test_great_events_open_named_ages_with_legends_and_placeholders() -> None:
+    events = [
+        great(EventKind.DISASTER, 100.0, "e1", (), type="meteor"),
+        great(EventKind.EXTINCTION, 300.0, "e2", ("b",)),
+        great(EventKind.DISASTER, 310.0, "e3", (), type="meteor"),  # too soon after e2
+        great(EventKind.DISASTER, 400.0, "e4", (), type="volcano"),  # not great
+    ]
+    ages = lore.eras_of(events, 0.0, 500.0)
+    assert len(ages) == 3
+    assert [a["start"] for a in ages] == [0.0, 100.0, 300.0]
+    assert [a["end"] for a in ages] == [100.0, 300.0, 500.0]
+    assert ages[1]["kind"] == "meteor"
+    assert "{region:3}" in str(ages[1]["legend"])
+    assert ages[2]["kind"] == "extinction"
+    assert "{people:b}" in str(ages[2]["legend"])
+    assert ages[1]["event"] == "e1"
+
+
+def test_a_big_war_opens_an_age_named_for_it_but_a_small_one_does_not() -> None:
+    big = great(
+        EventKind.WAR_ENDED, 200.0, "w1", ("a", "b"),
+        war_name="War of Ashes", winner="a", regions_taken=[1, 2, 3],
+    )  # fmt: skip
+    small = great(
+        EventKind.WAR_ENDED, 400.0, "w2", ("a", "b"),
+        war_name="War of Ice", winner="a", regions_taken=[1],
+    )  # fmt: skip
+    ages = lore.eras_of([big, small], 0.0, 600.0)
+    assert [a["name"] for a in ages] == ["the Dawn Age", "the Age after the War of Ashes"]
+
+
+def test_repeated_ages_get_an_ordinal_and_the_list_is_capped_and_deterministic() -> None:
+    events = [
+        great(EventKind.DISASTER, 100.0 * i, f"m{i}", (), type="meteor") for i in range(1, 40)
+    ]
+    first = lore.eras_of(events, 0.0, 5000.0)
+    assert first == lore.eras_of(events, 0.0, 5000.0)
+    assert len(first) == lore.MAX_ERAS
+    names = [str(a["name"]) for a in first]
+    assert len(set(names)) == len(names), "no two ages share a name"
+
+
+def test_eras_ignore_events_that_are_not_well_formed() -> None:
+    odd = [
+        great(
+            EventKind.WAR_ENDED,
+            200.0,
+            "x1",
+            ("a", "b"),
+            war_name=5,
+            winner="a",
+            regions_taken=[1, 2, 3],
+        ),
+        great(
+            EventKind.WAR_ENDED,
+            210.0,
+            "x2",
+            ("a", "b"),
+            war_name="W",
+            winner=None,
+            regions_taken="no",
+        ),
+        great(EventKind.COLLAPSE, 220.0, "x3", ()),
+    ]
+    assert [a["name"] for a in lore.eras_of(odd, 0.0, 500.0)] == ["the Dawn Age"]

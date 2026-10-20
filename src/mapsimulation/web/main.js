@@ -107,6 +107,7 @@ const S = {
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
+  eras: [], // the history's named ages (GET /eras), loaded with the log
   log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
   relations: null, relationsPeople: "", // relations: rows for the Relations tab at S.time; null = not loaded
@@ -1153,6 +1154,7 @@ async function loadLog(reset = false) {
       if (token !== S.logToken) return;
       S.log.events = [...S.log.events, ...page.events];
       S.log.total = page.total;
+      if (reset) S.eras = (await api(`/projects/${S.slug}/eras`)).eras;
       renderLogPanel();
     });
   } finally {
@@ -1225,7 +1227,14 @@ function renderLogPanel() {
       h("button", { type: "submit" }, "Add to history"),
     ], { open: false }),
   );
+  const ages = S.eras.length > 1 ? section("log-ages", "Ages of the world", S.eras.map((age) =>
+    h("div", { className: "age" },
+      h("strong", {}, `${age.name.charAt(0).toUpperCase()}${age.name.slice(1)}`),
+      h("span", { className: "muted" }, ` ${formatYear(age.start)} – ${formatYear(age.end)}`),
+      age.legend ? h("p", { className: "muted legend-text" }, age.legend) : null)),
+    { open: false, count: S.eras.length }) : null;
   setChildren(panel, 
+    ages,
     h("div", { className: "filters" }, peopleSelect),
     h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips, pinnedChip),
     h("div", { className: "filters", role: "group", "aria-label": "Filter by place and time" }, year("from", "From"), year("to", "to"), regionChip, clearNarrow),
@@ -1266,8 +1275,22 @@ function placeRows(places) {
     const { title, status, lines } = describePlace(place, regionName);
     return h("div", { className: `relation place-${status}` },
       h("strong", { className: status === "ruin" ? "dead" : "" }, title),
-      ...lines.map((line) => h("span", { className: "stats" }, line)));
+      ...lines.map((line) => h("span", { className: "stats" }, line)),
+      place.id && place.name ? renameButton("place", place.id, place.name) : null);
   });
+}
+
+/** Asks for a new name and renames a war, faith, culture or place everywhere the record uses it. */
+async function renameLore(kind, id, current) {
+  const entered = window.prompt(`New name for ${current}:`, current);
+  const name = entered === null ? "" : entered.trim();
+  if (!name || name === current) return;
+  await mutate("/rename", { method: "POST", json: { kind, id, name } }, "Renamed everywhere it appears.");
+  await loadDetails();
+}
+
+function renameButton(kind, id, current) {
+  return h("button", { className: "small", type: "button", title: `Rename ${current}`, onclick: () => renameLore(kind, id, current) }, "Rename…");
 }
 
 function warCard(war) {
@@ -1277,6 +1300,7 @@ function warCard(war) {
   return h("div", { className: `relation war-${status}` },
     h("strong", {}, title),
     ...lines.map((line) => h("span", { className: "stats" }, line)),
+    war.name ? renameButton("war", war.name, war.name) : null,
   );
 }
 
@@ -1335,6 +1359,7 @@ function renderDetails() {
     ], { count: places.held.length }),
     section("details-culture", "Culture", [
       h("strong", {}, culture.title),
+      S.detail.culture ? renameButton("culture", S.detail.culture.id, S.detail.culture.name) : null,
       ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
       ...(cultureSteps.length > 1
         ? [h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...cultureSteps.map((step) => h("div", { className: "relation" },
@@ -1343,6 +1368,7 @@ function renderDetails() {
     ]),
     section("details-faith", "Faith", [
       h("strong", {}, faith.title),
+      S.detail.faith ? renameButton("faith", S.detail.faith.id, S.detail.faith.name) : null,
       ...faith.lines.map((line) => h("p", { className: "muted" }, line)),
       ...(faithSteps.length > 1
         ? [h("details", {}, h("summary", {}, `Religious history (${faithSteps.length} steps)`), ...faithSteps.map((step) => h("div", { className: "relation" },
@@ -1567,6 +1593,7 @@ const SIM_LABELS = {
   civil_war_share: "Share of its land that rebels take", max_peoples: "Most peoples alive (no splits above)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
   land_value: "Worth of coasts, ore and good soil (0 = none)",
   isolation_effect: "Chance a cut-off province secedes (0 = none)",
+  place_effect: "Extra people a capital, port or city supports (0 = none)",
   barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
 };
 

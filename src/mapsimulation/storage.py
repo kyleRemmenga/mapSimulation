@@ -38,7 +38,7 @@ from mapsimulation.mapgrid import ALLOWED_FORMATS
 from mapsimulation.model import Event, People, ProjectConfig
 from mapsimulation.project import Project, ProjectError
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 PROJECT_FILE = "project.json"
 MAX_MAP_BYTES = 50 * 1024 * 1024
 MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -102,10 +102,22 @@ def _migrate_2_to_3(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+# Schema 4 added ``sim.place_effect`` (places raise capacity). A saved project keeps the capacity it
+# was recorded with, so its effect is off; new projects get the default.
+def _migrate_3_to_4(data: dict[str, Any]) -> dict[str, Any]:
+    config: object = data.get("config")
+    if isinstance(config, dict):
+        sim: object = cast("dict[str, Any]", config).get("sim")
+        if isinstance(sim, dict):
+            cast("dict[str, Any]", sim).setdefault("place_effect", 0.0)
+    return data
+
+
 # version -> function upgrading a parsed document from that version to the next.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _migrate_1_to_2,
     2: _migrate_2_to_3,
+    3: _migrate_3_to_4,
 }
 
 
