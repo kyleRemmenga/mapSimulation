@@ -23,10 +23,11 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 - [ ] Review follow-up: `_river_crossings` also joins bays and lake slivers (changes histories: re-pin `GOLDEN` and
       run the balance check).
-- [ ] Map generation: more templates and more interesting generated terrain (beyond continent, islands, mountainous and river valley).
+- [ ] Map generation: more interesting terrain within a template (inland seas and lakes, coastlines with bays and peninsulas, rivers that reach the sea).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Three more map templates: archipelago (a few large islands), wastes (dry, ridged, mostly desert) and tundra (cold, snow and mountain); profile-only additions in `mapgen.py`, in the Generate form and the README. Existing templates and saved maps are unchanged.
 - [x] DM's hand toolset: History tab > "The DM's hand" orders a disaster (kind, severity, the selected region), a war, an alliance, a broken alliance or a trade route opening/closing at a year (`hand.order_event`, `POST /hand`, `engine.plan_disaster`); the server works out the facts from the world then (deterministic, favour shelters), pins the event and re-simulates the future. More tools (extinction, a split, a ruler's death) can follow.
 - [x] Bug: the map jumped while hovering. The hover line wrapped the toolbar onto a second row once a region description was long (narrow windows), pushing the map down under the cursor. It is now one ellipsised line (full text in its tooltip); e2e hovers at a narrow width and checks the toolbar keeps its height.
 - [x] Sharper terrain: the map canvas is redrawn at whole device pixels per cell for its displayed size (zoom, window and hi-dpi aware, debounced, bitmap capped at 3072 px); the layout size is unchanged (`S.layoutWidth`).

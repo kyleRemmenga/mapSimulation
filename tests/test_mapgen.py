@@ -136,3 +136,15 @@ def test_generation_is_independent_of_hash_randomization() -> None:
         hashlib.sha256(generate_terrain(t, 64, 64, 3).cells.tobytes()).hexdigest() for t in Template
     )
     assert outs == {expected}
+
+
+def test_the_newer_templates_have_their_character() -> None:
+    def share(template: Template, *terrains: Terrain) -> float:
+        cells = generate_terrain(template, 96, 96, 4).cells
+        land = cells != Terrain.WATER
+        return float(sum((cells == t).sum() for t in terrains) / land.sum())
+
+    assert share(Template.WASTES, Terrain.DESERT) > 3 * share(Template.CONTINENT, Terrain.DESERT)
+    assert share(Template.TUNDRA, Terrain.SNOW, Terrain.MOUNTAIN) > 2 * share(
+        Template.CONTINENT, Terrain.SNOW, Terrain.MOUNTAIN
+    )

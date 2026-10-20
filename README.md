@@ -31,7 +31,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 
 1. **New project…**: give it a name, then either upload a map image (PNG, JPEG, WEBP, GIF or BMP; water, plains,
    forest, mountains, desert and snow are told apart by colour, and you can correct any cell afterwards in
-   Settings) or choose **Generate one** (continent, islands, mountainous or river valley; preview and re-roll
+   Settings) or choose **Generate one** (continent, islands, mountainous, river valley, archipelago, wastes or tundra; preview and re-roll
    before you commit).
 2. Add peoples by hand, or use **Or add random peoples** to roll a set with their own temperaments.
 3. Press **Simulate history**, then drag the timeline to watch the map change.
@@ -118,7 +118,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 ## Typical flow (HTTP)
 
 1. `POST /api/projects` (multipart: `slug`, `name`, then either a `map` image or a `template`
-   (`continent`, `islands`, `mountainous`, `river_valley`) with optional `width`, `height`,
+   (`continent`, `islands`, `mountainous`, `river_valley`, `archipelago`, `wastes`, `tundra`) with optional `width`, `height`,
    `map_seed`; optional `seed`). `POST /api/map-templates/preview` shows a template without saving;
    `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
