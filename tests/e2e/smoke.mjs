@@ -483,6 +483,10 @@ assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and 
   const hover = await page.locator("#hover-info").innerText();
   assert.ok(hover.length > 0, "hovering a zoomed map still describes what is under the pointer");
 
+  // the zoom is remembered per project across a reload
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector("#zoom-label").textContent === "195%");
+
   // a sideways scroll (a trackpad) is not a zoom
   await page.mouse.move(px, py);
   const beforeSideways = await frameScroll();

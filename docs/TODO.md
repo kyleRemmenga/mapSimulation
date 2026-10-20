@@ -42,10 +42,10 @@ Add one with `/todo <idea>` or by editing this file.
       also joins bays and lake slivers; extract a shared `_can_split()` from `_try_split`/`_try_isolation`.
 (new ideas land here; sort them into a heading when we next look)
 - [ ] Touch support for the map: pinch to zoom, two-finger pan.
-- [ ] Click a place marker on the map to open its region; show a place's name in a hover tooltip near the marker.
-- [ ] Remember the map zoom per project (it resets to fit on load).
 
 ## Done
+- [x] Map zoom is remembered per project (localStorage `zoom:<slug>`).
+- [x] Place names show in the hover line and a click on a marker selects its region (a marker sits inside its region).
 - [x] Settings form keeps unsaved edits when the panel rebuilds (paint/stamp toggles).
 - [x] Spread the UI out: one row of tabs, a wider sticky resizable side panel, foldable sections, a Layers menu, keyboard tabs.
 - [x] Zoom and pan on the map (scroll wheel, +/-/0, arrow keys, middle-drag or Space-drag).

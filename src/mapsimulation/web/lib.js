@@ -415,6 +415,12 @@ export function clampZoom(zoom) {
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
 }
 
+/** A zoom read back from storage: `clampZoom` of it, or fit (1) when it is missing or not a number. */
+export function savedZoom(raw) {
+  if (raw === null || raw === undefined || raw === "") return ZOOM_MIN;
+  return clampZoom(Number(raw));
+}
+
 /**
  * The zoom one step in (`direction` > 0) or out (`direction` < 0) from `zoom`: a fixed factor per
  * step, clamped, rounded to a thousandth, and snapping back to exactly 1 when within a hair of it.

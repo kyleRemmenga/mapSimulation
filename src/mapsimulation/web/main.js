@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -175,7 +175,7 @@ async function loadProject(slug) {
   remember(slug);
   S.selected = null;
   S.story = null;
-  setZoom(1); // (a new project is shown fitted)
+  setZoom(1, null, { save: false }); // (fitted until the map is drawn; the project's own zoom comes back below)
   S.relations = null;
   S.relationsPeople = "";
   S.detailId = null;
@@ -194,6 +194,9 @@ async function loadProject(slug) {
   await loadWorld();
   await loadBackdrop(slug);
   renderAll();
+  let zoom = 1;
+  try { zoom = savedZoom(localStorage.getItem(`zoom:${slug}`)); } catch { /* storage unavailable */ }
+  if (zoom !== 1 && slug === S.slug) setZoom(zoom, null, { save: false });
   await loadLog(true);
 }
 
@@ -472,7 +475,7 @@ function showZoom() {
  * stays put, or the middle of the frame when none is given. The canvas keeps its drawing and only
  * changes its displayed size inside the scrolling frame, so pointer-to-cell mapping stays exact.
  */
-function setZoom(zoom, at = null) {
+function setZoom(zoom, at = null, { save = true } = {}) {
   const wrap = $(".canvas-wrap");
   const canvas = $("#map");
   const next = clampZoom(zoom);
@@ -492,6 +495,9 @@ function setZoom(zoom, at = null) {
   wrap.scrollLeft = to.left;
   wrap.scrollTop = to.top;
   showZoom();
+  if (save && S.slug) {
+    try { localStorage.setItem(`zoom:${S.slug}`, String(next)); } catch { /* storage unavailable */ }
+  }
 }
 
 function setupZoom() {

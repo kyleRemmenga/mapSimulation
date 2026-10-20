@@ -20,6 +20,7 @@ import {
   placeMark,
   clampSideWidth,
   clampZoom,
+  savedZoom,
   panStep,
   scrollForZoom,
   tabAfterKey,
@@ -370,6 +371,12 @@ test("clampZoom and zoomStep stay within the limits and snap back to fit", () =>
   assert.equal(zoom, ZOOM_MAX); // many steps in end at the limit
   for (let i = 0; i < 40; i++) zoom = zoomStep(zoom, -1);
   assert.equal(zoom, ZOOM_MIN); // and many out end exactly at fit
+});
+
+test("savedZoom reads a stored zoom and falls back to fit", () => {
+  assert.equal(savedZoom("2.5"), 2.5);
+  assert.equal(savedZoom("99"), ZOOM_MAX);
+  for (const junk of [null, undefined, "", "big", "NaN"]) assert.equal(savedZoom(junk), ZOOM_MIN);
 });
 
 test("scrollForZoom keeps the map point under the pointer fixed", () => {
