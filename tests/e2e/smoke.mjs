@@ -100,6 +100,38 @@ await page.click('#edit-dialog button[type="submit"]');
 await page.waitForFunction(() => [...document.querySelectorAll("#panel-log .event")].some((e) => e.textContent.includes("bards still sing")));
 assert.equal(await page.locator("#panel-log .event").count(), before);
 
+// the chronicle opens as a print-ready page
+const [printPage] = await Promise.all([page.context().waitForEvent("page"), page.click("#print-history")]);
+await printPage.waitForLoadState();
+assert.ok((await printPage.locator("h1").count()) === 1, "the print page has the world's title");
+assert.ok((await printPage.locator("h2").count()) >= 2, "and its sections");
+await printPage.close();
+
+// the named ages show above the log when the history has more than the dawn
+const ageCount = await page.evaluate(async () => {
+  const projects = await (await fetch("/api/projects")).json();
+  const slug = (projects.projects ?? projects)[0].slug;
+  return (await (await fetch(`/api/projects/${slug}/eras`)).json()).eras.length;
+});
+assert.equal(await page.locator('#panel-log [data-fold="log-ages"]').count(), ageCount > 1 ? 1 : 0, "the Ages section follows the eras");
+
+// the events the DM wrote or pinned are set apart, and can be listed on their own
+await page.click('#panel-log .chip:has-text("Pinned only")');
+await page.waitForFunction(() => document.querySelectorAll("#panel-log .event").length > 0
+  && [...document.querySelectorAll("#panel-log .event")].every((e) => e.classList.contains("canon")));
+await page.click('#panel-log .chip:has-text("Pinned only")');
+await page.waitForFunction((n) => document.querySelectorAll("#panel-log .event").length === n, before);
+
+// a span of years narrows the log, and "Clear where and when" brings everything back
+const mapBefore = await page.evaluate(() => document.querySelector("#map").toDataURL());
+await page.fill('#panel-log input[aria-label="From year"]', "100000");
+await page.press('#panel-log input[aria-label="From year"]', "Enter");
+await page.waitForFunction(() => document.querySelectorAll("#panel-log .event").length === 0);
+await page.waitForFunction((was) => document.querySelector("#map").toDataURL() !== was, mapBefore);
+await page.click('#panel-log button:has-text("Clear where and when")');
+await page.waitForFunction((n) => document.querySelectorAll("#panel-log .event").length === n, before);
+await page.waitForFunction((was) => document.querySelector("#map").toDataURL() === was, mapBefore);
+
 // settings: change a sim parameter and save
 await page.click("#tab-settings");
 const foldOpen = (page, id) => page.evaluate((i) => document.querySelector(`[data-fold="${i}"]`).open, id);
@@ -110,6 +142,23 @@ await openFold(page, "settings-sim");
 await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
 await page.click('#panel-settings button.primary >> text=Save settings');
 await page.waitForSelector(".toast:has-text('Settings saved')");
+
+// unsaved edits survive the panel rebuilding when paint mode is toggled
+await page.fill('#panel-settings input[name="sim.war_chance"]', "0.3");
+await openFold(page, "settings-terrain");
+await page.click('#panel-settings button >> text=Paint terrain');
+await page.click('#panel-settings button >> text=Stop painting');
+assert.equal(await page.locator('#panel-settings input[name="sim.war_chance"]').inputValue(), "0.3", "unsaved settings must survive a rebuild");
+await openFold(page, "settings-sim");
+await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
+
+// alternate timelines: compare a re-roll beside the current history, then change nothing
+await openFold(page, "settings-compare");
+await page.fill('#panel-settings input[name="variant"]', "2");
+await page.click('#panel-settings button:has-text("Compare")');
+await page.waitForSelector('#panel-settings table.compare');
+assert.match(await page.locator("#panel-settings table.compare").innerText(), /wars/, "the table counts wars");
+assert.match(await page.locator("#panel-settings table.compare thead").innerText(), /Variant 2/);
 
 // changing the seed needs consent because it discards history
 await page.fill('#panel-settings input[name="seed"]', "99");
@@ -164,6 +213,17 @@ await page.click("#panel-details [data-fold='details-relations'] > summary"); //
 const detailsText = await page.locator("#panel-details").innerText();
 assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Places") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
 await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
+
+// rename a culture from its Details section: the new name shows there and in the log text
+const cultureRename = page.locator('[data-fold="details-culture"] button:has-text("Rename")');
+assert.ok(await cultureRename.count() > 0, "a people's culture can be renamed");
+{
+  await openFold(page, "details-culture");
+  page.once("dialog", (dialog) => dialog.accept("Renamed Folk"));
+  await cultureRename.first().click();
+  await page.waitForSelector(".toast:has-text('Renamed everywhere')");
+  await page.waitForFunction(() => document.querySelector('[data-fold="details-culture"]')?.innerText.includes("Renamed Folk"));
+}
 
 // edit a people (rename) from the Peoples tab
 await page.click("#tab-peoples");
@@ -251,6 +311,35 @@ assert.ok(await page.locator("#place-key").isHidden(), "the key hides with the m
 assert.ok(await page.locator("#place-key-wrap").isHidden(), "and so does its heading");
 await page.check("#show-places");
 assert.ok(await page.locator("#show-places").isChecked(), "places toggle");
+
+// place names are drawn only once zoomed in; toggling and zooming must not break the map
+await page.check("#show-place-names");
+await page.click("#zoom-in");
+await page.click("#zoom-in");
+await page.click("#zoom-in");
+// (names and markers are drawn on the overlay canvas, at screen resolution, not on the map canvas)
+const overlayPixels = () => page.evaluate(() => document.querySelector("#overlay").toDataURL());
+const withNames = await overlayPixels();
+await page.click("#layers > summary");
+await page.uncheck("#show-place-names");
+const without = await overlayPixels();
+assert.notEqual(withNames, without, "place names change what the overlay draws at the same zoom");
+await page.check("#show-place-names");
+await page.click("#zoom-fit"); // (a click outside closed the Layers menu)
+await page.click("#layers > summary");
+await page.uncheck("#show-place-names");
+
+// colouring the map by culture, then faith, relabels the legend by group; People restores it
+const legendText = () => page.locator("#legend").innerText();
+const byPeople = await legendText();
+await page.selectOption("#color-by", "culture");
+const byCulture = await legendText();
+assert.notEqual(byCulture, byPeople, "the legend follows the colour mode");
+assert.match(byCulture, /\(\d+\)/, "each culture shows how many peoples hold it");
+await page.selectOption("#color-by", "faith");
+assert.match(await legendText(), /\(\d+\)/, "and so does each faith");
+await page.selectOption("#color-by", "people");
+assert.equal(await legendText(), byPeople, "People restores the usual legend");
 assert.ok(await page.locator("#place-key").isVisible(), "the key returns with the markers");
 await page.uncheck("#show-borders"); // (the other layers draw without trouble)
 await page.check("#show-borders");
@@ -474,6 +563,10 @@ assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and 
   const hover = await page.locator("#hover-info").innerText();
   assert.ok(hover.length > 0, "hovering a zoomed map still describes what is under the pointer");
 
+  // the zoom is remembered per project across a reload
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector("#zoom-label").textContent === "195%");
+
   // a sideways scroll (a trackpad) is not a zoom
   await page.mouse.move(px, py);
   const beforeSideways = await frameScroll();
@@ -489,6 +582,26 @@ assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and 
   await page.keyboard.press("0");
   assert.equal(await label(), "100%");
   assert.ok(Math.abs((await width()) - fit) < 1.5, "0 fits the whole map again");
+
+  // touch: two fingers moving apart zoom in, and moving together zoom back out
+  const pinch = (from, to) => page.evaluate(([a, b]) => {
+    const canvas = document.querySelector("#map");
+    const box = canvas.getBoundingClientRect();
+    const fire = (type, id, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId: id, pointerType: "touch", clientX: box.left + x, clientY: box.top + y, bubbles: true, isPrimary: id === 1,
+    }));
+    fire("pointerdown", 1, box.width / 2 - a, box.height / 2);
+    fire("pointerdown", 2, box.width / 2 + a, box.height / 2);
+    fire("pointermove", 1, box.width / 2 - b, box.height / 2);
+    fire("pointermove", 2, box.width / 2 + b, box.height / 2);
+    fire("pointerup", 1, box.width / 2 - b, box.height / 2);
+    fire("pointerup", 2, box.width / 2 + b, box.height / 2);
+  }, [from, to]);
+  await pinch(40, 80);
+  assert.equal(await label(), "200%", "spreading two fingers doubles the zoom");
+  await pinch(80, 40);
+  assert.equal(await label(), "100%", "pinching them together zooms back out");
+
   await page.keyboard.press("+");
   await page.keyboard.press("+");
   await page.keyboard.press("+");

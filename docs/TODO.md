@@ -5,48 +5,58 @@ build an item just because it is listed. Mark one done by changing `[ ]` to `[x]
 Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
-- [ ] Map layers: colour the map by culture or faith, not only by people (kinship and holy-war lines at a glance).
-- [ ] Place names as labels on the map (hover or zoom), not only markers; click a marker to open its region.
-- [ ] Clearer display of pinned (DM) facts versus simulated ones.
-- [ ] Map filters by location (a region, landmass or people's holdings) and by time period (a span of years), to show
-      or highlight only what happened there and then.
+- [ ] Expand the real-maps feature entirely: maps from the DM's own images (ingest, terrain recognition and correction, scale, sea range tied to map size) should be as capable as generated ones.
+- [ ] Look into a sharper map in general: the canvas is drawn at a fixed scale (about 900 px across) and then stretched, so see whether it can render at the screen's resolution (and zoom level) instead. (Place names and markers are already crisp: they are drawn on an overlay canvas at screen resolution.)
 
 ## Lore
-- [ ] Eras and legends: named ages after great events (a meteor, a collapse), epithets for peoples, myths grown from
-      real events.
-- [ ] Named treaties and peace settlements; wars with several fronts.
-- [ ] Let the DM rename or rewrite a war, faith, culture or place without editing raw events.
-- [ ] Capital moves; a people's seat relocating after a defeat.
-- [ ] Optional rules that read lore: places boosting capacity (ports, capitals), faiths driving more wars. Each is a
-      deliberate rule change (re-pin `GOLDEN`, balance check).
+- [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
+- [ ] Ask questions across the whole history: index the events (RAG over the chronicle, lore and state) so the DM can prompt about details anywhere in the sim and get answers that cite events. Shares the open model/key question with the AI summaries above.
+- [ ] Wars with several fronts.
 
 ## Export and sharing
-- [ ] Markdown export: per-people sections for Rulers, Wars, Culture, Faith and Places (today only the event text
-      carries them).
-- [ ] A printable chronicle by era, and a per-region gazetteer.
 
 ## Simulation and tuning
 - [ ] Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
-- [ ] Compare two seeds side by side.
 
 ## Tooling
-- [ ] Run `scripts/e2e.sh` in CI (needs Playwright installed in the workflow).
-- [ ] `tests/test_sim_hardening.py::test_invariants_on_worlds_with_water` can fail a Hypothesis health check when run
-      alone (nested `@given`); make it robust.
 
 ## Inbox
-- [ ] Sea gaps: let the width of a sea crossing affect sea settlement and sea wars the way land barriers do.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
-- [ ] Review follow-ups: `_border_ease` treats "no land border" as 1.0 for alliance/trade, so a walled-off neighbour is
-      weighed below a distant stranger; an isolation "core" is the largest piece, not the capital's; `_river_crossings`
-      also joins bays and lake slivers; extract a shared `_can_split()` from `_try_split`/`_try_isolation`.
+- [ ] Review follow-up: `_river_crossings` also joins bays and lake slivers (changes histories: re-pin `GOLDEN` and
+      run the balance check).
+- [ ] Map generation: more templates and more interesting generated terrain (beyond continent, islands, mountainous and river valley).
 (new ideas land here; sort them into a heading when we next look)
-- [ ] The Settings panel rebuilds when you toggle paint/stamp mode and loses unsaved edits; keep the form's values.
-- [ ] Touch support for the map: pinch to zoom, two-finger pan.
-- [ ] Click a place marker on the map to open its region; show a place's name in a hover tooltip near the marker.
-- [ ] Remember the map zoom per project (it resets to fit on load).
 
 ## Done
+- [x] Plot armor: `People.favor` (0..1, DM-set, "Favour of fate" slider in the add/edit forms): full favour fights as if twice as strong, halves war and disaster losses and settles free land 50% more readily; no draws, neutral at 0. One favoured people in 6 on a continent, 80 worlds x 1000 years, favour 0 -> 0.5 -> 1: mean regions held 13 -> 22 -> 30 of ~108, survived 0.82 -> 0.94 -> 0.96, held a quarter of the map 17% -> 40% -> 56%.
+- [x] README rewritten: Install, Run (all server options), a five-step "Your first world", and the feature list regrouped (Maps, History, tunable Rules, Editing, UI) instead of one long paragraph; Develop notes the pre-commit hook.
+- [x] Islands never settled on big maps: `sea_range` is absolute cells, so wide gaps left whole island groups with no sea link (and groups with no founding people stay empty, which is fine). `SimParams.sea_bridge` (default 100, schema 6 zeroes it for saved projects) adds the shortest crossing that joins each separate group; checked on 300x200 islands maps over 6000 years: every landmass in a group a people can reach is now settled. Balance on water maps not re-run.
+- [x] Crisp place markers and names: drawn on an overlay canvas sized to the displayed map times the device pixel ratio (`drawOverlay`), so they no longer blur when scaled or zoomed. The terrain canvas is still drawn at a fixed scale (see the sharper-map item).
+- [x] Sea gaps: `SimParams.sea_gap_effect` (default 0.5; 0 = off) weighs sea settlement targets, the chance of sailing and naval war targets by 1 / (1 + effect x boat distance / sea_range) (`sea.compute_sea_gaps`, `SimContext.sea_gap`, schema 5 zeroes it for saved projects). The 12-world balance run had no water, so `GOLDEN` and the numbers did not move; check it on an islands map.
+- [x] Epithets for peoples and tales from their greatest victories (`lore.epithet_of`, `lore.myths_of`, derived from wars, voyages and treaties): shown on the Details page ("Known as", a Tales section) and in each people's export section.
+- [x] Printable chronicle by age and a per-region gazetteer: the Markdown export groups the chronicle under each age and ends with a Gazetteer (`history.gazetteer`); `GET /print.html` and a "Print chronicle" button open a print-ready page (all text escaped).
+- [x] Compare timelines (not seeds, which redraw the map): Settings > Alternate timelines sets the history beside the same world re-rolled with a chosen variant (`POST /compare`, `compare.timeline_stats`), saves nothing, and can keep the other one via `/reroll`.
+- [x] The map dims regions that the log's filters (people, kind, pinned, years, region) do not touch (`GET /events?touched=true` counts the regions of all chosen events; Layers: "Dim regions outside the log filter").
+- [x] Map layers: Layers menu "Colour by" People / Culture / Faith (legend groups the peoples; `/state` now names each people's culture and faith).
+- [x] Place names as labels on the map (Layers: "Place names", drawn from 150% zoom at a steady on-screen size).
+- [x] Pinned (DM) facts stand out in the log (accent edge and badges) and a "Pinned only" filter (`GET /events?pinned=`).
+- [x] Log filters by span of years and by the selected region ("Selected region only"); the map itself is not yet dimmed by them.
+- [x] DM renaming of wars, faiths, cultures and places (`edit.rename_lore`, `POST /rename`, "Rename…" buttons on the Details page): rewritten in payloads and event text as a record edit; lore events are pinned so a re-simulation keeps the name, a war's are not.
+- [x] Eras and legends: named ages folded from the events (`lore.eras_of`: a meteor, a collapse, an extinction or a war that took 3+ regions opens one, at least 100 years apart, at most 12), each with a legend; `GET /eras`, an Ages section in the History tab and an Ages section in the export. Derived, nothing stored.
+- [x] Named treaties: every war ends under a named truce or peace ("the Peace of the Red Ford"), stored as `treaty` in the `war_ended` payload; lore only (`DECISIONS` unchanged). Shown in the log text, the Details wars and the export.
+- [x] Isolation's core is the piece holding the capital (the richest piece when there is none or several).
+- [x] Faiths drive more wars: a rival creed among the peoples one can reach raises its odds of going to war by `faith_effect` x the rivalry (`_crusade`; no extra draw). Balance over 12 worlds x 1000 years, effect 0 -> 0.3: 4 peoples wars/century 1.77 -> 1.86, extinct 0.14 -> 0.12; 8 peoples 3.58 -> 3.75, 0.32 -> 0.29. `GOLDEN` re-pinned.
+- [x] Places boost capacity (`SimParams.place_effect`, default 0.2; capital 1.0, port 0.6, city 0.5 of a region's capacity). Which places stand is now rolled on the fate stream. Balance over 12 worlds x 1000 years, effect 0 -> 0.2: 4 peoples wars/century 1.65 -> 1.84, extinct share 0.18 -> 0.15; 8 peoples 3.2 -> 3.54, 0.29 -> 0.29. `GOLDEN` re-pinned.
+- [x] Capital moves: a people that loses its capital (conquest, sack, disaster) raises a new one in its richest held region (`_reseat`; place event `reason: relocation`). `GOLDEN` re-pinned.
+- [x] Alliance and trade weigh a sea crossing as a moderate barrier (`_SEA_BARRIER`), so a walled-off neighbour is no longer worse than a stranger across the water.
+- [x] `_try_split` and `_try_isolation` share one `_may_split` guard (no change to any history).
+- [x] `scripts/e2e.sh` runs in CI as its own `e2e` job (Playwright installed in the workflow; first run on GitHub still to be watched).
+- [x] Touch support for the map: two-finger pinch to zoom and pan.
+- [x] `test_invariants_on_worlds_with_water` no longer trips Hypothesis's nested-given check (its `check_history` import ran inside the test body).
+- [x] Markdown export: each people's section now has Rulers, Wars, Culture, Faith and Places.
+- [x] Map zoom is remembered per project (localStorage `zoom:<slug>`).
+- [x] Place names show in the hover line and a click on a marker selects its region (a marker sits inside its region).
+- [x] Settings form keeps unsaved edits when the panel rebuilds (paint/stamp toggles).
 - [x] Spread the UI out: one row of tabs, a wider sticky resizable side panel, foldable sections, a Layers menu, keyboard tabs.
 - [x] Zoom and pan on the map (scroll wheel, +/-/0, arrow keys, middle-drag or Space-drag).
 - [x] Land value: coasts, ore and good soil make land worth more to settle and fight over (`land_value`, geography phase 2).

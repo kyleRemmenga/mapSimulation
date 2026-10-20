@@ -735,3 +735,15 @@ def test_a_pinned_adoption_of_a_faith_nobody_defined_becomes_a_visible_warning()
     ]
     assert len(notes) == 1
     assert result.state.faith_of["a"] == "fa"  # untouched
+
+
+def test_a_rival_creed_next_door_raises_the_odds_of_war_and_is_exactly_one_otherwise() -> None:
+    off = set_up(*hub_world(0.0), 0)
+    assert off._crusade("a") == 1.0  # pyright: ignore[reportPrivateUsage]
+    on = set_up(*hub_world(0.5), 0)
+    crusade = on._crusade  # pyright: ignore[reportPrivateUsage]
+    assert crusade("a") == 1.5  # a heresy among the neighbours is the strongest rivalry
+    on.state.apply(forsake("c", time=0.7))
+    assert crusade("a") == 1.25  # only another creed (d) is left
+    on.state.apply(forsake("d", time=0.8))
+    assert crusade("a") == 1.0  # neighbours with no faith are no rivals

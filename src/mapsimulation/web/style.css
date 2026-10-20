@@ -92,8 +92,9 @@ main {
 .stage, .side { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: .7rem; }
 .map-tools { display: flex; gap: .9rem; align-items: center; flex-wrap: wrap; margin-bottom: .5rem; }
 .canvas-wrap { position: relative; background: var(--panel-2); border-radius: 6px; overflow: auto; text-align: center; }
-#map { display: block; margin: 0 auto; max-width: 100%; height: auto; image-rendering: pixelated; cursor: crosshair; }
+#map { display: block; margin: 0 auto; max-width: 100%; height: auto; image-rendering: pixelated; cursor: crosshair; touch-action: none; }
 #backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+#overlay { position: absolute; pointer-events: none; }
 .timeline { display: flex; align-items: center; gap: .6rem; margin-top: .6rem; }
 .timeline input { flex: 1; }
 .timeline output { min-width: 6.5rem; text-align: right; font-variant-numeric: tabular-nums; }
@@ -128,6 +129,10 @@ main {
 .event .meta { color: var(--muted); font-size: .8rem; display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 .event .actions { display: flex; gap: .3rem; flex-wrap: wrap; margin-top: .25rem; }
 .event.note-warning { background: var(--warn-bg); border-left: 3px solid var(--warn-line); padding-left: .5rem; }
+.event.canon { border-left: 3px solid var(--accent); padding-left: .5rem; }
+.age { padding: .3rem 0; border-bottom: 1px solid var(--line); }
+.age p { margin: .15rem 0 0; font-style: italic; }
+.badge.canon { border-color: var(--accent); color: var(--accent); }
 .badge { font-size: .72rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem; }
 .filters { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: .5rem; }
 .filters select, .filters input { width: auto; }
@@ -220,3 +225,8 @@ details.fold > summary .count {
 .canvas-wrap.zoomed #map { margin: 0; }
 #map.panning { cursor: grabbing; }
 #map.pannable { cursor: grab; }
+
+table.compare { width: 100%; border-collapse: collapse; font-size: .85rem; margin: .4rem 0; }
+table.compare th, table.compare td { text-align: left; padding: .2rem .4rem; border-bottom: 1px solid var(--line); }
+table.compare thead th { color: var(--muted); font-weight: 600; }
+.epithet { margin: .1rem 0; font-style: italic; }

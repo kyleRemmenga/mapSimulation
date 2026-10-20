@@ -140,6 +140,17 @@ def test_export_gives_every_born_people_a_section_with_names_resolved() -> None:
     assert "{region:" not in text
 
 
+def test_export_survives_a_changed_layout_with_plain_region_numbers() -> None:
+    p = splitting()
+    moved = replace(p, config=replace(p.config, seed=p.config.seed + 1))
+    assert moved.layout_status() == "changed"
+    text = export_markdown(moved)
+    assert "## Chronicle" in text
+    assert "{region:" not in text  # (placeholders become "region N", never wrong names)
+    for born in derived_peoples(moved.events):
+        assert f"## {born.name}" in text
+
+
 def test_region_references_in_a_collapse_are_checked() -> None:
     p = splitting()
     collapse = next((e for e in p.events if e.kind == K.COLLAPSE), None)
@@ -195,7 +206,9 @@ def test_a_pinned_split_survives_a_reroll_and_keeps_its_child() -> None:
     p = splitting()
     event = first_split(p)
     pinned = edit_event(p, event.id, {"text": "The old kingdom cracked."}, mode="record").project
-    redone = reroll(pinned, 0.0, variant=3).project
+    # (a variant in which the split can still happen: in others the new future leaves the parent
+    # without that region, and the pinned split becomes a warning instead, as tested elsewhere)
+    redone = reroll(pinned, 0.0, variant=1).project
     kept = next(e for e in redone.events if e.id == event.id)
     assert kept.pinned
     assert kept.kind == event.kind

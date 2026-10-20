@@ -1145,3 +1145,103 @@ def test_adding_a_ruler_does_not_change_the_wars_that_follow() -> None:
     assert one.events != two.events  # different rulers...
     assert decisions_digest(one.ordered_events()) == decisions_digest(two.ordered_events())
     assert_consistent(one)
+
+
+# ---- renaming lore ----------------------------------------------------------------------------
+
+
+def lore_world() -> Project:
+    from test_split_project import splitting
+
+    return splitting()
+
+
+def find_nested(project: Project, key: str) -> dict[str, object]:
+    for e in project.ordered_events():
+        found = e.payload.get(key)
+        if isinstance(found, dict) and found.get("name") and found.get("id"):
+            return dict(found)
+    pytest.fail(f"the fixture history has no {key}: these tests need one")
+
+
+def test_renaming_a_place_rewrites_its_payload_and_every_text_that_mentions_it() -> None:
+    from mapsimulation.edit import rename_lore
+
+    project = lore_world()
+    place = find_nested(project, "place")
+    old, ident = str(place["name"]), str(place["id"])
+    result = rename_lore(project, "place", ident, "  Brightwater   Keep ")
+    renamed = result.project
+    assert old not in {
+        str(e.payload["place"]["name"])  # type: ignore[index]  # (a place payload is a dict)
+        for e in renamed.events
+        if isinstance(e.payload.get("place"), dict)
+    }
+    assert not any(old in e.text for e in renamed.events)
+    mentions = [e for e in renamed.events if "Brightwater Keep" in e.text]
+    assert mentions
+    founding = next(
+        e for e in renamed.events if isinstance(e.payload.get("place"), dict)
+        and e.payload["place"]["id"] == ident  # type: ignore[index]
+    )  # fmt: skip
+    assert founding.pinned
+    assert founding.source == "dm"
+
+
+def test_renaming_a_war_changes_both_its_events_but_pins_nothing() -> None:
+    from mapsimulation.edit import rename_lore
+
+    project = lore_world()
+    named = [e for e in project.ordered_events() if isinstance(e.payload.get("war_name"), str)]
+    assert named, "the fixture history has no named war: this test needs one"
+    old = str(named[0].payload["war_name"])
+    renamed = rename_lore(project, "war", old, "War of the Test").project
+    after = [e for e in renamed.events if e.payload.get("war_name") == "War of the Test"]
+    assert len(after) == sum(e.payload.get("war_name") == old for e in named)
+    assert not any(e.payload.get("war_name") == old for e in renamed.events)
+    assert not any(e.pinned for e in after)
+
+
+def test_rename_refuses_bad_names_duplicates_and_unknown_things() -> None:
+    from mapsimulation.edit import rename_lore
+
+    project = lore_world()
+    place = find_nested(project, "place")
+    ident = str(place["id"])
+    for bad in ("", "   ", "x" * 500, "{people:a}", "bell\x07"):
+        with pytest.raises(ProjectError):
+            rename_lore(project, "place", ident, bad)
+    with pytest.raises(ProjectError):
+        rename_lore(project, "place", "plc-nope", "Fine Name")
+    with pytest.raises(ProjectError):
+        rename_lore(project, "king", ident, "Fine Name")
+    same = rename_lore(project, "place", ident, str(place["name"]))
+    assert same.project.events == project.events
+
+
+def test_a_name_with_a_line_break_is_stored_on_one_line() -> None:
+    from mapsimulation.edit import rename_lore
+
+    project = lore_world()
+    ident = str(find_nested(project, "place")["id"])
+    renamed = rename_lore(project, "place", ident, "Two\nLines").project
+    assert any("Two Lines" in e.text for e in renamed.events)
+
+
+def test_rename_only_replaces_whole_names_in_text() -> None:
+    from mapsimulation.edit import rename_lore
+
+    project = lore_world()
+    place = find_nested(project, "place")
+    ident, old = str(place["id"]), str(place["name"])
+    marker = Event(
+        id="zz-marker",
+        time=project.events[0].time,
+        kind=EventKind.NOTE,
+        actors=(),
+        text=f"{old}ward and {old}. Also x{old}y.",
+    )
+    seeded = project.evolve(events=(*project.events, marker))
+    renamed = rename_lore(seeded, "place", ident, "Newname").project
+    text = next(e.text for e in renamed.events if e.id == "zz-marker")
+    assert text == f"{old}ward and Newname. Also x{old}y."

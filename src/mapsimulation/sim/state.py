@@ -60,7 +60,8 @@ place      event.region (a region on the map) and payload.action (one of lore.PL
            lore.PLACE_KINDS, the id new; at most MAX_PLACES_PER_REGION places per region).
            "fall": actors=() or (people,); payload.place_id a place still standing in that same
            region and payload.cause (one of lore.PLACE_CAUSES); it becomes a ruin. Places are
-           lore: the rules never read them. Who holds one is whoever owns its region now.
+           lore, except that a standing one raises its region's capacity by SimParams.place_effect
+           (``place_boost``). Who holds one is whoever owns its region now.
 succession actors=(people,), alive; payload.figure {id, name, number?, epithet?} (the new ruler)
            and payload.reason (one of lore.SUCCESSION_REASONS). Replaces the people's ruler;
            the rules never read it (rulers are lore), and an extinction clears it.
@@ -99,7 +100,7 @@ from mapsimulation.lore import (
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
 from mapsimulation.regions import Region, RegionMap
-from mapsimulation.sea import compute_sea_links
+from mapsimulation.sea import compute_sea_gaps, links_from_gaps
 
 # How much each resource adds to a region's value at ``land_value`` 1 (see ``region_value``).
 _WATER_RICHNESS = 0.5
@@ -120,6 +121,16 @@ Snapshot = tuple[object, ...]
 
 _REGION_KEY = re.compile(r"0|[1-9][0-9]{0,8}")  # a region number as a JSON object key
 MIN_FOUNDING_POPULATION = 1.0
+# How much each kind of standing place adds to its region's capacity (times SimParams.place_effect).
+PLACE_WEIGHT: dict[str, float] = {
+    "capital": 1.0,
+    "port": 0.6,
+    "city": 0.5,
+    "holy_site": 0.25,
+    "monument": 0.2,
+    "fortress": 0.1,
+    "battlefield": 0.0,
+}
 TRADE_ROUTE_CAP = 3  # routes beyond this add no further capacity (and the engine opens none)
 MAX_POPULATION = 1e12
 DISASTER_TYPES = (
@@ -164,6 +175,7 @@ class SimContext:
     capacity: tuple[float, ...] = field(init=False)
     sea: tuple[frozenset[int], ...] = field(init=False)  # boat-reachable regions per region
     reach: tuple[frozenset[int], ...] = field(init=False)  # land neighbours plus sea links
+    sea_gap: dict[tuple[int, int], int] = field(init=False)  # boat distance per linked (low, high)
     value: tuple[float, ...] = field(init=False)  # how much each region is worth wanting (>= 1)
 
     def __post_init__(self) -> None:
@@ -178,7 +190,9 @@ class SimContext:
             "value",
             tuple(region_value(r, self.params.land_value) for r in self.regions.regions),
         )
-        sea = compute_sea_links(self.regions, self.params.sea_range)
+        gaps = compute_sea_gaps(self.regions, self.params.sea_range, self.params.sea_bridge)
+        object.__setattr__(self, "sea_gap", gaps)
+        sea = links_from_gaps(len(self.regions.regions), gaps)
         object.__setattr__(self, "sea", sea)
         reach = tuple(n | s for n, s in zip(self.regions.neighbors, sea, strict=True))
         object.__setattr__(self, "reach", reach)
@@ -264,6 +278,7 @@ class WorldState:
         self.faiths: dict[str, Faith] = {}  # every faith the history has defined
         self.faith_of: dict[str, str] = {}  # living peoples' faiths (a people may have none)
         self.places: dict[str, Place] = {}  # every named place founded (ruined ones too)
+        self.place_boost: dict[int, float] = {}  # region -> weight of its best standing place
 
     # ---- queries -----------------------------------------------------------------------
 
@@ -290,9 +305,14 @@ class WorldState:
     def trade_partners(self, people_id: str) -> list[str]:
         return sorted(next(iter(k - {people_id})) for k in self.trade if people_id in k)
 
+    def region_capacity(self, region: int) -> float:
+        """What ``region`` supports now: its land capacity, more where a good place stands."""
+        boost = self.place_boost.get(region, 0.0)
+        return self.ctx.capacity[region] * (1.0 + self.ctx.params.place_effect * boost)
+
     def capacity_of(self, people_id: str) -> float:
-        """Land capacity, plus ``trade_bonus`` per open trade route (up to TRADE_ROUTE_CAP)."""
-        land = sum(self.ctx.capacity[r] for r in self.regions_of.get(people_id, ()))
+        """Land capacity (more where a place stands), plus ``trade_bonus`` per open trade route."""
+        land = sum(self.region_capacity(r) for r in self.regions_of.get(people_id, ()))
         routes = min(len(self.trade_partners(people_id)), TRADE_ROUTE_CAP)
         return land * (1.0 + self.ctx.params.trade_bonus * routes)
 
@@ -359,6 +379,7 @@ class WorldState:
         clone.faiths = dict(self.faiths)
         clone.faith_of = dict(self.faith_of)
         clone.places = dict(self.places)
+        clone.place_boost = dict(self.place_boost)
         return clone
 
     # ---- reducer -----------------------------------------------------------------------
@@ -752,7 +773,9 @@ class WorldState:
         if len(self.places_in(region)) >= MAX_PLACES_PER_REGION:
             msg = f"event {e.id}: region {region} already holds {MAX_PLACES_PER_REGION} places"
             raise InvalidEventError(msg)
+        self._commit_region(region, e.time)  # (growth up to now used the old capacity)
         self.places[ident] = Place(ident, name, str(kind), region, pid, e.time)
+        self._refresh_boost(region)
 
     def _place_falls(self, e: Event, region: int) -> None:
         if len(e.actors) > 1:
@@ -772,7 +795,27 @@ class WorldState:
         if cause not in PLACE_CAUSES:
             msg = f"event {e.id}: cause must be one of {PLACE_CAUSES}"
             raise InvalidEventError(msg)
+        self._commit_region(region, e.time)
         self.places[place.id] = replace(place, fell=e.time, fell_cause=str(cause))
+        self._refresh_boost(region)
+
+    def _commit_region(self, region: int, time: float) -> None:
+        """Fold growth into whoever holds ``region`` before a place changes its capacity.
+
+        Skipped when ``place_effect`` is 0, where places change no number, so the off path commits
+        at exactly the times it always did.
+        """
+        owner = self.owner[region]
+        if owner is not None and self.ctx.params.place_effect > 0.0:
+            self._commit(owner, time)
+
+    def _refresh_boost(self, region: int) -> None:
+        weights = [PLACE_WEIGHT.get(p.kind, 0.0) for p in self.standing_in(region)]
+        best = max(weights, default=0.0)
+        if best > 0.0:
+            self.place_boost[region] = best
+        else:
+            self.place_boost.pop(region, None)
 
     def _faith(self, e: Event) -> None:
         (pid,) = self._actors(e, 1)

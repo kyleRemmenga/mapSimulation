@@ -12,6 +12,11 @@ raising the range beyond the widest gap you want crossed changes little. Any two
 different landmasses that touch the same water cell (a one-cell strait) are always linked, even
 if another coast claimed that cell first.
 
+Bridges: with ``bridge_distance`` > 0, groups of landmasses that no in-range link joins are
+connected anyway by the shortest crossing between them (up to ``max_distance + bridge_distance``
+cells), a minimum spanning forest over the landmass groups, so a wide ocean does not leave an
+island out of reach for ever. Links within ``max_distance`` are the same with or without it.
+
 All water counts as navigable, including inland lakes: a lake with an island in it is a boat
 route between the island and the shore.
 """
@@ -27,35 +32,82 @@ from mapsimulation.regions import RegionMap
 _STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
-def compute_sea_links(regions: RegionMap, max_distance: float) -> tuple[frozenset[int], ...]:
-    """Sea-linked regions for every region id (symmetric; empty if ``max_distance < 2``)."""
+def compute_sea_gaps(
+    regions: RegionMap, max_distance: float, bridge_distance: float = 0.0
+) -> dict[tuple[int, int], int]:
+    """The boat distance (cells) of every sea link, keyed by the region pair ``(low, high)``.
+
+    The shortest route found for the pair; a one-cell strait is 2. Empty if ``max_distance < 2``.
+    With ``bridge_distance`` > 0 the shortest crossings that join otherwise separate groups of
+    landmasses are added too, up to ``max_distance + bridge_distance`` cells.
+    """
     count = len(regions.regions)
-    empty: tuple[frozenset[int], ...] = tuple(frozenset() for _ in range(count))
     if count == 0 or max_distance < 2:
-        return empty
+        return {}
     labels = regions.labels
     landmass = np.array([r.landmass for r in regions.regions], dtype=np.intp)
-    owner, dist, shared = _flood(labels, int(max_distance))
-    pairs: set[tuple[int, int]] = set()
+    reach = max_distance + max(0.0, bridge_distance)
+    owner, dist, shared = _flood(labels, int(reach))
+    gaps: dict[tuple[int, int], int] = {}
+    wide: dict[tuple[int, int], int] = {}  # crossings beyond ``max_distance``, bridge candidates
 
     for a, b, da, db in _neighbour_pairs(labels, owner, dist):
         if a < 0 or b < 0 or a == b or landmass[a] == landmass[b]:
             continue
-        if da + db + 1 <= max_distance:
-            pairs.add((a, b) if a < b else (b, a))
+        key = (a, b) if a < b else (b, a)
+        total = da + db + 1
+        if total <= max_distance:
+            gaps[key] = min(gaps.get(key, total), total)
+        elif total <= reach:
+            wide[key] = min(wide.get(key, total), total)
 
     for regions_at_cell in shared.values():  # a strait one water cell wide: distance 2
         ordered = sorted(regions_at_cell)
         for i, a in enumerate(ordered):
             for b in ordered[i + 1 :]:
                 if landmass[a] != landmass[b]:
-                    pairs.add((a, b))
+                    gaps[(a, b)] = 2
+    if wide:
+        _bridge(gaps, wide, landmass)
+    return gaps
 
+
+def _bridge(
+    gaps: dict[tuple[int, int], int],
+    wide: dict[tuple[int, int], int],
+    landmass: NDArray[np.intp],
+) -> None:
+    """Add the shortest ``wide`` crossings that join landmass groups the ``gaps`` leave apart."""
+    parent: dict[int, int] = {}
+
+    def find(x: int) -> int:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in gaps:
+        parent[find(int(landmass[a]))] = find(int(landmass[b]))
+    for (a, b), gap in sorted(wide.items(), key=lambda item: (item[1], item[0])):
+        root_a, root_b = find(int(landmass[a])), find(int(landmass[b]))
+        if root_a != root_b:
+            parent[root_a] = root_b
+            gaps[(a, b)] = gap
+
+
+def links_from_gaps(count: int, gaps: dict[tuple[int, int], int]) -> tuple[frozenset[int], ...]:
+    """Sea-linked regions for every region id (symmetric), from the gaps of ``compute_sea_gaps``."""
     links: list[set[int]] = [set() for _ in range(count)]
-    for a, b in pairs:
+    for a, b in gaps:
         links[a].add(b)
         links[b].add(a)
     return tuple(frozenset(s) for s in links)
+
+
+def compute_sea_links(regions: RegionMap, max_distance: float) -> tuple[frozenset[int], ...]:
+    """Sea-linked regions for every region id (symmetric; empty if ``max_distance < 2``)."""
+    return links_from_gaps(len(regions.regions), compute_sea_gaps(regions, max_distance))
 
 
 def _flood(

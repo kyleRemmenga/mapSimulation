@@ -85,7 +85,9 @@ def test_land_expansion_without_a_payload_still_works() -> None:
 
 def test_the_reducer_does_not_second_guess_sea_links() -> None:
     """History events are facts: a later change to sea_range must not invalidate them."""
-    ctx = two_islands(gap=30, peoples=(make_people("a"),))  # far beyond the default range
+    ctx = two_islands(  # far beyond the default range
+        gap=30, peoples=(make_people("a"),), params=SimParams(sea_bridge=0.0)
+    )
     assert not any(ctx.sea)
     state = WorldState(ctx, 0.0)
     state.apply(make_event(K.FOUNDING, ("a",), region=0, population=100))
@@ -116,7 +118,10 @@ def test_a_crowded_people_with_no_free_land_sails_to_the_next_island() -> None:
 
 
 def test_nobody_sails_when_sea_travel_is_off_or_out_of_range() -> None:
-    for params in (SimParams(sea_range=0.0), SimParams(sea_range=3.0)):  # gap 4 needs range 5
+    for params in (
+        SimParams(sea_range=0.0),
+        SimParams(sea_range=3.0, sea_bridge=0.0),
+    ):  # gap 4 needs range 5
         ctx = two_islands(
             peoples=(make_people("a", ambition=1.0, seafaring=1.0, belligerence=0.0, martial=0.0),),
             params=params,
@@ -124,6 +129,16 @@ def test_nobody_sails_when_sea_travel_is_off_or_out_of_range() -> None:
         result = run(ctx, {"a": 0})
         assert not by_sea(result.events, K.EXPANSION)
         assert result.state.owner == ["a", None]
+
+
+def test_a_bridge_lets_a_people_sail_beyond_the_range() -> None:
+    ctx = two_islands(
+        gap=30,
+        peoples=(make_people("a", ambition=1.0, seafaring=1.0, belligerence=0.0, martial=0.0),),
+        params=SimParams(sea_settlement_chance=1.0, sea_gap_effect=0.0),
+    )
+    assert ctx.sea[0] == frozenset({1})
+    assert by_sea(run(ctx, {"a": 0}).events, K.EXPANSION)
 
 
 def test_a_people_must_be_crowded_before_it_sails() -> None:
@@ -149,7 +164,7 @@ def test_no_one_sails_while_there_is_free_land_to_walk_to() -> None:
     # A lukewarm expander often passes on settling the free neighbouring region on its own
     # island; it still must not take to the boats while that land is available.
     p = make_people("a", ambition=0.0, seafaring=0.0, belligerence=0.0, martial=0.0)
-    params = SimParams(sea_settlement_chance=1.0)
+    params = SimParams(sea_settlement_chance=1.0, sea_gap_effect=0.0)
     ctx = two_islands(left_width=20, peoples=(p,), params=params)
     home = 0
     assert len(ctx.regions.regions_on_landmass(ctx.regions.regions[home].landmass)) == 2
@@ -199,7 +214,7 @@ def three_islands() -> SimContext:
     cells[0:9, 14:24] = int(Terrain.FOREST)
     cells[11:20, 14:24] = int(Terrain.DESERT)
     peoples = (make_people("a", ambition=1.0, seafaring=1.0),)
-    params = SimParams(sea_settlement_chance=1.0)
+    params = SimParams(sea_settlement_chance=1.0, sea_gap_effect=0.0)
     return make_ctx(cells, target=1000, peoples=peoples, params=params)
 
 
@@ -244,7 +259,7 @@ def test_boats_leave_from_the_lowest_numbered_owned_region_that_reaches_the_targ
         cells,
         target=100,
         peoples=(make_people("a", ambition=1.0, seafaring=1.0),),
-        params=SimParams(sea_settlement_chance=1.0),
+        params=SimParams(sea_settlement_chance=1.0, sea_gap_effect=0.0),
     )
     by_x = sorted(ctx.regions.regions, key=lambda r: r.centroid[0])
     left, middle, right = (r.id for r in by_x)
@@ -267,7 +282,7 @@ def test_with_several_coasts_to_sail_from_the_lowest_numbered_is_used() -> None:
         cells,
         target=100,
         peoples=(make_people("a", ambition=1.0, seafaring=1.0),),
-        params=SimParams(sea_settlement_chance=1.0),
+        params=SimParams(sea_settlement_chance=1.0, sea_gap_effect=0.0),
     )
     left = sorted(r.id for r in ctx.regions.regions_on_landmass(0))
     (right,) = (r.id for r in ctx.regions.regions_on_landmass(1))
@@ -304,7 +319,7 @@ def test_a_people_that_sails_does_not_also_declare_war_that_turn() -> None:
         cells,
         target=100,
         peoples=peoples,
-        params=SimParams(sea_settlement_chance=1.0, war_chance=1.0),
+        params=SimParams(sea_settlement_chance=1.0, war_chance=1.0, sea_gap_effect=0.0),
     )
     right = ctx.regions.regions_on_landmass(ctx.regions.regions[-1].landmass)[0].id
     (shore,) = ctx.sea[right]
@@ -452,7 +467,7 @@ def test_sea_parameters_default_to_a_modest_range() -> None:
 
 
 def test_nobody_sails_to_a_coast_that_lies_in_ruins() -> None:
-    params = SimParams(sea_settlement_chance=1.0)
+    params = SimParams(sea_settlement_chance=1.0, sea_gap_effect=0.0)
     ctx = two_islands(peoples=(make_people("a", ambition=1.0, seafaring=1.0),), params=params)
     for seed in range(10):
         engine = _Engine(ctx, random.Random(seed), 0.0, 100.0)
@@ -463,3 +478,39 @@ def test_nobody_sails_to_a_coast_that_lies_in_ruins() -> None:
         assert not engine._try_sea_settlement("a", 1.0)  # pyright: ignore[reportPrivateUsage]
         assert not engine.events
         assert engine._try_sea_settlement("a", 50.0)  # pyright: ignore[reportPrivateUsage]
+
+
+# ---- wide water is harder to cross ------------------------------------------------------------
+
+
+def sailings(gap: int, effect: float, seeds: int = 200) -> int:
+    params = SimParams(sea_settlement_chance=0.5, sea_gap_effect=effect)
+    count = 0
+    for seed in range(seeds):
+        ctx = two_islands(gap, params=params, peoples=(make_people("a", seafaring=1.0),))
+        engine = _Engine(ctx, random.Random(seed), 0.0, 1000.0)
+        engine.state.apply(make_event(K.FOUNDING, ("a",), region=0, population=500))
+        count += engine._try_sea_settlement("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+    return count
+
+
+def test_gap_ease_is_exactly_one_when_off_and_falls_with_the_width_when_on() -> None:
+    for effect, expected in ((0.0, 1.0), (1.0, None)):
+        ctx = two_islands(2, params=SimParams(sea_gap_effect=effect), peoples=(make_people("a"),))
+        engine = _Engine(ctx, random.Random(0), 0.0, 1000.0)
+        last = len(ctx.regions.regions) - 1
+        ease = engine._gap_ease(0, last)  # pyright: ignore[reportPrivateUsage]
+        if expected is not None:
+            assert ease == expected
+        else:
+            gap = ctx.sea_gap[(0, last)]
+            assert ease == pytest.approx(1 / (1 + gap / ctx.params.sea_range))
+            assert engine._gap_ease(last, 0) == ease  # pyright: ignore[reportPrivateUsage]
+            assert engine._gap_ease(0, 0) == 1.0  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_wider_sea_is_sailed_less_often_and_the_effect_off_changes_nothing() -> None:
+    narrow, wide = sailings(1, 1.0), sailings(6, 1.0)
+    assert wide < narrow
+    assert sailings(1, 0.0) == sailings(6, 0.0), "with the effect off the width does not matter"
+    assert sailings(6, 0.0) > wide

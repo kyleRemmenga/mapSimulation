@@ -16,6 +16,7 @@
     <span class="spacer"></span>
     <button id="simulate" type="button" class="primary" hidden>Simulate history</button>
     <button id="export-history" type="button" hidden>Export Markdown</button>
+    <button id="print-history" type="button" hidden title="Opens the chronicle as a page you can print or save as PDF">Print chronicle</button>
     <button id="clear-history" type="button" hidden>Clear history</button>
   </header>
 
@@ -26,8 +27,17 @@
           <summary>Layers</summary>
           <div class="menu-body" role="group" aria-label="What the map shows">
             <label><input type="checkbox" id="show-owners" checked> Show peoples</label>
+            <label>Colour by
+              <select id="color-by">
+                <option value="people">People</option>
+                <option value="culture">Culture</option>
+                <option value="faith">Faith</option>
+              </select>
+            </label>
             <label><input type="checkbox" id="show-borders" checked> Region borders</label>
             <label><input type="checkbox" id="show-places" checked> Places</label>
+            <label><input type="checkbox" id="show-place-names"> Place names (when zoomed in)</label>
+            <label><input type="checkbox" id="dim-filtered" checked> Dim regions outside the log filter</label>
             <label><input type="checkbox" id="show-backdrop"> Original map</label>
           </div>
         </details>
@@ -43,6 +53,7 @@
       <div class="canvas-wrap">
         <canvas id="map" tabindex="0" aria-label="World map; click a region to select it. Scroll or press plus and minus to zoom, arrow keys to pan"></canvas>
         <img id="backdrop" alt="" hidden>
+        <canvas id="overlay" aria-hidden="true"></canvas>
       </div>
       <div class="timeline">
         <button id="play" type="button" aria-label="Play">▶</button>

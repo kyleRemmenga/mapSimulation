@@ -243,7 +243,7 @@ def _duplicate_first_event(d: dict[str, Any]) -> None:
 
 
 BAD_DOCS: list[tuple[Mutator, str]] = [
-    (_set(schema_version=4), "newer version"),
+    (_set(schema_version=7), "newer version"),
     (_set(schema_version=0), "unsupported"),
     (_set(schema_version=True), "schema_version"),
     (_drop("schema_version"), "schema_version"),
@@ -525,10 +525,74 @@ def test_a_version_2_project_keeps_the_rules_it_was_made_under(tmp_path: Path) -
     save_project(make_project(), tmp_path)
     doc = read_doc(tmp_path)
     doc["schema_version"] = 2
-    for name in ("land_value", "barrier_effect", "isolation_effect"):
+    for name in (
+        "land_value",
+        "barrier_effect",
+        "isolation_effect",
+        "place_effect",
+        "sea_gap_effect",
+        "sea_bridge",
+    ):
         doc["config"]["sim"].pop(name, None)
     write_doc(tmp_path, doc)
 
     sim = load_project(tmp_path).config.sim
 
     assert (sim.land_value, sim.barrier_effect, sim.isolation_effect) == (0.0, 0.0, 0.0)
+    assert sim.place_effect == 0.0
+    assert (sim.sea_gap_effect, sim.sea_bridge) == (0.0, 0.0)
+
+
+def test_a_version_3_project_keeps_the_capacity_it_was_recorded_with(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 3
+    doc["config"]["sim"].pop("place_effect", None)
+    write_doc(tmp_path, doc)
+
+    loaded = load_project(tmp_path)
+
+    assert loaded.config.sim.place_effect == 0.0  # (its populations were recorded without places)
+    save_project(loaded, tmp_path)
+    assert read_doc(tmp_path)["schema_version"] == storage.SCHEMA_VERSION
+
+
+def test_a_new_project_keeps_the_default_place_effect(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    assert load_project(tmp_path).config.sim.place_effect == 0.2
+
+
+def test_a_version_4_project_keeps_the_crossings_it_was_recorded_with(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 4
+    doc["config"]["sim"].pop("sea_gap_effect", None)
+    write_doc(tmp_path, doc)
+
+    assert load_project(tmp_path).config.sim.sea_gap_effect == 0.0
+
+
+def test_a_version_5_project_keeps_the_links_it_was_recorded_with(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 5
+    doc["config"]["sim"].pop("sea_bridge", None)
+    write_doc(tmp_path, doc)
+
+    assert load_project(tmp_path).config.sim.sea_bridge == 0.0
+
+
+def test_an_old_file_with_no_sim_block_gets_every_later_setting_switched_off(
+    tmp_path: Path,
+) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 2
+    doc["config"].pop("layout_version", None)
+    doc["config"].pop("sim", None)
+    write_doc(tmp_path, doc)
+
+    sim = load_project(tmp_path).config.sim
+
+    assert (sim.land_value, sim.barrier_effect, sim.isolation_effect) == (0.0, 0.0, 0.0)
+    assert (sim.place_effect, sim.sea_gap_effect, sim.sea_bridge) == (0.0, 0.0, 0.0)

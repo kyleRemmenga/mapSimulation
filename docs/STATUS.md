@@ -1,8 +1,9 @@
 # Project status
 
-Last updated: 2026-10-19. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
-Layers menu and map zoom). Work on `feature/geography` is complete and committed (phases 1-4: border strength, a
-versioned natural region layout for new projects, land value and travel cost, isolation splits); a PR is about to be opened.
+Last updated: 2026-10-20. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
+Layers menu and map zoom). PRs #11 (`feature/geography`: border strength, a versioned natural region layout for new projects, land value and
+travel cost, isolation splits) and #12 (`feature/todo-batch`, stacked on it) are open. `feature/lore-rules` is stacked on
+#12; PR #13 (`feature/lore-rules`, 7 commits, below) is open too. `feature/seeds-and-more` is stacked on #13 (5 commits committed, below, plus the uncommitted work under it) and has no PR yet.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -82,8 +83,8 @@ usage is in `README.md`.
   fortress, holy_site, monument, battlefield; fall causes war, disaster, abandonment). `event.region` carries the
   region, so region history and the layout guard pick places up; at most 12 per region. Reducer state
   `WorldState.places` (a `Place` record: founder, founded, fell, fell_cause; `places_in`, `standing_in`). The holder is
-  derived (owner of the region now) and places survive their owner's extinction. Lore only: no rule reads places, all
-  draws are on the lore stream (`lrng`), `DECISIONS` is unchanged, `GOLDEN` re-pinned. Engine hooks: a capital in each
+  derived (owner of the region now) and places survive their owner's extinction. Originally lore only; since `feature/lore-rules` places raise capacity (see below).
+  Names are drawn on `lrng`, `GOLDEN` re-pinned. Engine hooks: a capital in each
   starting people's homeland (and for a forced founding); a seat of power for a people born of a split that holds no
   settlement; 12% of newly settled regions become a named settlement (port if coastal and sea-linked, fortress if
   mountain-dominant, else city; every sea settlement is a port); battlefields at decisive wars' battle regions;
@@ -111,7 +112,8 @@ usage is in `README.md`.
   neighbouring pair, 0 open .. 1 a wall, from the terrain either side via `regions.BARRIER`; not in the fingerprint).
   `ProjectConfig.layout_version`: 1 classic (default, what every saved project keeps) or 2 natural (watershed growth so
   borders settle on ridges and river banks, seeds on passable land, regions across a single-cell river become
-  neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects); `POST /projects` sets 2
+  neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects and sets `land_value`, `barrier_effect` and `isolation_effect` to 0 in their
+`sim` params, so re-simulating an old project keeps the rules it was made under); `POST /projects` sets 2
   for new ones; layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
   (neighbour id string -> strength). UI: Settings "Region layout" select, Region panel lists borders with a word from
   `lib.js borderWord`. Phase 3 (below) makes the rules read barriers; phase 4 adds isolation splits.
@@ -141,11 +143,81 @@ usage is in `README.md`.
   (`SPLIT_CAUSES`); `_split` gained `cut_off`. The child drifts into its own culture more often (`_DRIFT_ISOLATION` 0.45) and
   follows a heresy more often (`_HERESY_ISOLATION` 0.25). Settings label added. `NO_LORE_RULES` now also sets
   `isolation_effect=0`; `GOLDEN` re-pinned. New `tests/test_isolation.py`.
-- Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
+- Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button. Each people's section now has
+  Rulers, Wars, Culture, Faith and Places subsections (empty ones left out; `history._people_sections`); the endpoint passes
+  the replayed state's deaths so a collapse-ended people's wars close, and still exports (without end dates) if the history does not replay.
+- TODO batch (`feature/todo-batch`, committed, 10 commits): the Settings form keeps unsaved edits across panel rebuilds
+  (`S.settingsDraft`); map zoom is remembered per project (localStorage `zoom:<slug>`, `lib.js savedZoom`); touch pinch to
+  zoom and two-finger pan (`lib.js pinchZoom`); Layers menu gains **Colour by** People/Culture/Faith (kept in localStorage
+  `colorBy`; `GET /state` peoples now carry `culture` and `faith` as `{id, name}` or null; colours via `lib.js groupColor`; the
+  key lists one swatch per culture or faith) and **Place names (when zoomed in)** (from 150% zoom, `lib.js placeLabel`);
+  pinned and DM events are set apart in the log (a "pinned" badge) with a **Pinned only** chip (`GET /events?pinned=true|false`);
+  the log can be narrowed to a From/To span of years and to the region selected on the map (the existing `start`, `end`
+  and `region` parameters); `_Engine._may_split` is the one guard shared by `_try_split` and `_try_isolation` (no history
+  changes); CI has a separate `e2e` job running `scripts/e2e.sh` with Playwright installed in the workflow; the
+  water-invariant test now imports `check_history` at module level.
+- Lore feeds the rules (`feature/lore-rules`, committed, 7 commits; each re-pinned `GOLDEN`, `DECISIONS` unchanged):
+  - Sea crossings count as a moderate barrier (`engine._SEA_BARRIER` 0.5) in alliance and trade partner weights, so a
+    walled-off neighbour is no worse than a stranger across the water.
+  - Capital moves: a people that loses its capital raises a new one in its richest held region (`_reseat`, no draw; place
+    event `payload.reason == "relocation"`, `payload.replaces` = the old id).
+  - Places are no longer pure lore: `SimParams.place_effect` (default 0.2; 0 = off) raises a region's capacity while a
+    place stands (`state.PLACE_WEIGHT`: capital 1.0, port 0.6, city 0.5, holy site 0.25, monument 0.2, fortress 0.1,
+    battlefield 0; `WorldState.place_boost`). Whether a place exists (settlement, holy site, monument, sack) is now rolled on
+    the fate stream `frng` (names stay on `lrng`). Reported balance, 12 worlds x 1000 years, effect 0 -> 0.2: 4 peoples
+    wars/century 1.65 -> 1.84, extinct share 0.18 -> 0.15; 8 peoples 3.2 -> 3.54, 0.29 -> 0.29 (from `docs/TODO.md`; not re-run by me).
+  - `faith_effect` also raises a people's odds of war when a rival creed is within reach (`engine._crusade`, no draw).
+    Reported, effect 0 -> 0.3: 4 peoples wars/century 1.77 -> 1.86, extinct 0.14 -> 0.12; 8 peoples 3.58 -> 3.75, 0.32 -> 0.29.
+  - Isolation's core is the piece holding the capital (the richest if none or several).
+  - Named treaties: every war ends under a named truce or peace, stored as `treaty` in the `war_ended` payload
+    (`lore.treaty_name`, `lrng`); shown in the log, Details wars and export.
+  - Eras: `lore.eras_of` folds named ages (a meteor, collapse, extinction or a war taking 3+ regions; at least 100 years
+    apart, at most 12) with legends; `GET .../eras`, an Ages section in the History tab and in the export. Derived.
+  - DM renaming: `edit.rename_lore`, `POST .../rename`, "Rename..." buttons on the Details page.
+  - Migration: storage schema 4 (`_migrate_3_to_4`) sets `place_effect` to 0 on saved projects, so their recorded populations replay as written. `NO_LORE_RULES` also sets `place_effect=0`.
+- Seeds and more (`feature/seeds-and-more`, committed, 5 commits):
+  - Map dimming: `GET /events?touched=true` adds `touched` (region id -> how many of all the chosen events concern it,
+    via `history.event_regions`); with a narrowed log the map greys regions outside it (Layers: **Dim regions outside the
+    log filter**, on by default).
+  - Alternate timelines: `POST /compare {variant}` re-rolls the whole history from the start (pinned facts and homelands
+    kept) and returns `current` and `alternate` as `compare.timeline_stats` (event counts, peoples alive, each people's
+    population and land share) plus a `warnings` count; it saves nothing. Settings > **Alternate timelines** shows the table
+    and **Keep the other timeline**, which posts the same `variant` to `/reroll` from the first year. These are timelines,
+    not seeds, because changing the seed redraws the map and discards the history.
+  - Export: the chronicle is grouped by age when there is more than one, and ends with a Gazetteer (`history.gazetteer`:
+    named regions with terrain, holder, places, event count, ruin; skipped if the layout changed). `GET .../print.html`
+    and a **Print chronicle** button give a print-ready page (`history.markdown_to_html` escapes all text).
+  - Epithets and tales: `lore.epithet_of` (derived: vanished, unbroken, victorious, conquering, embattled, seafaring,
+    sworn; reason included) and `lore.myths_of` (up to 3 tales from the biggest won wars that have a commander and battle).
+    `GET .../details` adds `epithet` and `myths`; Details shows "Known as ..." and a Tales section; both are in the export.
+  - Sea gaps: `SimParams.sea_gap_effect` (default 0.5; 0 = off). `sea.compute_sea_gaps` gives each sea link's boat distance;
+    `SimContext.sea_gap`; `engine._gap_ease` = 1 / (1 + effect x gap / sea_range) weights sea-settlement targets and the
+    odds of sailing, and `_sea_ease` weights sea war targets; sailors leave from the narrowest shore; exactly 1.0 when off,
+    no extra draw. Storage schema 5 (`_migrate_4_to_5`) sets it to 0 on saved projects. `NO_LORE_RULES` also sets
+    `sea_gap_effect=0`. No balance check with the effect on is recorded here.
+- Seeds and more, uncommitted work on the same branch (reported by the author; I read the code and collected the tests but did not run the suite or the balance checks):
+  - Sea bridges: `SimParams.sea_bridge` (default 100 cells; 0 = off). `sea_range` is absolute cells, so on big maps whole island
+    groups had no sea link. `sea.compute_sea_gaps(regions, max_distance, bridge_distance)` also collects crossings up to
+    `sea_range + sea_bridge` and adds, Kruskal-style (shortest first), only those that join landmass groups the in-range links leave
+    apart; in-range links are unchanged. `sea_gap_effect` weighs a long bridge down like any gap. Storage schema 6
+    (`_migrate_5_to_6`) sets it to 0 on saved projects; `NO_LORE_RULES` has `sea_bridge=0`; Settings label added. Reported balance,
+    islands maps, 60 worlds x 1000 years, `sea_bridge` 0 -> 100: 4 peoples wars/century 0.44 -> 0.53, extinct share 0.062 -> 0.054;
+    8 peoples 1.31 -> 1.67, 0.110 -> 0.138. On 300x200 islands maps over 6000 years every landmass in a reachable group is now settled.
+  - Plot armor: `People.favor` (0..1, default 0, DM-set; not a trait axis, so never rolled and not in the temperament). Engine
+    constants `_FAVOR_STRENGTH` 1.0 (war strength x up to 2), `_FAVOR_SHELTER` 0.5 (`_sheltered`: war and disaster casualty shares
+    x up to 0.5) and `_FAVOR_GROWTH` 0.5 (free-land expansion odds x up to 1.5); neutral at 0, no extra draws. `_person_json` omits
+    `favor` from a born people when it is 0, so stored events, `GOLDEN` and `DECISIONS` are unchanged; no migration. `PATCH /peoples/{id}`
+    accepts `favor`; UI: a "Favour of fate" slider (`lib.js FAVOR`, `readFavor`) in the add and edit forms. Reported balance, one favoured
+    people of 6 on a continent, 80 worlds x 1000 years, favour 0 / 0.5 / 1: mean regions held 13.3 / 22.0 / 30.0 of ~108, survived
+    0.82 / 0.94 / 0.96.
+  - Crisp place markers and names: drawn on a separate `#overlay` canvas sized to the displayed map times the device pixel ratio
+    (`main.js drawOverlay`), redrawn on zoom; the terrain canvas is still drawn at a fixed scale, so the land itself is still soft when zoomed.
+  - README rewritten (Install, Run, Your first world, feature groups). `docs/TODO.md` gained map-realism, AI-summary and
+    history-Q&A ideas.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1191 tests collected; runs in the pre-commit hook, ~150 s).
-- Last recorded run (the geography branch, phases 1-4): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
+- `./scripts/check.sh` (format, ruff, pyright strict, 1255 tests collected; runs in the pre-commit hook, ~150 s).
+- Last recorded run (the geography branch, phases 1-4; not re-run for later branches by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
   was confirmed to fail when its feature was broken.
@@ -154,15 +226,10 @@ usage is in `README.md`.
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
 
 ## Known gaps
-- `scripts/e2e.sh` now passes locally (Playwright in `~/tools/pw`); it is not part of `check.sh` or CI. It found
-  that the people Edit button had been broken since the trait axes (`...traits` spread), now fixed.
+- `scripts/e2e.sh` passes locally (Playwright in `~/tools/pw`); it is not part of `check.sh`. The new CI `e2e` job
+  has not been seen to run on GitHub yet. The e2e found that the people Edit button had been broken since the trait axes, now fixed.
 - No test for a pinned birth that becomes impossible after an earlier edit (the whole birth, siblings
   included, is replaced by a warning note and the edit is lost).
-- `tests/test_sim_hardening.py::test_invariants_on_worlds_with_water` can fail a Hypothesis health check
-  (nested `@given`) when run together with `tests/test_edit*.py`; it passes in the full `check.sh` run.
-
-- The Markdown export has no Places/Rulers/Wars/Culture/Faith sections of its own; war names, battles, commanders,
-  rulers, cultures, faiths and places appear only through the event text.
 - Lore leftovers: a DM-pinned succession at the same instant as an automatic one shows two rulers at that moment;
   a general can share a name with a ruler; `GET /relations` (not `/details`) does not close wars of peoples a
   collapse ended.
@@ -171,7 +238,6 @@ usage is in `README.md`.
 1. A pinned event naming a child born by a split after the cut keeps being skipped on re-simulation
    (regenerated children get new names and ids); the warning now says so.
 2. Relationship view ideas: a graph drawing, and showing relations on the map.
-   Lore ideas: eras and legends.
 3. `worlds/` is git-ignored (it holds the user's own projects); the old `worlds/test` sample was untracked.
 
 ## Ideas for later

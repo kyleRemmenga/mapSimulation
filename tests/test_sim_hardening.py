@@ -25,6 +25,7 @@ from mapsimulation.sim.setup import assign_homes
 from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, pair_key, replay
 from mapsimulation.storage import load_project, save_project
 from sim_helpers import make_ctx, make_event, make_people
+from test_sim_engine import check_history
 from test_sim_setup_run import map_png, project
 
 K = EventKind
@@ -58,10 +59,10 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 # (The reference run holds no isolation split either; tests/test_isolation.py covers that rule.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "83f699b28ba31d80be1603e1b188c4d97296f0494c5d15c4c6849e36f3d4d16a"
+GOLDEN = "beeae7e70654e4175fbec511bdc02a07de90765e7ab463b4286ba37879e3bc61"
 
 
-LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander"})
+LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander", "treaty"})
 LORE_KINDS = frozenset({K.SUCCESSION, K.CULTURE, K.FAITH, K.PLACE})
 # Rules that read lore (kinship) are switched off for the decisions pin, which therefore holds the
 # history exactly as it was before cultures existed.
@@ -71,6 +72,9 @@ NO_LORE_RULES = SimParams(
     land_value=0.0,
     barrier_effect=0.0,
     isolation_effect=0.0,
+    place_effect=0.0,
+    sea_gap_effect=0.0,
+    sea_bridge=0.0,
 )
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never
@@ -412,8 +416,6 @@ def test_the_test_map_is_not_degenerate() -> None:
     st.integers(2, 5),
 )
 def test_invariants_on_worlds_with_water(w: int, h: int, map_seed: int, seed: int, n: int) -> None:
-    from test_sim_engine import check_history
-
     rng = np.random.default_rng(map_seed)
     cells = rng.integers(0, len(Terrain), size=(h, w), dtype=np.uint8)
     peoples = tuple(
@@ -433,6 +435,6 @@ def test_a_win_that_takes_no_land_says_so_in_the_log() -> None:
     params = SimParams(stalemate_chance=0.0)
     texts = [e.text for e in duel_events(600, 500, 3, params=params, regions_each=1)]
     ended = next(t for t in texts if "defeat" in t)
-    assert ended.endswith("but take no land.")
+    assert "but take no land. It is sealed by " in ended
     land = [e.text for e in duel_events(50_000, 400, 3, params=params, regions_each=3)]
     assert any("taking {region:" in t for t in land)

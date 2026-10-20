@@ -320,6 +320,11 @@ def test_peoples_lifecycle(client: TestClient) -> None:
     ash = patched.json()["peoples"][0]
     assert (ash["honor"], ash["name"], ash["belligerence"]) == (0.2, "Ash Folk", 0.9)
     assert ash["temperament"]  # derived label, never stored
+    assert ash["favor"] == 0.0  # (plot armor starts off)
+    favoured = client.patch("/api/projects/aldoria/peoples/ash", json={"favor": 0.8})
+    assert favoured.status_code == 200
+    assert favoured.json()["peoples"][0]["favor"] == 0.8
+    assert client.patch("/api/projects/aldoria/peoples/ash", json={"favor": 2}).status_code == 400
     assert (
         client.patch("/api/projects/aldoria/peoples/ash", json={"id": "other"}).status_code == 400
     )
@@ -709,6 +714,87 @@ def test_export_is_markdown_with_a_chronicle_and_a_section_per_people(client: Te
     assert client.get("/api/projects/nope/export.md").status_code == 404
 
 
+def test_export_sections_carry_what_the_details_page_shows(client: TestClient) -> None:
+    simulated(client)
+    people = client.get("/api/projects/aldoria").json()["peoples"]
+    text = client.get("/api/projects/aldoria/export.md").text
+    for heading in ("### Rulers", "### Wars", "### Culture", "### Places"):
+        assert heading in text
+    seen = {"rulers": 0, "wars": 0, "places": 0}
+    for p in people:
+        details = client.get(f"/api/projects/aldoria/peoples/{p['id']}/details").json()
+        start = text.index(f"\n## {p['name']}\n")
+        end = text.find("\n## ", start + 1)
+        section = text[start : end if end >= 0 else len(text)]
+        for ruler in details["rulers"]:
+            assert f"**{ruler['title']}**" in section
+            seen["rulers"] += 1
+        for war in details["wars"]:
+            if war.get("name"):
+                assert f"**{war['name']}**" in section
+                seen["wars"] += 1
+        for place in details["places"]["founded"]:
+            assert f"**{place['name']}**" in section
+            seen["places"] += 1
+    assert all(seen.values()), seen
+    assert "{people:" not in text
+    assert "{region:" not in text
+
+
+def test_state_names_each_peoples_culture_and_faith(client: TestClient) -> None:
+    simulated(client)
+    peoples = client.get("/api/projects/aldoria/state").json()["peoples"]
+    cultures = [v["culture"] for v in peoples.values() if v["alive"]]
+    assert cultures
+    for found in cultures:
+        assert found is None or (found["id"] and found["name"])
+    assert any(c is not None for c in cultures)
+    faiths = [v["faith"] for v in peoples.values()]
+    assert all(f is None or (f["id"] and f["name"]) for f in faiths)
+    assert any(f is not None for f in faiths), "an 8-people world founds at least one faith"
+
+
+def test_events_can_be_filtered_to_pinned_ones(client: TestClient) -> None:
+    simulated(client)
+    base = "/api/projects/aldoria/events"
+    assert client.get(f"{base}?pinned=true").json()["total"] == 0
+    first = client.get(base).json()["events"][0]
+    patched = client.patch(
+        f"/api/projects/aldoria/events/{first['id']}",
+        json={"patch": {"pinned": True}, "mode": "record"},
+    )
+    assert patched.status_code == 200, patched.text
+    pinned = client.get(f"{base}?pinned=true").json()
+    assert pinned["total"] >= 1
+    assert all(e["pinned"] for e in pinned["events"])
+    total = client.get(base).json()["total"]
+    unpinned = client.get(f"{base}?pinned=false&limit=1000").json()
+    assert unpinned["total"] == total - pinned["total"]
+    assert unpinned["total"] > 0
+    assert not any(e["pinned"] for e in unpinned["events"])
+
+
+def test_events_can_be_limited_to_a_span_of_years(client: TestClient) -> None:
+    simulated(client)
+    base = "/api/projects/aldoria/events"
+    everything = client.get(f"{base}?limit=1000").json()["events"]
+    times = sorted(e["time"] for e in everything)
+    low, high = times[len(times) // 4], times[len(times) // 2]
+    span = client.get(f"{base}?start={low}&end={high}&limit=1000").json()["events"]
+    assert span
+    assert all(low <= e["time"] <= high for e in span)
+    assert len(span) == sum(low <= t <= high for t in times)
+
+
+def test_export_war_lines_say_who_won_and_where_it_was_decided(client: TestClient) -> None:
+    simulated(client)
+    text = client.get("/api/projects/aldoria/export.md").text
+    wars = [line for line in text.splitlines() if line.startswith("- ") and " — against " in line]
+    assert wars
+    assert any("victory" in w or "defeat" in w or "stalemate" in w for w in wars)
+    assert all("Year" in w or "BE" in w for w in wars)
+
+
 def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
     make(client)
     assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text
@@ -920,3 +1006,168 @@ def test_regions_report_their_value_and_the_setting_is_validated(client: TestCli
     assert {r["value"] for r in regions} == {1.0}
     config["sim"]["land_value"] = 1.5
     assert client.put("/api/projects/aldoria/config", json={"config": config}).status_code == 400
+
+
+def test_eras_are_served_and_appear_in_the_export(client: TestClient) -> None:
+    simulated(client)
+    eras = client.get("/api/projects/aldoria/eras").json()["eras"]
+    assert eras[0]["name"] == "the Dawn Age"
+    assert all(
+        "{people:" not in str(e["legend"]) and "{region:" not in str(e["legend"]) for e in eras
+    )
+    assert [e["start"] for e in eras] == sorted(e["start"] for e in eras)
+    text = client.get("/api/projects/aldoria/export.md").text
+    if len(eras) > 1:
+        assert "## Ages" in text
+        assert str(eras[1]["name"])[:1].upper() + str(eras[1]["name"])[1:] in text
+    assert client.get("/api/projects/nope/eras").status_code == 404
+
+
+def test_a_place_can_be_renamed_over_the_api(client: TestClient) -> None:
+    simulated(client)
+    events = client.get("/api/projects/aldoria/events?kind=place&limit=1000").json()["events"]
+    found = next(e for e in events if e["payload"].get("action") == "found")
+    place = found["payload"]["place"]
+    done = client.post(
+        "/api/projects/aldoria/rename",
+        json={"kind": "place", "id": place["id"], "name": "Renamed Hold"},
+    )
+    assert done.status_code == 200, done.text
+    text = client.get("/api/projects/aldoria/export.md").text
+    assert "Renamed Hold" in text
+    assert place["name"] not in text
+    clash = client.post(
+        "/api/projects/aldoria/rename",
+        json={"kind": "place", "id": place["id"], "name": "{people:x}"},
+    )
+    assert clash.status_code == 400
+    assert "{people:x}" not in clash.text  # (errors never echo what was sent)
+    missing = client.post(
+        "/api/projects/aldoria/rename", json={"kind": "faith", "id": "fai-none", "name": "X"}
+    )
+    assert missing.status_code == 400
+    assert (
+        client.post(
+            "/api/projects/nope/rename", json={"kind": "war", "id": "a", "name": "b"}
+        ).status_code
+        == 404
+    )
+
+
+def test_events_can_report_which_regions_the_chosen_ones_touch(client: TestClient) -> None:
+    simulated(client)
+    base = "/api/projects/aldoria/events"
+    assert "touched" not in client.get(base).json()
+    everything = client.get(f"{base}?touched=true&limit=1").json()
+    assert everything["touched"]
+    assert all(v >= 1 for v in everything["touched"].values())
+    region = int(next(iter(everything["touched"])))
+    only = client.get(f"{base}?touched=true&region={region}&limit=1").json()
+    assert only["total"] == only["touched"][str(region)]  # (every chosen event touches it)
+    none = client.get(f"{base}?touched=true&start=1e9").json()
+    assert none["touched"] == {}
+
+
+def test_compare_shows_the_current_history_beside_a_re_rolled_one_and_saves_nothing(
+    client: TestClient,
+) -> None:
+    simulated(client)
+    before = client.get("/api/projects/aldoria/events?limit=1000").json()
+    response = client.post("/api/projects/aldoria/compare", json={"variant": 5})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["variant"] == 5
+    for side in ("current", "alternate"):
+        stats = body[side]
+        assert stats["events"] > 0
+        assert set(stats["counts"]) >= {"wars", "alliances", "peoples lost"}
+        assert stats["alive"] == sum(1 for p in stats["peoples"] if p["alive"])
+        assert all(0.0 <= p["share"] <= 1.0 for p in stats["peoples"])
+    assert [p["id"] for p in body["current"]["peoples"]][:8] == [
+        p["id"] for p in body["alternate"]["peoples"]
+    ][:8]  # (the same peoples line up)
+    assert body["current"]["events"] != body["alternate"]["events"] or (
+        body["current"]["counts"] != body["alternate"]["counts"]
+    )
+    after = client.get("/api/projects/aldoria/events?limit=1000").json()
+    assert after == before, "comparing must not change the saved history"
+    again = client.post("/api/projects/aldoria/compare", json={"variant": 5}).json()
+    assert again == body, "the same variant gives the same other timeline"
+    assert client.post("/api/projects/aldoria/compare", json={}).status_code == 422
+    assert client.post("/api/projects/nope/compare", json={"variant": 1}).status_code == 404
+
+
+def test_the_export_groups_the_chronicle_by_age_and_ends_with_a_gazetteer(
+    client: TestClient,
+) -> None:
+    simulated(client)
+    text = client.get("/api/projects/aldoria/export.md").text
+    eras = client.get("/api/projects/aldoria/eras").json()["eras"]
+    if len(eras) > 1:
+        start = text.index("## Chronicle")
+        chronicle = text[start : text.index("\n## ", start + 5)]
+        assert chronicle.count("\n### ") == len(eras)
+    assert "## Gazetteer" in text
+    gazetteer = text[text.index("## Gazetteer") :]
+    assert "held by" in gazetteer
+    assert "{region:" not in text
+
+
+def test_the_print_page_is_html_that_never_lets_a_name_inject_markup(client: TestClient) -> None:
+    simulated(client)
+    people = client.get("/api/projects/aldoria").json()["peoples"][0]
+    renamed = client.patch(
+        f"/api/projects/aldoria/peoples/{people['id']}", json={"name": "<b>Ash & Co</b>"}
+    )
+    assert renamed.status_code in (200, 400)
+    response = client.get("/api/projects/aldoria/print.html")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    page = response.text
+    assert page.startswith("<!doctype html>")
+    assert "<h1>" in page
+    assert "<script" not in page.lower()
+    if renamed.status_code == 200:
+        assert "<b>Ash" not in page
+        assert "&lt;b&gt;Ash &amp; Co&lt;/b&gt;" in page
+    assert client.get("/api/projects/nope/print.html").status_code == 404
+
+
+def test_details_carry_an_epithet_and_tales_and_the_export_repeats_them(client: TestClient) -> None:
+    simulated(client, peoples=8)
+    people = client.get("/api/projects/aldoria").json()["peoples"]
+    text = client.get("/api/projects/aldoria/export.md").text
+    epithets = tales = 0
+    for p in people:
+        details = client.get(f"/api/projects/aldoria/peoples/{p['id']}/details").json()
+        assert "epithet" in details
+        assert isinstance(details["myths"], list)
+        if details["epithet"]:
+            epithets += 1
+            assert details["epithet"]["epithet"] in text
+            assert details["epithet"]["because"]
+        for tale in details["myths"]:
+            tales += 1
+            assert "{people:" not in tale["text"]
+            assert tale["war"] in text
+    assert epithets > 0, "an 8-people world earns somebody an epithet"
+    assert tales > 0
+
+
+def test_markdown_to_html_escapes_everything_a_name_can_carry() -> None:
+    from mapsimulation.history import markdown_to_html
+
+    page = markdown_to_html(
+        '# <script>alert(1)</script> & "Co"\n\n'
+        "- **<img src=x onerror=y>** — _a <b>name</b>_ & more\n"
+        "## **bold** heading\n",
+        "<title>x</title>",
+    )
+    assert "<script>" not in page
+    assert "<img" not in page
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;Co&quot;" in page
+    assert "<strong>&lt;img src=x onerror=y&gt;</strong>" in page
+    assert "<em>a &lt;b&gt;name&lt;/b&gt;</em>" in page
+    assert "<h2><strong>bold</strong> heading</h2>" in page
+    assert "<title>&lt;title&gt;x&lt;/title&gt;</title>" in page
+    assert page.count("<ul>") == page.count("</ul>") == 1

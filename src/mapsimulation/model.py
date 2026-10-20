@@ -162,6 +162,10 @@ class People:
     mercantilism: Trait = 0.5
     honor: Trait = 0.5
     cohesion: Trait = 0.5
+    # Plot armor, set by the DM (not a personality axis, so never rolled or named as a temperament):
+    # 0 = none; the more, the likelier it wins wars, the lighter its war and disaster losses and the
+    # likelier it settles new land. It tilts the odds and draws nothing, so 0 changes no history.
+    favor: Trait = 0.0
     home_region: Annotated[int, Field(ge=0)] | None = None
     origin: Literal["dm", "generated", "split"] = "dm"
 
@@ -186,6 +190,18 @@ class Event:
             msg = "actors must be distinct"
             raise ValueError(msg)
         return self
+
+
+def people_payload(person: People) -> JsonValue:
+    """A People as the plain JSON object stored in a split or collapse event's payload.
+
+    ``favor`` is left out when 0, so a born people is stored exactly as it was before plot armor
+    existed (the field defaults to 0 on reading).
+    """
+    data = _PEOPLE_ADAPTER.dump_python(person, mode="json")
+    if not person.favor:
+        del data["favor"]
+    return data
 
 
 MAX_SUCCESSORS = 6  # most peoples one collapse may create
@@ -347,6 +363,19 @@ class SimParams:
     # 0 = off, and no draw is taken unless a piece is cut off. It reads border strength directly,
     # so it works even with barrier_effect at 0.
     isolation_effect: _Fraction = 0.15
+    # Places: a standing capital, port, city or holy site makes its region carry more people, by
+    # this share of the region's own capacity times the place's weight (a capital counts 1, a port
+    # 0.6, a city 0.5; one place per region counts, the best). Ruined places add nothing, and
+    # whoever holds the region gets the bonus. 0 = off, and the off path changes no number.
+    place_effect: _Fraction = 0.2
+    # Sea gaps: a wider stretch of water is harder to cross. A sea settlement or a naval war is
+    # weighed by 1 / (1 + effect x gap / sea_range), the gap being the boat distance in cells, and
+    # a people sails less often when its best crossing is wide. 0 = off; no extra draw.
+    sea_gap_effect: _Fraction = 0.5
+    # Sea bridges: extra cells of open water, beyond ``sea_range``, that boats may cross to join a
+    # group of islands to the rest (only the shortest crossing between two groups is added), so no
+    # island is out of reach for ever. Wide ones are weighed down by ``sea_gap_effect``. 0 = off.
+    sea_bridge: Annotated[float, Field(ge=0.0, le=1024.0, allow_inf_nan=False)] = 100.0
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

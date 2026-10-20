@@ -12,6 +12,7 @@ are the one lore that is its own event kind (``succession``), so the DM can edit
 
 import hashlib
 import random
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from itertools import islice
 from typing import cast
@@ -247,6 +248,39 @@ def battle_name(rng: random.Random) -> str:
     return rng.choice(_BATTLES)
 
 
+_TRUCES: tuple[str, ...] = (
+    "the Long Truce", "the Grey Truce", "the Truce of Embers", "the Truce of Weary Hands",
+    "the Quiet Accord", "the Winter Truce", "the Truce of the Ford", "the Hollow Truce",
+)  # fmt: skip
+_PEACES: tuple[str, ...] = (
+    "the Peace of the Hearth", "the Peace of Salt and Iron", "the Peace of Open Gates",
+    "the Hard Peace", "the Peace of the Harvest", "the Peace of Broken Spears",
+)  # fmt: skip
+
+
+def treaty_name(rng: random.Random, outcome: str, battle: str | None, taken: set[str]) -> str:
+    """A name for the settlement that ends a war, not in ``taken`` (which it then joins).
+
+    A stalemate ends in a truce; a decisive war in a peace named for its deciding battle when it
+    had one ("the Peace of the Red Ford"), else a stock peace. A repeat gets an ordinal
+    ("the Second Hard Peace"). Names are kept with their article, lower-case, like battles.
+    """
+    if outcome == "stalemate":
+        base = rng.choice(_TRUCES)
+    elif battle:
+        site = battle.split(" of ", 1)[1] if " of " in battle else battle
+        base = f"the Peace of {site}"
+    else:
+        base = rng.choice(_PEACES)
+    name, count = base, 1
+    while name in taken:
+        count += 1
+        ordinal = _ORDINALS[count - 2] if count - 2 < len(_ORDINALS) else f"{count}th"
+        name = f"the {ordinal} {base.removeprefix('the ')}"
+    taken.add(name)
+    return name[:MAX_NAME]
+
+
 def the(name: str) -> str:
     """ "the War of X" from a stored war name (names are kept without the article)."""
     return f"the {name}"
@@ -339,6 +373,9 @@ def wars_of(
                 record["commander"] = commander
             taken = payload.get("regions_taken")
             record["regions_taken"] = len(taken) if isinstance(taken, list) else 0
+            treaty = clean_name(payload.get("treaty"))
+            if treaty:
+                record["treaty"] = treaty
     for (
         record
     ) in open_by_pair.values():  # (a collapse can kill a combatant with no extinction event)
@@ -892,3 +929,221 @@ def places_founded(events: Sequence[Event], people_id: str) -> list[dict[str, ob
                 made[ident]["fell"] = event.time
                 made[ident]["cause"] = cause if cause in PLACE_CAUSES else None
     return [made[i] for i in order]
+
+
+# ---- eras and legends -------------------------------------------------------------------------
+
+MIN_ERA_YEARS = (
+    100.0  # a great event closer than this to the last boundary is not an age of its own
+)
+MAX_ERAS = 12
+
+_ERA_NAMES: dict[str, tuple[str, ...]] = {
+    "meteor": ("the Age of the Falling Star", "the Age of Fire from Heaven", "the Ashen Sky"),
+    "collapse": ("the Age of Shattered Crowns", "the Sundering", "the Age of Broken Thrones"),
+    "extinction": ("the Age of Silence", "the Age of Empty Halls", "the Long Mourning"),
+}
+_ERA_LEGENDS: dict[str, tuple[str, ...]] = {
+    "meteor": (
+        "Old tales say the sky wept fire over {region}, and the world began again.",
+        "It is told that a star fell at {region}, and nothing was the same after.",
+    ),
+    "collapse": (
+        "Songs tell how the realm of {people} broke apart like a dropped jar.",
+        "They say the crown of {people} split into many hands, and none could mend it.",
+    ),
+    "extinction": (
+        "They say the {people} went out of the world, and their fires were never relit.",
+        "Elders speak of the day the {people} were no more, and the hills kept quiet.",
+    ),
+    "war": (
+        "Bards remember how {people} won the {war}, and the borders were redrawn.",
+        "Even now the {war} is told by fires, for {people} came out of it changed.",
+    ),
+}
+
+
+def _pick(options: tuple[str, ...], key: str) -> str:
+    """One of ``options`` chosen by a hash of ``key`` (never ``hash()``: stable across runs)."""
+    return options[int(hashlib.sha256(key.encode()).hexdigest(), 16) % len(options)]
+
+
+def _great_event(event: Event) -> tuple[str, str, str] | None:
+    """``(kind, name, legend)`` if ``event`` is great enough to open a new age, else None.
+
+    Legends carry ``{people:id}`` / ``{region:n}`` placeholders, filled in when displayed so that
+    renaming a people renames the legend. The age's own name is fixed text.
+    """
+    payload = event.payload
+    if event.kind == EventKind.DISASTER and payload.get("type") == "meteor":
+        kind = "meteor"
+        where = f"{{region:{event.region}}}" if event.region is not None else "the world"
+        legend = _pick(_ERA_LEGENDS[kind], event.id).replace("{region}", where)
+        return kind, _pick(_ERA_NAMES[kind], event.id), legend
+    if event.kind in (EventKind.COLLAPSE, EventKind.EXTINCTION) and event.actors:
+        kind = "collapse" if event.kind == EventKind.COLLAPSE else "extinction"
+        legend = _pick(_ERA_LEGENDS[kind], event.id).replace(
+            "{people}", f"{{people:{event.actors[0]}}}"
+        )
+        return kind, _pick(_ERA_NAMES[kind], event.id), legend
+    if event.kind == EventKind.WAR_ENDED and event.actors:
+        taken = payload.get("regions_taken")
+        name = clean_name(payload.get("war_name"))
+        winner = payload.get("winner")
+        if name and isinstance(winner, str) and isinstance(taken, list) and len(taken) >= 3:
+            legend = (
+                _pick(_ERA_LEGENDS["war"], event.id)
+                .replace("{people}", f"{{people:{winner}}}")
+                .replace("{war}", name)
+            )
+            return "war", f"the Age after {the(name)}", legend
+    return None
+
+
+def eras_of(events: Sequence[Event], start: float, end: float) -> list[dict[str, object]]:
+    """The named ages of a history, folded from its events (nothing stored).
+
+    The history opens in "the Dawn Age"; each great event (a meteor, a realm's collapse, a people
+    dying out, a war that took three regions or more) that falls at least ``MIN_ERA_YEARS`` after
+    the last boundary opens a new age named for it, with a legend. A repeated name gets an
+    ordinal. At most ``MAX_ERAS`` ages, so a long history keeps only its earliest great events.
+    Records: ``name``, ``start``, ``end``, ``kind``, ``legend`` (None for the dawn), ``event``.
+    """
+    ages: list[dict[str, object]] = [
+        {"name": "the Dawn Age", "start": start, "end": end, "kind": "dawn", "legend": None,
+         "event": None}
+    ]  # fmt: skip
+    used = {"the Dawn Age"}
+    for event in sorted(events, key=lambda e: e.time):
+        if len(ages) >= MAX_ERAS or event.time > end:
+            break
+        great = _great_event(event)
+        if great is None:
+            continue
+        last = ages[-1]
+        began = last["start"]
+        if not isinstance(began, int | float) or event.time - began < MIN_ERA_YEARS:
+            continue
+        kind, name, legend = great
+        count = 1
+        base = name
+        while name in used:
+            count += 1
+            ordinal = _ORDINALS[count - 2] if count - 2 < len(_ORDINALS) else f"{count}th"
+            name = f"the {ordinal} {base.removeprefix('the ')}"
+        used.add(name)
+        last["end"] = event.time
+        ages.append(
+            {"name": name[:MAX_NAME], "start": event.time, "end": end, "kind": kind,
+             "legend": legend, "event": event.id}
+        )  # fmt: skip
+    return ages
+
+
+# ---- epithets and myths -----------------------------------------------------------------------
+
+_PEOPLE_EPITHETS: dict[str, tuple[str, ...]] = {
+    "vanished": ("the Vanished", "the Lost", "the Last Remembered"),
+    "unbroken": ("the Unbroken", "the Undefeated", "the Unyielding"),
+    "victorious": ("the Victorious", "the Triumphant", "the Iron-Handed"),
+    "conquering": ("the Conquerors", "the Land-Takers", "the Wide-Reaching"),
+    "embattled": ("the Embattled", "the Besieged", "the Scarred"),
+    "seafaring": ("the Seafarers", "the Wave-Riders", "the Far-Sailing"),
+    "sworn": ("the Oathkeepers", "the Well-Allied", "the Friends of Many"),
+}
+_MYTH_FORMS: tuple[str, ...] = (
+    "It is told that {commander}, who led {people} at {battle}, was never seen to flinch.",
+    "At {battle}, {commander} of {people} turned the {war} with a single stand; the hills "
+    "remember.",
+    "{people} sing of {commander} and {battle}, and of how the {war} was won.",
+)
+
+
+def epithet_of(
+    events: Sequence[Event], people_id: str, death: float | None = None
+) -> dict[str, str] | None:
+    """An epithet earned by a people's history, or None if it has earned none yet.
+
+    Derived from its wars, voyages and treaties (nothing stored), in this order of precedence:
+    gone from the world; undefeated after three wins; victorious; conquerors of six regions or
+    more; embattled (three defeats and no win); seafarers (three voyages); oathkeepers (four
+    alliances). Returns ``{"epithet": ..., "because": ...}``; the wording is picked by a hash of
+    the people's id, so it never changes between runs.
+    """
+    wars = [w for w in wars_of(events, people_id, {people_id: death} if death is not None else None)
+            if w.get("outcome") in ("attacker_victory", "defender_victory")]  # fmt: skip
+    won = [w for w in wars if w.get("winner") == people_id]
+    lost = [w for w in wars if w.get("winner") not in (None, people_id)]
+    taken = sum(int(str(w.get("regions_taken") or 0)) for w in won)
+    voyages = sum(
+        1
+        for e in events
+        if e.kind == EventKind.EXPANSION
+        and e.actors[:1] == (people_id,)
+        and e.payload.get("by_sea")
+    )
+    alliances = sum(1 for e in events if e.kind == EventKind.ALLIANCE and people_id in e.actors)
+    died = death is not None or any(
+        e.kind == EventKind.EXTINCTION and e.actors[:1] == (people_id,) for e in events
+    )
+    if died:
+        kind, why = "vanished", "it passed out of history"
+    elif len(won) >= 3 and not lost:
+        kind, why = "unbroken", f"won {len(won)} wars and lost none"
+    elif len(won) >= 3:
+        kind, why = "victorious", f"won {len(won)} wars"
+    elif taken >= 6:
+        kind, why = "conquering", f"took {taken} regions in war"
+    elif len(lost) >= 3 and not won:
+        kind, why = "embattled", f"lost {len(lost)} wars without a victory"
+    elif voyages >= 3:
+        kind, why = "seafaring", f"settled {voyages} shores by sea"
+    elif alliances >= 4:
+        kind, why = "sworn", f"swore {alliances} alliances"
+    else:
+        return None
+    return {"epithet": _pick(_PEOPLE_EPITHETS[kind], people_id), "because": why}
+
+
+def myths_of(
+    events: Sequence[Event], people_id: str, death: float | None = None, limit: int = 3
+) -> list[dict[str, object]]:
+    """Tales grown from the people's greatest victories (derived; nothing stored).
+
+    One for each of the (up to ``limit``) wars it won that took the most land and had a named
+    commander, a battle and a war name. Records: ``war`` (name), ``year`` it ended and ``text``,
+    which carries a ``{people:<id>}`` placeholder to be worded in today's name.
+    """
+    deaths = {people_id: death} if death is not None else None
+    candidates: list[tuple[int, float, dict[str, object]]] = []
+    for war in wars_of(events, people_id, deaths):
+        commander = war.get("commander")
+        battle = war.get("battle")
+        name = war.get("name")
+        ended = war.get("ended")
+        if (
+            war.get("winner") != people_id
+            or not isinstance(commander, dict)
+            or not isinstance(battle, dict)
+            or not isinstance(name, str)
+            or not isinstance(ended, int | float)
+        ):
+            continue
+        taken = int(str(war.get("regions_taken") or 0))
+        leader = cast("Mapping[str, object]", commander)
+        fight = cast("Mapping[str, object]", battle)
+        fills = {
+            "commander": str(leader.get("name", "its commander")),
+            "people": f"{{people:{people_id}}}",
+            "battle": str(fight.get("name", "the field")),
+            "war": name,
+        }
+        # (one pass, so a name that happens to contain "{war}" is never substituted again)
+        text = re.sub(
+            r"\{(commander|people|battle|war)\}",
+            lambda m, fills=fills: fills[m.group(1)],
+            _pick(_MYTH_FORMS, f"{people_id}:{name}"),
+        )
+        candidates.append((taken, float(ended), {"war": name, "year": float(ended), "text": text}))
+    candidates.sort(key=lambda c: (-c[0], c[1]))
+    return [c[2] for c in candidates[:limit]]

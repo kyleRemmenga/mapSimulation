@@ -3,36 +3,114 @@
 Upload (or generate) a map, add peoples, and simulate history on it: expansion, wars, alliances, trade,
 disasters and cataclysms, all logged per people. Every part of the history is editable.
 
+## Install
+
+You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/getting-started/installation/) (it installs the
+dependencies into a local `.venv`). Nothing else: the browser UI is plain HTML/JS with no build step.
+
+```
+git clone <this repository> mapSimulation
+cd mapSimulation
+uv sync
+```
+
 ## Run
 
 ```
-uv sync
-uv run python -m mapsimulation.api --root worlds      # API at http://127.0.0.1:8000/api (docs at /api/docs)
+uv run python -m mapsimulation.api --root worlds
 ```
 
-Projects are stored as plain folders under `worlds/` (`project.json` plus the map image).
+Then open <http://127.0.0.1:8000/> for the browser UI (the API is at `/api`, its docs at `/api/docs`).
+Options: `--root` (folder for projects, default `worlds`), `--host` and `--port` (default `127.0.0.1:8000`),
+`--allow-host` and `--token` for serving other machines (see Security). Stop the server with Ctrl+C.
 
-Open http://127.0.0.1:8000/ for the browser UI: upload a map, add peoples (or random ones),
-press **Simulate history**, drag the timeline, click regions to rename them, and edit any event
-from the **History** tab. Click a region to see everything that happened there (and how hard each border is to cross: open, rough going, over a river, over hills, across mountains), or press
-**History** on a people to see theirs; narrow either by Expansion, Military, Diplomacy, Upheaval, Culture, Faith, Places, Disasters
-or Notes. Click a people's name for its **Details** page (key events, its line of rulers, every war it fought with its name, cause, commander and result, its culture and cultural history, its faith and religious history, the places it holds and has lost, and who it is at war, allied or trading with), or open the **Relations** tab for every pair's standing and history, both following the timeline. Overextended peoples fracture: provinces secede, rebels start civil wars and great
-realms shatter into successor peoples (listed under "Born in the history", where you can edit their name, colour and traits), so long runs
-keep several peoples instead of one empire. Peoples of one culture (or related ones) ally and trade more readily and fight each other less; the strength is the **Kinship between cultures** setting (0 turns it off). Most peoples found a faith that spreads through trade, alliance and conquest and can split into heresies; a shared faith draws peoples together, rival faiths and heresies push them toward holy wars (**Effect of shared or rival faiths**, 0 turns it off; holy-war labels still appear). Capitals, cities, ports, fortresses, holy sites, monuments and battlefields appear as named markers on the map (toggle with **Places** in the map's **Layers** menu; a foldable key under the map explains the shapes); they are history, not rules, and ruins stay on the map. Each people has eight personality sliders, from
-belligerence and martial skill to cohesion (how large a realm it can hold together). No map handy? Choose **Generate one** when creating a project (continent, islands,
-mountainous or river valley; preview and re-roll before you commit), then use **Settings → Add
-features** to stamp mountain ranges, lakes, rivers, forests, deserts or islands wherever you
-want them. Features are previewed, can be undone, and are saved as ordinary terrain corrections.
-New projects draw their regions so borders follow ridges and rivers; **Settings → Region layout** switches between that and the classic even blobs (changing it redraws the regions and discards history). Projects made earlier keep the classic layout. Border strength matters: a border across mountains, hills or a river is harder to cross, so peoples settle past it, fight over it, ally and trade across it less often (the `barrier_effect` setting, 0 turns it off; sea crossings are unaffected). Regions are not all worth the same: coasts (fresh water), mountains (ore) and plains (grain) make a region worth more, which draws settlers and wars and gets richer border land seized first (**Worth of coasts, ore and good soil**, 0 turns it off); the Region panel shows a region's worth. A province cut off from the rest of a realm by mountains, a river or the sea may secede peacefully (**Chance a cut-off province secedes**, 0 turns it off).
-The UI is plain HTML/JS served by the same server (no build step).
+Projects are plain folders under the root (`project.json` plus the map image), so you can back them up,
+copy them or put them in git. The default `worlds/` folder is ignored by this repository's git.
 
-Getting around the UI: the side panel is sticky and scrolls on its own, with its six tabs on one row (arrow keys, Home and End
-move between them). Drag the bar between the map and the panel to resize it, or focus it and use the arrow keys (Shift for
-bigger steps), Home, End, and Enter to reset; the width is remembered. Below 62rem wide the panel stacks under the map. Long
-panels are split into foldable sections (Details, Settings, Peoples, History, Region); each remembers whether you left it open.
-The **Layers** menu above the map switches peoples, borders, places and the original map on and off (Escape or a click outside
-closes it). Zoom the map from 1x to 8x with the scroll wheel (around the pointer), the **+**, **Fit** and **-** buttons, or, with
-the map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space and dragging.
+## Your first world
+
+1. **New project…**: give it a name, then either upload a map image (PNG, JPEG, WEBP, GIF or BMP; water, plains,
+   forest, mountains, desert and snow are told apart by colour, and you can correct any cell afterwards in
+   Settings) or choose **Generate one** (continent, islands, mountainous or river valley; preview and re-roll
+   before you commit).
+2. Add peoples by hand, or use **Or add random peoples** to roll a set with their own temperaments.
+3. Press **Simulate history**, then drag the timeline to watch the map change.
+4. Click a region to see everything that happened there, click a people's name for its **Details** page, and use
+   the **History** tab to filter the log and edit any event.
+5. **Export Markdown** (or **Print chronicle**) gives the chronicle as a document.
+
+## What you can do
+
+**Maps**
+- Upload a map or generate one; **Settings → Add features** stamps mountain ranges, lakes, rivers, forests,
+  deserts or islands where you want them. Features are previewed, can be undone, and are saved as ordinary
+  terrain corrections.
+- New projects draw their regions so borders follow ridges and rivers; **Settings → Region layout** switches
+  between that and the classic even blobs (changing it redraws the regions and discards history). Projects made
+  earlier keep the classic layout.
+- Zoom from 1x to 8x with the scroll wheel (around the pointer), the **+**, **Fit** and **-** buttons, or, with the
+  map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space
+  and dragging. On a touch screen, pinch to zoom and drag with two fingers to pan. The zoom is remembered per
+  project. The **Layers** menu switches peoples, borders, places, place names (from 150% zoom) and the original
+  map on and off, and **Colour by** People, Culture or Faith recolours the regions.
+
+**History and the world**
+- Expansion (including sea crossings), wars, alliances, trade, disasters and cataclysms, all logged per people.
+  Wars end under named treaties, and the History tab lists the named ages of the world with their legends.
+- Click a region for its history and how hard each border is to cross (open, rough going, over a river, over
+  hills, across mountains); press **History** on a people to see theirs. Narrow either by Expansion, Military,
+  Diplomacy, Upheaval, Culture, Faith, Places, Disasters or Notes, by span of years, or by the selected region;
+  **Pinned only** shows the DM's own events. When the log is narrowed, the map dims regions the shown events do not
+  touch (**Dim regions outside the log filter** in Layers).
+- A people's **Details** page: key events, its line of rulers, every war with its name, cause, commander and
+  result, its culture and faith (and their histories), the places it holds and has lost, who it is at war, allied or
+  trading with, an epithet it has earned ("Known as ...") and **Tales** of its greatest victories. The **Relations**
+  tab shows every pair's standing and history. **Rename...** gives a war, faith, culture or place a new name
+  everywhere it appears.
+- Overextended peoples fracture: provinces secede, rebels start civil wars and great realms shatter into
+  successor peoples (listed under "Born in the history", where you can edit their name, colour and traits), so long
+  runs keep several peoples instead of one empire.
+- Each people has eight personality sliders, from belligerence and martial skill to cohesion (how large a realm it
+  can hold together), plus **Favour of fate** (plot armor, 0 = none): the more of it, the likelier the people wins
+  wars, the fewer people it loses to wars and disasters, and the likelier it settles new land. It tilts the odds
+  and never guarantees anything; changes show after the next simulate or re-roll.
+
+**Rules you can tune in Settings** (each has a setting where 0 turns it off)
+- **Kinship between cultures**: peoples of one culture (or related ones) ally and trade more readily and fight each
+  other less.
+- **Effect of shared or rival faiths**: most peoples found a faith that spreads through trade, alliance and
+  conquest and can split into heresies; a shared faith draws peoples together, rival faiths and heresies push them
+  toward holy wars (holy-war labels still appear with it off).
+- **Extra people a capital, port or city supports**: capitals, cities, ports, fortresses, holy sites, monuments and
+  battlefields appear as named markers on the map (**Places** in **Layers**; a foldable key under the map explains
+  the shapes). A people that loses its capital raises a new one, and ruins stay on the map.
+- `barrier_effect`: a border across mountains, hills or a river is harder to cross, so peoples settle past it,
+  fight over it, ally and trade across it less often (sea crossings are unaffected for settlement and war; for
+  alliances and trade they count as a moderate barrier).
+- **Worth of coasts, ore and good soil**: coasts (fresh water), mountains (ore) and plains (grain) make a region
+  worth more, which draws settlers and wars and gets richer border land seized first. The Region panel shows a
+  region's worth.
+- **Chance a cut-off province secedes**: a province cut off from the rest of a realm by mountains, a river or the
+  sea may secede peacefully.
+- `sea_gap_effect`: wider water is crossed less often. `sea_bridge`: extra reach that joins far-off island groups
+  to the rest, so no island is out of reach for ever. Projects saved earlier keep both off.
+
+**Editing and comparing**
+- Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating
+  what follows (pinned events are kept; any that can no longer happen come back as visible warnings).
+- **Settings > Alternate timelines** re-rolls the whole history with other dice (a variant number) and sets it
+  beside the current one without saving; **Keep the other timeline** makes it the history. (It compares
+  timelines, not seeds: a new seed redraws the map.)
+- **Export Markdown** gives the chronicle (grouped by age) plus, per people, Rulers, Wars, Culture, Faith, Places
+  and Tales sections, and a Gazetteer of regions; **Print chronicle** opens the same as a page to print or save as
+  PDF.
+
+**Getting around the UI**
+- The side panel is sticky and scrolls on its own, with its six tabs on one row (arrow keys, Home and End move
+  between them). Drag the bar between the map and the panel to resize it, or focus it and use the arrow keys (Shift
+  for bigger steps), Home, End, and Enter to reset; the width is remembered. Below 62rem wide the panel stacks
+  under the map. Long panels are split into foldable sections that each remember whether you left them open.
+  Unsaved edits in Settings survive the panel redrawing.
 
 ## Typical flow (HTTP)
 
@@ -42,11 +120,12 @@ the map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by mid
    `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
 3. `POST /api/projects/{slug}/simulate`
-4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `start`, `end`),
+4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `pinned`, `start`, `end`; `touched=true` adds per-region counts of the chosen events),
    `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
-   `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
+   `GET .../eras` (named ages), `POST .../rename` (`kind`, `id`, `name`), `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
    relationships and a people's page (key events, rulers, wars with their names, causes and commanders, culture, faith, places).
+   `POST .../compare` (`variant`) returns the current history and a re-rolled one side by side without saving; `GET .../export.md` and `GET .../print.html` export the chronicle.
    Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
    kept, and any that can no longer happen come back as visible warnings).
 
@@ -60,7 +139,9 @@ needs `Authorization: Bearer <token>`. Request bodies, simulation steps and run 
 
 ## Develop
 
+After cloning, enable the pre-commit hook once: `git config core.hooksPath .githooks` (it runs `scripts/check.sh`).
+
 - `./scripts/check.sh`: format, lint, strict types, tests (also runs before every commit).
-- `./scripts/e2e.sh`: drives the whole UI in Chromium (needs Playwright; see the script header).
+- `./scripts/e2e.sh`: drives the whole UI in Chromium (needs Playwright; see the script header). CI runs it as a separate `e2e` job.
 
 See `CLAUDE.md` for the architecture and conventions.

@@ -485,7 +485,12 @@ def test_decisive_wars_leave_a_battlefield_at_the_battle_and_conquests_sack_citi
                 for p in here
             ):
                 fields += 1
-            taken = json_list(e.payload["regions_taken"])
+            taken = [
+                r
+                for w in events
+                if w.kind == K.WAR_ENDED and w.time == e.time  # (allied wars end together)
+                for r in json_list(w.payload["regions_taken"])
+            ]
             for p in here:
                 if p.payload["action"] == "fall" and p.payload["cause"] == "war":
                     assert p.region in taken  # only conquered land is sacked
@@ -679,3 +684,125 @@ def test_over_many_worlds_the_live_state_equals_a_replay_and_places_stay_consist
         for p in result.state.places.values():
             per_region[p.region] = per_region.get(p.region, 0) + 1
         assert max(per_region.values()) <= lore.MAX_PLACES_PER_REGION
+
+
+# ---- a lost capital is replaced ---------------------------------------------------------------
+
+
+def seat_world() -> tuple[_Engine, dict[str, int]]:
+    from test_land_value import engine_with, strip_world
+
+    ctx, region = strip_world(0.0)
+    engine = engine_with(ctx)
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=region["PLAINS"], population=100))
+    engine.state.apply(make_event(K.EXPANSION, ("a",), region=region["FOREST"], population=10))
+    engine._new_place("a", region["PLAINS"], 1.0, "capital")  # pyright: ignore[reportPrivateUsage]
+    return engine, region
+
+
+def test_a_people_whose_capital_falls_raises_a_new_one_in_land_it_holds() -> None:
+    engine, region = seat_world()
+    capital = next(p for p in engine.state.places.values() if p.kind == "capital")
+    engine._reseat("a", 2.0)  # pyright: ignore[reportPrivateUsage]
+    assert len(engine.state.places) == 1, "the seat is still theirs, so nothing moves"
+    engine._fall(capital, 3.0, "war")  # pyright: ignore[reportPrivateUsage]
+    engine._reseat("a", 3.0)  # pyright: ignore[reportPrivateUsage]
+    moved = [e for e in engine.events if e.payload.get("reason") == "relocation"]
+    assert len(moved) == 1
+    assert moved[0].region == region["FOREST"]
+    assert moved[0].payload["replaces"] == capital.id
+    assert "new capital" in moved[0].text
+    engine._reseat("a", 4.0)  # pyright: ignore[reportPrivateUsage]
+    assert len([e for e in engine.events if e.payload.get("reason") == "relocation"]) == 1
+
+
+def test_a_people_that_never_had_a_capital_is_not_given_one_by_losing_it() -> None:
+    from test_land_value import engine_with, strip_world
+
+    ctx, region = strip_world(0.0)
+    engine = engine_with(ctx)
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=region["PLAINS"], population=100))
+    engine._reseat("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+    assert not engine.state.places
+
+
+def test_relocations_turn_up_in_busy_worlds_with_a_replaced_capital_named() -> None:
+    moves: list[Event] = []
+    for seed in range(1, 9):  # (replay equality is checked for every world by the test below)
+        moves += [
+            e
+            for e in busy_run(seed).events
+            if e.kind == K.PLACE and e.payload.get("reason") == "relocation"
+        ]
+    assert moves, "some capital is lost and replaced across eight busy worlds"
+    for e in moves:
+        assert e.region is not None
+        assert isinstance(e.payload.get("replaces"), str)
+
+
+# ---- places and capacity ----------------------------------------------------------------------
+
+
+def with_effect(effect: float) -> WorldState:
+    ctx = make_ctx(
+        width=30,
+        height=10,
+        target=30,
+        peoples=tuple(make_people(p) for p in "ab"),
+        params=SimParams(place_effect=effect),
+    )
+    state = WorldState(ctx, 0.0)
+    state.apply(make_event(K.FOUNDING, ("a",), region=0, population=100))
+    return state
+
+
+def test_a_standing_place_raises_its_regions_capacity_and_a_ruin_does_not() -> None:
+    state = with_effect(0.5)
+    base = state.ctx.capacity[0]
+    assert state.capacity_of("a") == pytest.approx(base)
+    state.apply(place("a", "cap", 0, "capital", time=1.0))
+    assert state.capacity_of("a") == pytest.approx(base * 1.5)
+    state.apply(place("a", "town", 0, "city", time=1.5))  # (the best place counts, not the sum)
+    assert state.capacity_of("a") == pytest.approx(base * 1.5)
+    state.apply(fall("cap", 0, time=2.0))
+    assert state.capacity_of("a") == pytest.approx(base * 1.25)  # the city is still standing
+    state.apply(fall("town", 0, time=3.0))
+    assert state.capacity_of("a") == pytest.approx(base)
+
+
+def test_the_bonus_goes_to_whoever_holds_the_region() -> None:
+    state = with_effect(1.0)
+    state.apply(place("a", "cap", 0, "capital", time=1.0))
+    before_b = state.capacity_of("b") if "b" in state.peoples else 0.0
+    assert before_b == 0.0
+    state.apply(make_event(K.FOUNDING, ("b",), time=2.0, region=1, population=100))
+    assert state.capacity_of("b") == pytest.approx(state.ctx.capacity[1])
+
+
+def test_growth_before_a_place_appears_uses_the_old_capacity() -> None:
+    boosted = with_effect(1.0)
+    plain = with_effect(0.0)
+    for state in (boosted, plain):
+        state.apply(place("a", "cap", 0, "capital", time=50.0))
+    later = 100.0
+    assert plain.population_at("a", later) == pytest.approx(plain.population_at("a", later))
+    # a boost only ever helps from the moment the place stands
+    assert boosted.population_at("a", 50.0) == pytest.approx(plain.population_at("a", 50.0))
+    assert boosted.population_at("a", later) >= plain.population_at("a", later)
+
+
+def test_with_the_effect_off_places_change_no_number_at_all() -> None:
+    state = with_effect(0.0)
+    population = state.population_at("a", 40.0)
+    state.apply(place("a", "cap", 0, "capital", time=10.0))
+    assert state.peoples["a"].as_of == 0.0, "nothing is committed early when the effect is off"
+    assert state.population_at("a", 40.0) == population
+
+
+def test_place_boost_survives_a_copy() -> None:
+    state = with_effect(0.5)
+    state.apply(place("a", "cap", 0, "capital", time=1.0))
+    clone = state.copy()
+    assert clone.capacity_of("a") == state.capacity_of("a")
+    clone.apply(fall("cap", 0, time=2.0))
+    assert clone.capacity_of("a") < state.capacity_of("a")

@@ -37,7 +37,15 @@ from pydantic import JsonValue, TypeAdapter
 from mapsimulation import lore
 from mapsimulation.history import homelands
 from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import MAX_ACTORS, TRAIT_FIELDS, Event, EventKind, People, children_of
+from mapsimulation.model import (
+    MAX_ACTORS,
+    TRAIT_FIELDS,
+    Event,
+    EventKind,
+    People,
+    children_of,
+    people_payload,
+)
 from mapsimulation.project import SimulationTooLargeError
 from mapsimulation.sim.setup import make_name
 from mapsimulation.sim.state import (
@@ -71,12 +79,6 @@ def _lore_id(prefix: str, name: str, taken: set[str]) -> str:
 
 def _p(pid: str) -> str:
     return "{people:" + pid + "}"
-
-
-def _person_json(person: People) -> JsonValue:
-    """A People as the plain JSON object stored in a split or collapse event's payload."""
-    data: JsonValue = TypeAdapter(People).dump_python(person, mode="json")
-    return data
 
 
 def _r(region: int) -> str:
@@ -161,6 +163,13 @@ _REFORM = {"usurpation": 0.15, "heir": 0.03}  # chance a new ruler leads a schis
 # Splitting (SimParams has the main knobs): fraction of a split's regions, who breaks away how.
 _DRIFT_ISOLATION = 0.45  # a province cut off from the realm drifts into a culture of its own
 _HERESY_ISOLATION = 0.25  # ...and follows a heresy of its parent's faith more often
+# Plot armor (``People.favor``, 0..1): at full favour a people fights as if twice as strong, loses
+# half as many people in wars and disasters, and settles free land 50% more readily. Each is
+# exactly neutral at 0 and takes no extra draw.
+_FAVOR_STRENGTH = 1.0
+_FAVOR_SHELTER = 0.5
+_FAVOR_GROWTH = 0.5
+_SEA_BARRIER = 0.5  # how hard a sea crossing counts as when weighing alliance and trade partners
 _ISOLATION_BARRIER = 0.5  # a border at least this hard (mountains, a river) cuts a realm in two
 _MIN_SPLIT_REGIONS = 3  # a people needs at least this many regions to fracture
 _SECESSION_SHARE = (0.15, 0.30)  # of its regions a seceding province takes
@@ -248,8 +257,10 @@ class _Engine:
         # is pure flavour (names, epithets, causes, battles, commanders): nothing it draws is ever
         # read by a rule. ``frng`` holds the lore rolls that DO feed the rules, through the
         # modifiers on the odds: whether a people follows a faith, whether a split drifts, how a
-        # faith spreads, when reigns end. Keeping them apart means flavour (a pinned ruler's name,
-        # a reworded war) cannot cascade into different wars. The defaults are fixed, not drawn
+        # faith spreads, when reigns end, and which places stand (settlements, holy sites,
+        # monuments, sacks: with ``place_effect`` on, a place raises its region's capacity).
+        # Keeping them apart means flavour (a pinned ruler's name, a reworded war) cannot cascade
+        # into different wars. The defaults are fixed, not drawn
         # from ``rng``, for the same reason; real runs pass seeded streams (run.py, edit.py).
         self.lrng = lore_rng or random.Random("lore")
         self.frng = fate_rng or random.Random("fate")
@@ -268,6 +279,7 @@ class _Engine:
         self.faith_ids: set[str] = set()  # faith ids already taken
         self.faith_names: set[str] = set()
         self.war_names: set[str] = set()  # names taken so far (also those of a kept past)
+        self.treaty_names: set[str] = set()  # likewise for the treaties that end wars
         self.past: tuple[Event, ...] = ()  # events before the cut when resuming (for war causes)
         self.end = end
         self.state = WorldState(ctx, start)
@@ -538,8 +550,12 @@ class _Engine:
         kind: str,
         *,
         name: str | None = None,
+        moved_from: Place | None = None,
     ) -> None:
-        """``pid`` founds a named place of ``kind`` in ``region`` (lore stream only)."""
+        """``pid`` founds a named place of ``kind`` in ``region`` (lore stream only).
+
+        ``moved_from`` is the capital being replaced: the new one is its seat moved, not a founding.
+        """
         if (
             not self.state.is_alive(pid)
             or len(self.state.places_in(region)) >= lore.MAX_PLACES_PER_REGION
@@ -569,14 +585,15 @@ class _Engine:
             if kind == "battlefield"
             else f"The {_p(pid)} {what} in {_r(region)}."
         )
-        self._emit(
-            time,
-            EventKind.PLACE,
-            (pid,),
-            text,
-            region=region,
-            payload={"action": "found", "place": place},
-        )
+        payload: dict[str, JsonValue] = {"action": "found", "place": place}
+        if moved_from is not None:
+            text = (
+                f"With {moved_from.name} lost, the {_p(pid)} raise {chosen} in {_r(region)} "
+                "as their new capital."
+            )
+            payload["reason"] = "relocation"
+            payload["replaces"] = moved_from.id
+        self._emit(time, EventKind.PLACE, (pid,), text, region=region, payload=payload)
 
     def _seat_of_power(self, pid: str, time: float) -> None:
         """A people born of a split that holds no settlement names a capital in its first region."""
@@ -586,6 +603,33 @@ class _Engine:
         )
         if owned and not held:
             self._new_place(pid, owned[0], time, "capital")
+
+    def _reseat(self, pid: str, time: float) -> None:
+        """A people that lost its capital (conquered, sacked or destroyed) raises a new one.
+
+        Only a people that once had a capital moves it, and only into land it still holds that
+        is not in ruins: the richest such region, preferring one away from the old seat (ties to the
+        lowest id), so no draw is taken.
+        """
+        if not self.state.is_alive(pid):
+            return
+        owned = sorted(self.state.regions_of.get(pid, ()))
+        mine = [p for p in self.state.places.values() if p.founder == pid and p.kind == "capital"]
+        if not owned or not mine:
+            return
+        held = set(owned)
+        if any(p.fell is None and p.region in held for p in mine):
+            return  # the seat is still theirs
+        old = max(mine, key=lambda p: (p.founded, p.id))
+        sites = [
+            r
+            for r in owned
+            if not self.state.is_ruined(r, time)
+            and len(self.state.places_in(r)) < lore.MAX_PLACES_PER_REGION
+        ]
+        if sites:  # (not among its own ruins if there is anywhere else)
+            seat = max(sites, key=lambda r: (r != old.region, self.state.region_capacity(r), -r))
+            self._new_place(pid, seat, time, "capital", moved_from=old)
 
     def _fall(self, place: Place, time: float, cause: str) -> None:
         """A place falls to ruin: destroyed by a disaster, sacked in a war, or abandoned."""
@@ -606,7 +650,7 @@ class _Engine:
 
     def _maybe_settlement(self, pid: str, region: int, time: float, *, by_sea: bool) -> None:
         """A newly settled region may become a named settlement (every sea settlement does)."""
-        if not by_sea and self.lrng.random() >= _SETTLEMENT:
+        if not by_sea and self.frng.random() >= _SETTLEMENT:
             return
         land = self.ctx.regions.regions[region]
         if by_sea or (land.coastal and self.ctx.sea[region]):
@@ -660,8 +704,8 @@ class _Engine:
             payload={"action": action, "via": via, "faith": faith},
         )
         owned = sorted(self.state.regions_of.get(pid, ()))
-        if owned and self.lrng.random() < _HOLY_SITE:
-            self._new_place(pid, self.lrng.choice(owned), time, "holy_site")
+        if owned and self.frng.random() < _HOLY_SITE:
+            self._new_place(pid, self.frng.choice(owned), time, "holy_site")
 
     def _adopt_faith(self, pid: str, time: float, faith_id: str, via: str) -> None:
         faith = self.state.faiths.get(faith_id)
@@ -762,6 +806,20 @@ class _Engine:
             return 1.0 + 2.0 * effect * -bond
         return 1.0
 
+    def _crusade(self, pid: str) -> float:
+        """Factor by which a rival creed next door raises ``pid``'s odds of going to war at all.
+
+        1 + ``faith_effect`` x the strongest rivalry among the peoples it can reach (1 for a
+        heresy, 0.5 for another creed; a shared faith or no faith adds nothing). Exactly 1.0
+        when the effect is off or no neighbour is a rival, and it takes no draw.
+        """
+        effect = self.ctx.params.faith_effect
+        if effect <= 0.0:
+            return 1.0
+        by_land, by_sea = self._contacts(pid)
+        rivalry = max((-self.state.bond(pid, o) for o in sorted(by_land | by_sea)), default=0.0)
+        return 1.0 + effect * max(0.0, rivalry)
+
     def _kin(self, a: str, b: str) -> float:
         """Factor (1 or more) by which kinship raises the odds of an alliance or a trade route.
 
@@ -828,12 +886,12 @@ class _Engine:
         """A new ruler may raise a monument in a region of their people, named for them."""
         ruler = self.state.rulers.get(pid)
         owned = sorted(self.state.regions_of.get(pid, ()))
-        if ruler is None or not owned or self.lrng.random() >= _MONUMENT:
+        if ruler is None or not owned or self.frng.random() >= _MONUMENT:
             return
         title = lore.figure_title({"name": ruler.name, "number": ruler.number})
         if title:  # (a ruler whose name cannot be read raises nothing)
             name = lore.monument_name(self.lrng, title)
-            self._new_place(pid, self.lrng.choice(owned), time, "monument", name=name)
+            self._new_place(pid, self.frng.choice(owned), time, "monument", name=name)
 
     def _next_figure_id(self) -> str:
         n = len(self.figure_ids)
@@ -902,6 +960,9 @@ class _Engine:
         name = lore.clean_name(event.payload.get("war_name"))
         if opens and name:
             self.war_names.add(name)
+        treaty = lore.clean_name(event.payload.get("treaty"))
+        if event.kind == EventKind.WAR_ENDED and treaty:
+            self.treaty_names.add(treaty)
 
     def _recent(self) -> Iterator[Event]:
         """The history newest first: what this run produced, then what came before the cut."""
@@ -1170,7 +1231,12 @@ class _Engine:
 
         eases = [self._route_ease(pid, r) for r in free] if free and crowded else []
         way_in = max(eases, default=1.0)
-        if free and crowded and self.rng.random() < (0.2 + 0.7 * people.ambition) * way_in:
+        if (
+            free
+            and crowded
+            and self.rng.random()
+            < ((0.2 + 0.7 * people.ambition) * way_in * (1.0 + _FAVOR_GROWTH * people.favor))
+        ):
             region = self.rng.choices(
                 free, weights=[self._appeal(r) * e for r, e in zip(free, eases, strict=True)]
             )[0]
@@ -1194,7 +1260,7 @@ class _Engine:
         ):
             return
 
-        war_odds = params.war_chance * _WAR_SCALE * people.belligerence
+        war_odds = params.war_chance * _WAR_SCALE * people.belligerence * self._crusade(pid)
         if (crowded or not free) and self.rng.random() < war_odds:
             self._maybe_declare_war(pid, time)
 
@@ -1204,6 +1270,17 @@ class _Engine:
         """Peoples this history holds so far, dead ones included (the reducer's cap counts them)."""
         return len(self.ctx.peoples) + len(self.state.extra_peoples)
 
+    def _may_split(self, pid: str) -> bool:
+        """Whether ``pid`` could lose land to a new people at all (splitting on, room for another
+        people, nothing pending that ends it); shared by every cause so none can drift."""
+        params = self.ctx.params
+        return not (
+            params.split_chance <= 0.0
+            or len(self.state.living()) >= params.max_peoples
+            or self._ever_born() + 1 > MAX_TOTAL_PEOPLES
+            or frozenset((pid,)) in self.pending["extinct"]  # (a pinned extinction awaits it)
+        )
+
     def _try_split(self, pid: str, time: float) -> bool:
         """An overextended people may fracture: a province secedes, rebels rise, or it collapses.
 
@@ -1212,14 +1289,8 @@ class _Engine:
         well-bound peoples leave the random stream alone.
         """
         params = self.ctx.params
-        if (
-            params.split_chance <= 0.0
-            or len(self.state.living()) >= params.max_peoples
-            or self._ever_born() + 1 > MAX_TOTAL_PEOPLES
-        ):
+        if not self._may_split(pid):
             return False
-        if frozenset((pid,)) in self.pending["extinct"]:
-            return False  # a pinned extinction is waiting for this people
         owned = sorted(self.state.regions_of.get(pid, ()))
         if len(owned) < _MIN_SPLIT_REGIONS:
             return False
@@ -1270,18 +1341,13 @@ class _Engine:
     def _try_isolation(self, pid: str, time: float) -> bool:
         """A piece of the realm cut off from its core may secede peacefully.
 
-        The core is the piece holding the most capacity. The chance grows with the share of the
-        realm that is cut off and shrinks with cohesion; it is only drawn when a piece is cut
-        off, so an undivided realm (or ``isolation_effect`` 0) leaves the random stream alone.
+        The core is the piece holding the capital (the richest, with several or none). The chance
+        grows with the share of the realm that is cut off and shrinks with cohesion; it is only
+        drawn when a piece is cut off, so an undivided realm (or ``isolation_effect`` 0) leaves
+        the random stream alone.
         """
         params = self.ctx.params
-        if (
-            params.isolation_effect <= 0.0
-            or params.split_chance <= 0.0
-            or len(self.state.living()) >= params.max_peoples
-            or self._ever_born() + 1 > MAX_TOTAL_PEOPLES
-            or frozenset((pid,)) in self.pending["extinct"]
-        ):
+        if params.isolation_effect <= 0.0 or not self._may_split(pid):
             return False
         owned = sorted(self.state.regions_of.get(pid, ()))
         if len(owned) < 2:
@@ -1291,11 +1357,17 @@ class _Engine:
             return False
 
         def weight(piece: list[int]) -> tuple[float, int]:
-            return (sum(self.ctx.capacity[r] for r in piece), -piece[0])
+            return (sum(self.state.region_capacity(r) for r in piece), -piece[0])
 
-        core = max(pieces, key=weight)
+        seats = {
+            p.region
+            for p in self.state.places.values()
+            if p.kind == "capital" and p.fell is None and p.founder == pid and p.region in owned
+        }
+        seated = [piece for piece in pieces if seats & set(piece)]
+        core = max(seated or pieces, key=weight)  # (the capital's piece, else the richest)
         cut_off = [p for p in pieces if p is not core]
-        total = sum(self.ctx.capacity[r] for r in owned)
+        total = sum(self.state.region_capacity(r) for r in owned)
         if total <= 0.0:
             return False
         leaving = max(cut_off, key=weight)  # the largest cut-off piece is the one that secedes
@@ -1349,7 +1421,7 @@ class _Engine:
                 f"{_p(child.id)}{_taking(regions[1:])}."
             )
         payload: dict[str, JsonValue] = {
-            "child": _person_json(child),
+            "child": people_payload(child),
             "cause": "isolation"
             if cut_off is not None
             else "civil_war"
@@ -1375,6 +1447,7 @@ class _Engine:
         self._inherit_culture(child.id, inherited, time, civil_war=civil_war, isolated=isolated)
         self._inherit_faith(child.id, inherited_faith, time, civil_war=civil_war, isolated=isolated)
         self._seat_of_power(child.id, time)
+        self._reseat(pid, time)  # (the province that left may have held its capital)
         self._crown(child.id, time, "secession")
         if civil_war:
             self._schedule_war_end(pair_key(child.id, pid), time)
@@ -1391,7 +1464,7 @@ class _Engine:
         groups = self._partition(owned, successors + 1)
         if groups is None or any(not g for g in groups):
             return False
-        capacity = sum(self.ctx.capacity[r] for r in owned)
+        capacity = sum(self.state.region_capacity(r) for r in owned)
         population = self.state.population_at(pid, time)
         shares = [self._capacity_share(g, owned, total=capacity) for g in groups]
         floor = 2.0 * params.min_viable_population
@@ -1403,7 +1476,7 @@ class _Engine:
         for _ in groups:  # (one at a time, so siblings never share a name or id)
             children.append(self._new_people(parent, children))
         entries: list[JsonValue] = [
-            {"child": _person_json(c), "regions": list(g), "population_share": share}
+            {"child": people_payload(c), "regions": list(g), "population_share": share}
             for c, g, share in zip(children, groups, shares, strict=True)
         ]
         names = ", ".join(_p(c.id) for c in children)
@@ -1423,6 +1496,7 @@ class _Engine:
             self._inherit_faith(child.id, inherited_faith, time, civil_war=False)
             self._seat_of_power(child.id, time)
             self._crown(child.id, time, "secession")
+        self._reseat(pid, time)  # (the rump state may have lost its capital)
         return True
 
     def _breakaway(self, owned: list[int], count: int) -> list[int]:
@@ -1520,8 +1594,8 @@ class _Engine:
     def _capacity_share(
         self, regions: list[int], owned: list[int], *, total: float | None = None
     ) -> float:
-        whole = total if total is not None else sum(self.ctx.capacity[r] for r in owned)
-        part = sum(self.ctx.capacity[r] for r in regions)
+        whole = total if total is not None else sum(self.state.region_capacity(r) for r in owned)
+        part = sum(self.state.region_capacity(r) for r in regions)
         return min(0.95, max(0.02, part / whole)) if whole > 0 else 0.5
 
     def _new_people(self, parent: People, siblings: Sequence[People] = ()) -> People:
@@ -1581,17 +1655,25 @@ class _Engine:
         for origin in sorted(self.state.regions_of.get(pid, ())):
             for target in sorted(self.ctx.sea[origin]):
                 if self._settleable(target, time):
-                    targets.setdefault(target, origin)
+                    held = targets.get(target)  # (leave from the shore with the narrowest crossing)
+                    if held is None or self._gap_ease(origin, target) > self._gap_ease(
+                        held, target
+                    ):
+                        targets[target] = origin
         if not targets:
             return False
         people = self.state.person(pid)
-        chance = self.ctx.params.sea_settlement_chance * (
-            _SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.seafaring
+        best = max(self._gap_ease(origin, target) for target, origin in targets.items())
+        chance = (
+            self.ctx.params.sea_settlement_chance
+            * (_SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.seafaring)
+            * best
         )
         if self.rng.random() >= chance:
             return False
         options = sorted(targets)
-        target = self.rng.choices(options, weights=[self._appeal(r) for r in options])[0]
+        weights = [self._appeal(r) * self._gap_ease(targets[r], r) for r in options]
+        target = self.rng.choices(options, weights=weights)[0]
         origin = targets[target]
         self._emit(
             time,
@@ -1603,6 +1685,29 @@ class _Engine:
         )
         self._maybe_settlement(pid, target, time, by_sea=True)
         return True
+
+    def _gap_ease(self, a: int, b: int) -> float:
+        """How easily boats cross between two linked regions: 1 / (1 + ``sea_gap_effect`` x gap /
+        ``sea_range``), the gap being the boat distance in cells. Exactly 1.0 when the effect is
+        off or the regions are not linked."""
+        effect = self.ctx.params.sea_gap_effect
+        gap = self.ctx.sea_gap.get((a, b) if a < b else (b, a))
+        if effect <= 0.0 or gap is None:
+            return 1.0
+        return 1.0 / (1.0 + effect * gap / max(2.0, self.ctx.params.sea_range))
+
+    def _sea_ease(self, pid: str, other: str) -> float:
+        """The easiest boat crossing between two peoples' lands (1.0 if none, or off)."""
+        if self.ctx.params.sea_gap_effect <= 0.0:
+            return 1.0
+        theirs = self.state.regions_of.get(other, ())
+        ways = [
+            self._gap_ease(r, n)
+            for r in sorted(self.state.regions_of.get(pid, ()))
+            for n in sorted(self.ctx.sea[r])
+            if n in theirs
+        ]
+        return max(ways, default=1.0)
 
     def _settleable(self, region: int, time: float) -> bool:
         """Unclaimed and not still in ruins."""
@@ -1654,15 +1759,24 @@ class _Engine:
         ]
         return max(ways, default=1.0)
 
-    def _border_ease(self, pid: str, other: str) -> float:
-        """The easiest land crossing between two peoples (1.0 if none, or the effect is off)."""
-        if self.ctx.params.barrier_effect <= 0.0:
+    def _border_ease(self, pid: str, other: str, *, sea: bool = False) -> float:
+        """The easiest crossing between two peoples (1.0 if none, or the effect is off).
+
+        Land borders count by their barrier. With ``sea`` a sea link counts too, as a crossing of
+        barrier ``_SEA_BARRIER``: harder than open ground, easier than a wall, so a walled-off
+        neighbour is not weighed below a stranger across the water (alliances and trade). War
+        targets leave it out: sailing to war already carries ``_SEA_WAR_WEIGHT``.
+        """
+        effect = self.ctx.params.barrier_effect
+        if effect <= 0.0:
             return 1.0
         theirs = self.state.regions_of.get(other, ())
         ways = [
             self._ease(r, n)
+            if n in self.ctx.regions.neighbors[r]
+            else 1.0 / (1.0 + effect * _SEA_BARRIER)
             for r in sorted(self.state.regions_of.get(pid, ()))
-            for n in sorted(self.ctx.regions.neighbors[r])
+            for n in sorted(self.ctx.reach[r] if sea else self.ctx.regions.neighbors[r])
             if n in theirs
         ]
         return max(ways, default=1.0)
@@ -1738,7 +1852,7 @@ class _Engine:
                 (3.0 if fights_a_neighbour else 1.0)
                 * self._kin(pid, other)
                 * self._amity(pid, other)
-                * self._border_ease(pid, other)
+                * self._border_ease(pid, other, sea=True)
             )
         if not options:
             return False
@@ -1791,7 +1905,7 @@ class _Engine:
                 (2.0 if key in self.state.alliances else 1.0)
                 * self._kin(pid, other)
                 * self._amity(pid, other)
-                * self._border_ease(pid, other)
+                * self._border_ease(pid, other, sea=True)
             )
         if not options:
             return False
@@ -1890,7 +2004,7 @@ class _Engine:
             weight = min(_MAX_STRENGTH_ODDS, max(1.0 / _MAX_STRENGTH_ODDS, odds))
             weights.append(
                 weight
-                * (_SEA_WAR_WEIGHT if rivals[rival] else 1.0)
+                * (_SEA_WAR_WEIGHT * self._sea_ease(pid, rival) if rivals[rival] else 1.0)
                 / self._kin(pid, rival)
                 * self._zeal(pid, rival)
                 * self._prize(pid, rival)
@@ -1949,6 +2063,7 @@ class _Engine:
     def _strength(self, pid: str, time: float, *, defending: bool) -> float:
         people: People = self.state.person(pid)
         base = self.state.population_at(pid, time) * (0.6 + 0.8 * people.martial)
+        base *= 1.0 + _FAVOR_STRENGTH * people.favor
         bonus = self.ctx.params.defender_bonus if defending else 1.0
         return max(base * bonus, 1e-9)
 
@@ -1995,6 +2110,7 @@ class _Engine:
             text = (
                 f"The {_p(winner)} defeat the {_p(loser)}{where} under {commander['name']}{land}."
             )
+        casualties = self._sheltered(casualties)
         payload: dict[str, JsonValue] = {
             "outcome": outcome,
             "winner": winner,
@@ -2008,6 +2124,14 @@ class _Engine:
             payload["battle"] = battle
         if commander:
             payload["commander"] = commander
+        treaty = lore.treaty_name(
+            self.lrng,
+            outcome,
+            str(battle["name"]) if battle else None,
+            self.treaty_names,
+        )
+        payload["treaty"] = treaty
+        text += f" It is sealed by {treaty}."
         self._emit(time, EventKind.WAR_ENDED, (a, d), text, payload=payload)
         if winner is not None and loser is not None and taken:  # a conquered people may convert
             self._spread_faith(winner, loser, time, "conquest")
@@ -2020,16 +2144,27 @@ class _Engine:
                 )
         for region in taken:  # conquered settlements may be sacked
             for place in self.state.standing_in(region):
-                if place.kind in lore.SETTLEMENT_KINDS and self.lrng.random() < _SACK:
+                if place.kind in lore.SETTLEMENT_KINDS and self.frng.random() < _SACK:
                     self._fall(place, time, "war")
+        for pid in (a, d):
+            self._reseat(pid, time)
         for pid in (a, d):
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
 
+    def _sheltered(self, casualties: dict[str, float]) -> dict[str, float]:
+        """Casualty shares lightened by each people's favour (unchanged at 0; no draw)."""
+        return {
+            pid: share * (1.0 - _FAVOR_SHELTER * self.state.person(pid).favor)
+            for pid, share in casualties.items()
+        }
+
     def _battle(self, winner: str, loser: str, taken: list[int]) -> dict[str, JsonValue] | None:
         """The deciding battle: fought in a region the victor took, else on the loser's border."""
+        # (the region is rolled on the fate stream: a battlefield counts toward a region's cap on
+        # places, which decides whether a capital or city may stand there)
         if taken:
-            region = self.lrng.choice(sorted(taken))
+            region = self.frng.choice(sorted(taken))
         else:
             held = set(self.state.regions_of.get(winner, ()))
             frontier = [
@@ -2037,7 +2172,7 @@ class _Engine:
             ]
             if not frontier:
                 return None
-            region = self.lrng.choice(frontier)
+            region = self.frng.choice(frontier)
         return {"name": lore.battle_name(self.lrng), "region": region}
 
     def _take_regions(self, winner: str, loser: str, p_win: float) -> list[int]:
@@ -2129,6 +2264,7 @@ class _Engine:
         if severity >= _RUIN_SEVERITY and epicentre not in ruined:
             ruined.append(epicentre)
         lost = sorted(r for r in ruined if self.state.owner[r] is not None)
+        # (judged before favour lightens losses: favour never changes which disasters are recorded)
         if not meteor and not lost and max(casualties.values(), default=0.0) < _NOTABLE_LOSS:
             return
         self._emit_disaster(time, kind, epicentre, severity, owners, hit, casualties, lost, ruined)
@@ -2155,6 +2291,7 @@ class _Engine:
         with its own casualties and the ruined regions of its own peoples (ruined land nobody held
         goes in the first).
         """
+        casualties = self._sheltered(casualties)
         recovers = time + self.ctx.params.ruin_years
         unowned = [r for r in ruined if r not in lost]  # (listed once, in the first chunk)
         chunks = [owners[i : i + MAX_ACTORS] for i in range(0, len(owners), MAX_ACTORS)] or [[]]
@@ -2179,6 +2316,8 @@ class _Engine:
                 payload=payload,
             )
             self._ruin_places(chunk_ruins, time, "disaster")
+            for pid in chunk:
+                self._reseat(pid, time)
 
     def _blast_zone(self, epicentre: int, size: int) -> list[int]:
         """The ``size`` land regions nearest ``epicentre`` (spreading across shared borders)."""

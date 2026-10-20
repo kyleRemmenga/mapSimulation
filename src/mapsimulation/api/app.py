@@ -10,7 +10,7 @@ changed) and 413 (too large).
 import hmac
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import replace
 from io import BytesIO
@@ -36,6 +36,7 @@ from mapsimulation.api.store import (
     OverloadedError,
     ProjectStore,
 )
+from mapsimulation.compare import timeline_stats
 from mapsimulation.edit import (
     EditConflictError,
     EditResult,
@@ -44,20 +45,27 @@ from mapsimulation.edit import (
     edit_event,
     insert_event,
     new_event_id,
+    rename_lore,
     reroll,
     warnings_in,
 )
 from mapsimulation.history import (
+    era_views,
+    event_regions,
     export_markdown,
     key_events,
+    markdown_to_html,
     people_log,
     render_events,
+    render_text,
     touches_region,
 )
 from mapsimulation.lore import (
     CAUSE_PHRASES,
     culture_history,
+    epithet_of,
     faith_history,
+    myths_of,
     places_founded,
     rulers_of,
     wars_of,
@@ -171,6 +179,16 @@ class HomelandBody(BaseModel):
 class EditBody(BaseModel):
     patch: dict[str, Any]
     mode: Mode | None = None
+
+
+class RenameBody(BaseModel):
+    kind: Literal["war", "faith", "culture", "place"]
+    id: Annotated[str, Field(min_length=1, max_length=200)]
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class CompareBody(BaseModel):
+    variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
 
 
 class RerollBody(BaseModel):
@@ -668,7 +686,7 @@ def create_app(
 
     @router.patch("/projects/{slug}/peoples/{people_id}")
     def patch_people(slug: Slug, people_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        allowed = {"name", "color", *TRAIT_FIELDS}
+        allowed = {"name", "color", "favor", *TRAIT_FIELDS}
         if set(body) - allowed:
             msg = f"editable fields: {sorted(allowed)}"
             raise ProjectError(msg)
@@ -755,6 +773,13 @@ def create_app(
             "related": [p for p in others if state.kinship(pid, p) == 0.5],
         }
 
+    def group_ref(
+        pid: str, held: Mapping[str, str], names: Mapping[str, str]
+    ) -> dict[str, str] | None:
+        """``{id, name}`` of the culture or faith ``pid`` holds in ``held``, or None."""
+        ident = held.get(pid)
+        return None if ident is None or ident not in names else {"id": ident, "name": names[ident]}
+
     def place_view(p: Place) -> dict[str, Any]:
         return {
             "id": p.id,
@@ -828,11 +853,15 @@ def create_app(
     ) -> dict[str, Any]:
         """The world as it stood at ``time`` (default: the end): owners, populations, relations."""
         at, _, state = replayed_until(store.load(slug), time)
+        culture_names = {i: c.name for i, c in state.cultures.items()}
+        faith_names = {i: f.name for i, f in state.faiths.items()}
         peoples = {
             pid: {
                 "alive": s.alive,
                 "population": round(state.population_at(pid, at), 1),
                 "regions": len(state.regions_of.get(pid, ())),
+                "culture": group_ref(pid, state.culture_of, culture_names),
+                "faith": group_ref(pid, state.faith_of, faith_names),
             }
             for pid, s in sorted(state.peoples.items())
         }
@@ -887,6 +916,7 @@ def create_app(
         deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
         highlights = key_events(chosen, people_id)
         texts = render_events(project, highlights)
+        people_names = {p.id: p.name for p in project.all_peoples()}
         return {
             "people": people_id,
             "time": at,
@@ -895,11 +925,22 @@ def create_app(
             "rulers": rulers_of(chosen, people_id, deaths.get(people_id)),
             "culture": culture_view(state, people_id),
             "culture_history": culture_history(chosen, people_id, deaths.get(people_id)),
+            "epithet": epithet_of(chosen, people_id, deaths.get(people_id)),
+            "myths": [
+                {**m, "text": render_text(str(m["text"]), peoples=people_names, regions=())}
+                for m in myths_of(chosen, people_id, deaths.get(people_id))
+            ],
             "places": places_view(state, people_id, chosen),
             "faith": faith_view(state, people_id),
             "faith_history": faith_history(chosen, people_id, deaths.get(people_id)),
             "relations": [relation_view(r) for r in relations(chosen, state, people_id)],
         }
+
+    @router.get("/projects/{slug}/eras")
+    def list_eras(slug: Slug) -> dict[str, Any]:
+        """The named ages of the history, with legends, as they read now (names resolved)."""
+        project = store.load(slug)
+        return {"eras": era_views(project)}
 
     @router.get("/projects/{slug}/events")
     def list_events(
@@ -907,6 +948,8 @@ def create_app(
         people: str | None = None,
         kind: Annotated[list[EventKind] | None, Query(max_length=len(EventKind))] = None,
         region: Annotated[int | None, Query(ge=0, le=10**9)] = None,
+        pinned: bool | None = None,
+        touched: bool = False,
         start: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         end: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         offset: Annotated[int, Query(ge=0, le=10**9)] = 0,
@@ -923,16 +966,26 @@ def create_app(
             if (people is None or people in e.actors)
             and (not kind or e.kind in kind)
             and (region is None or touches_region(e, region))
+            and (pinned is None or e.pinned == pinned)
             and (start is None or e.time >= start)
             and (end is None or e.time <= end)
         ]
         page = chosen[offset : offset + limit]
         texts = render_events(project, page)
-        return {
+        body: dict[str, Any] = {
             "total": len(chosen),
             "offset": offset,
             "events": [event_view(e, t) for e, t in zip(page, texts, strict=True)],
         }
+        if (
+            touched
+        ):  # how many of ALL the chosen events concern each region (the map highlights them)
+            counts: dict[str, int] = {}
+            for e in chosen:
+                for r in event_regions(e):
+                    counts[str(r)] = counts.get(str(r), 0) + 1
+            body["touched"] = counts
+        return body
 
     @router.get("/projects/{slug}/peoples/{people_id}/log")
     def people_history(slug: Slug, people_id: str) -> dict[str, Any]:
@@ -946,11 +999,30 @@ def create_app(
             "events": [event_view(e, t) for e, t in zip(log, texts, strict=True)],
         }
 
+    def export_inputs(project: Project) -> tuple[dict[str, float] | None, WorldState | None]:
+        """The replayed state an export reads (who ended when, who holds what), if it replays."""
+        if project.layout_status() == "changed":  # (else region ids no longer mean the same places)
+            return None, None
+        try:
+            _, _, state = replayed_until(project, None)
+        except ProjectError:  # a history that does not replay, or a busy server: no end dates
+            return None, None
+        return {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}, state
+
+    @router.get("/projects/{slug}/print.html")
+    def print_history(slug: Slug) -> Response:
+        """The chronicle as a print-ready page (open it and print, or save as PDF)."""
+        project = store.load(slug)
+        deaths, state = export_inputs(project)
+        page = markdown_to_html(export_markdown(project, deaths, state), project.config.name)
+        return Response(page, media_type="text/html; charset=utf-8")
+
     @router.get("/projects/{slug}/export.md")
     def export_history(slug: Slug) -> Response:
         project = store.load(slug)
+        deaths, state = export_inputs(project)
         return Response(
-            export_markdown(project),
+            export_markdown(project, deaths, state),
             media_type="text/markdown; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{slug}-history.md"'},
         )
@@ -962,6 +1034,11 @@ def create_app(
         return mutate(
             slug, lambda p: edit_event(p, event_id, body.patch, mode=body.mode), heavy=True
         )
+
+    @router.post("/projects/{slug}/rename")
+    def rename(slug: Slug, body: RenameBody) -> dict[str, Any]:
+        """Rename a war, faith, culture or place everywhere the record uses its name."""
+        return mutate(slug, lambda p: rename_lore(p, body.kind, body.id, body.name))
 
     @router.delete("/projects/{slug}/events/{event_id}")
     def remove_event(slug: Slug, event_id: str, mode: Mode = "resimulate") -> dict[str, Any]:
@@ -983,6 +1060,27 @@ def create_app(
             return insert_event(p, event, mode=mode)
 
         return mutate(slug, change, heavy=True)
+
+    @router.post("/projects/{slug}/compare")
+    def compare_timelines(slug: Slug, body: CompareBody) -> dict[str, Any]:
+        """The current history beside the same world re-rolled from the start (``variant``).
+
+        Nothing is saved: pinned facts and homelands are kept, the dice change. To keep the other
+        timeline, post the same ``variant`` to ``/reroll`` with ``from_time`` at the first year.
+        """
+        project = store.load(slug)
+        with store.heavy():
+            other = reroll(project, project.config.start_year, variant=body.variant)
+        end = project.config.end_year
+        _, _, now_state = replayed_until(project, None)
+        _, _, alt_state = replayed_until(other.project, None)
+        return {
+            "variant": body.variant,
+            "from_time": project.config.start_year,
+            "current": timeline_stats(project, now_state, end),
+            "alternate": timeline_stats(other.project, alt_state, end),
+            "warnings": len(other.warnings),
+        }
 
     @router.post("/projects/{slug}/reroll")
     def reroll_future(slug: Slug, body: RerollBody) -> dict[str, Any]:
