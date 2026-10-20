@@ -347,6 +347,11 @@ class SimParams:
     # 0 = off, and no draw is taken unless a piece is cut off. It reads border strength directly,
     # so it works even with barrier_effect at 0.
     isolation_effect: _Fraction = 0.15
+    # Places: a standing capital, port, city or holy site makes its region carry more people, by
+    # this share of the region's own capacity times the place's weight (a capital counts 1, a port
+    # 0.6, a city 0.5; one place per region counts, the best). Ruined places add nothing, and
+    # whoever holds the region gets the bonus. 0 = off, and the off path changes no number.
+    place_effect: _Fraction = 0.2
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

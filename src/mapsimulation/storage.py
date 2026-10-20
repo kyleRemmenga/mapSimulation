@@ -86,7 +86,7 @@ def _migrate_1_to_2(data: dict[str, Any]) -> dict[str, Any]:
 # classic regions, so its stored region ids stay valid; new projects are made with natural ones.
 # The geography effects (land value, barriers, isolation) are switched off for it too, so
 # re-simulating an old project keeps the rules it was made under.
-_GEOGRAPHY_EFFECTS = ("land_value", "barrier_effect", "isolation_effect")
+_GEOGRAPHY_EFFECTS = ("land_value", "barrier_effect", "isolation_effect", "place_effect")
 
 
 def _migrate_2_to_3(data: dict[str, Any]) -> dict[str, Any]:

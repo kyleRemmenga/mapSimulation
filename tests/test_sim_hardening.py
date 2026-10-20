@@ -59,7 +59,7 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 # (The reference run holds no isolation split either; tests/test_isolation.py covers that rule.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "1f4f651ad2d94b5aaa8868bf4464a89a023c441abd23049cc80a45c251542b63"
+GOLDEN = "52ec028f0df5657b675c7e6e96cbabc766374d4f179f66ecd0a204dbd8785192"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander"})
@@ -72,6 +72,7 @@ NO_LORE_RULES = SimParams(
     land_value=0.0,
     barrier_effect=0.0,
     isolation_effect=0.0,
+    place_effect=0.0,
 )
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never

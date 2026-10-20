@@ -1567,6 +1567,7 @@ const SIM_LABELS = {
   civil_war_share: "Share of its land that rebels take", max_peoples: "Most peoples alive (no splits above)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
   land_value: "Worth of coasts, ore and good soil (0 = none)",
   isolation_effect: "Chance a cut-off province secedes (0 = none)",
+  place_effect: "Extra people a capital, port or city supports (0 = none)",
   barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
 };
 

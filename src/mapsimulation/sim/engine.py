@@ -249,8 +249,10 @@ class _Engine:
         # is pure flavour (names, epithets, causes, battles, commanders): nothing it draws is ever
         # read by a rule. ``frng`` holds the lore rolls that DO feed the rules, through the
         # modifiers on the odds: whether a people follows a faith, whether a split drifts, how a
-        # faith spreads, when reigns end. Keeping them apart means flavour (a pinned ruler's name,
-        # a reworded war) cannot cascade into different wars. The defaults are fixed, not drawn
+        # faith spreads, when reigns end, and which places stand (settlements, holy sites,
+        # monuments, sacks: with ``place_effect`` on, a place raises its region's capacity).
+        # Keeping them apart means flavour (a pinned ruler's name, a reworded war) cannot cascade
+        # into different wars. The defaults are fixed, not drawn
         # from ``rng``, for the same reason; real runs pass seeded streams (run.py, edit.py).
         self.lrng = lore_rng or random.Random("lore")
         self.frng = fate_rng or random.Random("fate")
@@ -639,7 +641,7 @@ class _Engine:
 
     def _maybe_settlement(self, pid: str, region: int, time: float, *, by_sea: bool) -> None:
         """A newly settled region may become a named settlement (every sea settlement does)."""
-        if not by_sea and self.lrng.random() >= _SETTLEMENT:
+        if not by_sea and self.frng.random() >= _SETTLEMENT:
             return
         land = self.ctx.regions.regions[region]
         if by_sea or (land.coastal and self.ctx.sea[region]):
@@ -693,8 +695,8 @@ class _Engine:
             payload={"action": action, "via": via, "faith": faith},
         )
         owned = sorted(self.state.regions_of.get(pid, ()))
-        if owned and self.lrng.random() < _HOLY_SITE:
-            self._new_place(pid, self.lrng.choice(owned), time, "holy_site")
+        if owned and self.frng.random() < _HOLY_SITE:
+            self._new_place(pid, self.frng.choice(owned), time, "holy_site")
 
     def _adopt_faith(self, pid: str, time: float, faith_id: str, via: str) -> None:
         faith = self.state.faiths.get(faith_id)
@@ -861,12 +863,12 @@ class _Engine:
         """A new ruler may raise a monument in a region of their people, named for them."""
         ruler = self.state.rulers.get(pid)
         owned = sorted(self.state.regions_of.get(pid, ()))
-        if ruler is None or not owned or self.lrng.random() >= _MONUMENT:
+        if ruler is None or not owned or self.frng.random() >= _MONUMENT:
             return
         title = lore.figure_title({"name": ruler.name, "number": ruler.number})
         if title:  # (a ruler whose name cannot be read raises nothing)
             name = lore.monument_name(self.lrng, title)
-            self._new_place(pid, self.lrng.choice(owned), time, "monument", name=name)
+            self._new_place(pid, self.frng.choice(owned), time, "monument", name=name)
 
     def _next_figure_id(self) -> str:
         n = len(self.figure_ids)
@@ -2061,7 +2063,7 @@ class _Engine:
                 )
         for region in taken:  # conquered settlements may be sacked
             for place in self.state.standing_in(region):
-                if place.kind in lore.SETTLEMENT_KINDS and self.lrng.random() < _SACK:
+                if place.kind in lore.SETTLEMENT_KINDS and self.frng.random() < _SACK:
                     self._fall(place, time, "war")
         for pid in (a, d):
             self._reseat(pid, time)

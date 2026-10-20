@@ -485,7 +485,12 @@ def test_decisive_wars_leave_a_battlefield_at_the_battle_and_conquests_sack_citi
                 for p in here
             ):
                 fields += 1
-            taken = json_list(e.payload["regions_taken"])
+            taken = [
+                r
+                for w in events
+                if w.kind == K.WAR_ENDED and w.time == e.time  # (allied wars end together)
+                for r in json_list(w.payload["regions_taken"])
+            ]
             for p in here:
                 if p.payload["action"] == "fall" and p.payload["cause"] == "war":
                     assert p.region in taken  # only conquered land is sacked
@@ -733,3 +738,71 @@ def test_relocations_turn_up_in_busy_worlds_with_a_replaced_capital_named() -> N
     for e in moves:
         assert e.region is not None
         assert isinstance(e.payload.get("replaces"), str)
+
+
+# ---- places and capacity ----------------------------------------------------------------------
+
+
+def with_effect(effect: float) -> WorldState:
+    ctx = make_ctx(
+        width=30,
+        height=10,
+        target=30,
+        peoples=tuple(make_people(p) for p in "ab"),
+        params=SimParams(place_effect=effect),
+    )
+    state = WorldState(ctx, 0.0)
+    state.apply(make_event(K.FOUNDING, ("a",), region=0, population=100))
+    return state
+
+
+def test_a_standing_place_raises_its_regions_capacity_and_a_ruin_does_not() -> None:
+    state = with_effect(0.5)
+    base = state.ctx.capacity[0]
+    assert state.capacity_of("a") == pytest.approx(base)
+    state.apply(place("a", "cap", 0, "capital", time=1.0))
+    assert state.capacity_of("a") == pytest.approx(base * 1.5)
+    state.apply(place("a", "town", 0, "city", time=1.5))  # (the best place counts, not the sum)
+    assert state.capacity_of("a") == pytest.approx(base * 1.5)
+    state.apply(fall("cap", 0, time=2.0))
+    assert state.capacity_of("a") == pytest.approx(base * 1.25)  # the city is still standing
+    state.apply(fall("town", 0, time=3.0))
+    assert state.capacity_of("a") == pytest.approx(base)
+
+
+def test_the_bonus_goes_to_whoever_holds_the_region() -> None:
+    state = with_effect(1.0)
+    state.apply(place("a", "cap", 0, "capital", time=1.0))
+    before_b = state.capacity_of("b") if "b" in state.peoples else 0.0
+    assert before_b == 0.0
+    state.apply(make_event(K.FOUNDING, ("b",), time=2.0, region=1, population=100))
+    assert state.capacity_of("b") == pytest.approx(state.ctx.capacity[1])
+
+
+def test_growth_before_a_place_appears_uses_the_old_capacity() -> None:
+    boosted = with_effect(1.0)
+    plain = with_effect(0.0)
+    for state in (boosted, plain):
+        state.apply(place("a", "cap", 0, "capital", time=50.0))
+    later = 100.0
+    assert plain.population_at("a", later) == pytest.approx(plain.population_at("a", later))
+    # a boost only ever helps from the moment the place stands
+    assert boosted.population_at("a", 50.0) == pytest.approx(plain.population_at("a", 50.0))
+    assert boosted.population_at("a", later) >= plain.population_at("a", later)
+
+
+def test_with_the_effect_off_places_change_no_number_at_all() -> None:
+    state = with_effect(0.0)
+    population = state.population_at("a", 40.0)
+    state.apply(place("a", "cap", 0, "capital", time=10.0))
+    assert state.peoples["a"].as_of == 0.0, "nothing is committed early when the effect is off"
+    assert state.population_at("a", 40.0) == population
+
+
+def test_place_boost_survives_a_copy() -> None:
+    state = with_effect(0.5)
+    state.apply(place("a", "cap", 0, "capital", time=1.0))
+    clone = state.copy()
+    assert clone.capacity_of("a") == state.capacity_of("a")
+    clone.apply(fall("cap", 0, time=2.0))
+    assert clone.capacity_of("a") < state.capacity_of("a")

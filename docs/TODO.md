@@ -16,8 +16,7 @@ Add one with `/todo <idea>` or by editing this file.
       real events.
 - [ ] Named treaties and peace settlements; wars with several fronts.
 - [ ] Let the DM rename or rewrite a war, faith, culture or place without editing raw events.
-- [ ] Optional rules that read lore: places boosting capacity (ports, capitals), faiths driving more wars. Each is a
-      deliberate rule change (re-pin `GOLDEN`, balance check).
+- [ ] Rule that reads lore: faiths driving more wars (a deliberate rule change: re-pin `GOLDEN`, balance check).
 
 ## Export and sharing
 - [ ] A printable chronicle by era, and a per-region gazetteer.
@@ -36,6 +35,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Places boost capacity (`SimParams.place_effect`, default 0.2; capital 1.0, port 0.6, city 0.5 of a region's capacity). Which places stand is now rolled on the fate stream. Balance over 12 worlds x 1000 years, effect 0 -> 0.2: 4 peoples wars/century 1.65 -> 1.84, extinct share 0.18 -> 0.15; 8 peoples 3.2 -> 3.54, 0.29 -> 0.29. `GOLDEN` re-pinned.
 - [x] Capital moves: a people that loses its capital (conquest, sack, disaster) raises a new one in its richest held region (`_reseat`; place event `reason: relocation`). `GOLDEN` re-pinned.
 - [x] Alliance and trade weigh a sea crossing as a moderate barrier (`_SEA_BARRIER`), so a walled-off neighbour is no longer worse than a stranger across the water.
 - [x] `_try_split` and `_try_isolation` share one `_may_split` guard (no change to any history).
