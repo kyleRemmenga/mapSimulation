@@ -1,9 +1,8 @@
 # Project status
 
-Last updated: 2026-10-20. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
-Layers menu and map zoom). PRs #11 (`feature/geography`: border strength, a versioned natural region layout for new projects, land value and
-travel cost, isolation splits) and #12 (`feature/todo-batch`, stacked on it) are open. `feature/lore-rules` is stacked on
-#12; PR #13 (`feature/lore-rules`, 7 commits, below) is open too. `feature/seeds-and-more` is stacked on #13 (5 commits committed, below, plus the uncommitted work under it) and has no PR yet.
+Last updated: 2026-10-20. PRs #1-#14 are merged into `main` (#14 was `feature/seeds-and-more`: map dimming, timelines, export,
+epithets, sea gaps and bridges, crisp markers, plot armor, README). PR #15 (`feature/seeds-and-more` again: sharper terrain, the
+hover fix) is open; the DM's hand (below) is uncommitted work on that branch.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -211,12 +210,26 @@ usage is in `README.md`.
     people of 6 on a continent, 80 worlds x 1000 years, favour 0 / 0.5 / 1: mean regions held 13.3 / 22.0 / 30.0 of ~108, survived
     0.82 / 0.94 / 0.96.
   - Crisp place markers and names: drawn on a separate `#overlay` canvas sized to the displayed map times the device pixel ratio
-    (`main.js drawOverlay`), redrawn on zoom; the terrain canvas is still drawn at a fixed scale, so the land itself is still soft when zoomed.
+    (`main.js drawOverlay`), redrawn on zoom; the terrain canvas was later made sharp too (next bullet).
+  - Sharper terrain (committed, PR #15): the map canvas is redrawn at whole device pixels per cell for its displayed size (zoom, window and
+    hi-dpi aware, debounced, bitmap capped at 3072 px); the layout size is unchanged (`S.layoutWidth`).
+  - Hover fix (committed, PR #15): the hover line is one ellipsised line (full text in its tooltip), so a long region description no longer wraps
+    the toolbar and moves the map under the cursor; the e2e hovers at a narrow width and checks the toolbar height.
   - README rewritten (Install, Run, Your first world, feature groups). `docs/TODO.md` gained map-realism, AI-summary and
     history-Q&A ideas.
+  - The DM's hand (uncommitted): `hand.order_event(project, id, order, time, ...)` turns an order (`disaster`, `war`, `alliance`,
+    `break_alliance`, `open_trade`, `close_trade`) into an ordinary unpinned `Event` using the world replayed up to that time (`hand.world_at`);
+    pair orders need two different living peoples (aggressor first), a disaster needs a region, a kind from `DISASTER_TYPES` and severity 0..1.
+    Disasters use `engine.plan_disaster` (returns a `DisasterPlan`) with the same reach, ruin threshold and loss formula as a natural one but no
+    dice: losses are the mean of the natural range, a meteor ruins its nearest 60%, a plague hits only the owner of the epicentre, favour shelters.
+    The blast-zone search became the module function `engine.blast_zone` (the engine method calls it). `POST /api/projects/{slug}/hand`
+    (`HandBody`; 201; heavy slot) builds the event and runs `edit.insert_event(..., mode="resimulate")`, so it is pinned (`source="dm"`) and the future
+    is regenerated. UI: History tab, fold **The DM's hand** (`main.js handForm`): what happens, year, kind and severity with the region selected on the map
+    as epicentre, or two peoples; asks for consent first. Tests: `tests/test_hand.py` (9 test functions), `test_the_dms_hand_orders_a_disaster_and_a_war`
+    in `tests/test_api.py`, and an e2e step; I collected the tests but did not run them.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1255 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1267 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (the geography branch, phases 1-4; not re-run for later branches by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

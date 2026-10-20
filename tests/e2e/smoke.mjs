@@ -241,6 +241,24 @@ await page.waitForSelector("#mode-hint:not([hidden])");
 await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.4);
 await page.waitForSelector(".toast:has-text('Homeland set')");
 
+// the DM's hand: select a region, order a disaster there, and the history gains a pinned disaster
+await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.4);
+await page.click("#tab-log");
+await page.click("#panel-log summary:has-text(\"The DM's hand\")");
+await page.selectOption('#panel-log select[name="order"]', "disaster");
+await page.selectOption('#panel-log select[name="disaster"]', "earthquake");
+await page.fill('#panel-log form input[name="time"] >> nth=1', "40");
+await page.click('#panel-log button:has-text("Make it so")');
+await page.waitForSelector("#confirm-dialog[open]");
+await page.click("#confirm-ok");
+await page.waitForSelector(".toast:has-text('It happens')");
+await page.click("#tab-log");
+await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Disaster');
+await page.click('#panel-log .chip:has-text("Pinned only")');
+await page.waitForFunction(() => document.querySelectorAll("#panel-log .event").length > 0);
+await page.click('#panel-log .chip:has-text("Pinned only")'); // off again
+await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Disaster'); // off again
+
 // a people's history from the Peoples tab, narrowed by category chips
 await page.click("#tab-log");
 await page.selectOption('#panel-log select[aria-label="Filter by people"] >> nth=0', { value: "" }); // clear the earlier filter

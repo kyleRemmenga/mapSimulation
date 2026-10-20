@@ -98,6 +98,9 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 **Editing and comparing**
 - Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating
   what follows (pinned events are kept; any that can no longer happen come back as visible warnings).
+- **History > The DM's hand** makes something happen at a year you choose: a disaster (kind, severity, centred on the
+  region selected on the map), a war, an alliance or its breaking, or a trade route opening or closing. The facts are
+  worked out from the world at that moment (no dice), the event is pinned, and everything after it is re-simulated.
 - **Settings > Alternate timelines** re-rolls the whole history with other dice (a variant number) and sets it
   beside the current one without saving; **Keep the other timeline** makes it the history. (It compares
   timelines, not seeds: a new seed redraws the map.)
@@ -123,6 +126,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `pinned`, `start`, `end`; `touched=true` adds per-region counts of the chosen events),
    `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
+   `POST .../hand` (`order`, `time`, plus `actors` for a war, alliance or trade order, or `region`, `disaster`, `severity` for a disaster) inserts a pinned order and re-simulates what follows.
    `GET .../eras` (named ages), `POST .../rename` (`kind`, `id`, `name`), `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
    relationships and a people's page (key events, rulers, wars with their names, causes and commanders, culture, faith, places).
    `POST .../compare` (`variant`) returns the current history and a re-rolled one side by side without saving; `GET .../export.md` and `GET .../print.html` export the chronicle.

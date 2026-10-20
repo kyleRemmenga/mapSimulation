@@ -178,6 +178,7 @@ async function loadProject(slug) {
   S.slug = slug;
   remember(slug);
   S.selected = null;
+  S.hand = null;
   S.log.people = ""; // (the log's filters belong to the project they were set in)
   S.log.categories = new Set();
   S.log.pinnedOnly = false;
@@ -1300,6 +1301,7 @@ function renderLogPanel() {
       h("button", { type: "submit" }, "Add to history"),
     ], { open: false }),
   );
+  const hand = handForm();
   const ages = S.eras.length > 1 ? section("log-ages", "Ages of the world", S.eras.map((age) =>
     h("div", { className: "age" },
       h("strong", {}, `${age.name.charAt(0).toUpperCase()}${age.name.slice(1)}`),
@@ -1315,7 +1317,71 @@ function renderLogPanel() {
     ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
     more,
     addNote,
+    hand,
   );
+}
+
+const HAND_ORDERS = [
+  ["disaster", "A disaster strikes"],
+  ["war", "One people declares war"],
+  ["alliance", "Two peoples ally"],
+  ["break_alliance", "An alliance is broken"],
+  ["open_trade", "A trade route opens"],
+  ["close_trade", "A trade route closes"],
+];
+const DISASTERS = ["flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor"];
+
+/**
+ * The DM's hand: orders a disaster, war, alliance or trade change at a year. The server works out the
+ * facts from the world at that moment, pins the event and re-simulates the future from there.
+ */
+function handForm() {
+  const living = allPeoples().filter((p) => S.world?.peoples[p.id]?.alive);
+  // (what was chosen survives the panel being rebuilt, e.g. by selecting a region on the map)
+  const kept = S.hand ?? (S.hand = {});
+  const remember = (name) => (event) => { kept[name] = event.target.value; };
+  const pick = (name, label) => h("label", {}, label,
+    h("select", { name, onchange: remember(name) }, living.map((p) => h("option", { value: p.id, selected: kept[name] === p.id }, p.name))));
+  const order = h("select", { name: "order", onchange: remember("order") },
+    HAND_ORDERS.map(([value, label]) => h("option", { value, selected: kept.order === value }, label)));
+  const disasterBox = h("div", {},
+    h("label", {}, "Kind", h("select", { name: "disaster", onchange: remember("disaster") }, DISASTERS.map((d) => h("option", { value: d, selected: kept.disaster === d }, d)))),
+    h("label", {}, "Severity", h("input", { name: "severity", type: "range", min: "0.05", max: "1", step: "0.05", value: kept.severity ?? "0.5", oninput: remember("severity") })),
+    h("p", { className: "muted" }, S.selected !== null && S.selected !== undefined
+      ? `Epicentre: ${S.regions.regions[S.selected].name} (the region selected on the map).`
+      : "Select a region on the map to be its epicentre."));
+  const pairBox = h("div", {}, pick("first", "First people (the aggressor in a war)"), pick("second", "Second people"));
+  const show = () => {
+    const disaster = order.value === "disaster";
+    disasterBox.hidden = !disaster;
+    pairBox.hidden = disaster;
+  };
+  order.addEventListener("change", show);
+  show();
+  return h("form", {
+    onsubmit: async (event) => {
+      event.preventDefault();
+      const form = new FormData(event.target);
+      const disaster = form.get("order") === "disaster";
+      const json = { order: form.get("order"), time: Number(form.get("time")) };
+      if (disaster) {
+        if (S.selected === null || S.selected === undefined) { toast("Select a region on the map first.", "error"); return; }
+        Object.assign(json, { region: S.selected, disaster: form.get("disaster"), severity: Number(form.get("severity")) });
+      } else {
+        const [first, second] = [form.get("first"), form.get("second")];
+        if (!first || !second || first === second) { toast("Choose two different living peoples.", "error"); return; }
+        Object.assign(json, { actors: [first, second] });
+      }
+      if (!(await ask(`Make this happen in ${formatYear(json.time)} and re-simulate everything after it? Your pinned events stay.`, "Do it"))) return;
+      await mutate("/hand", { method: "POST", json }, "It happens. The future was re-simulated from there.");
+    },
+  }, section("log-hand", "The DM's hand", [
+    h("label", {}, "What happens", order),
+    h("label", { className: "inline" }, "Year", h("input", { name: "time", type: "number", step: "any", value: kept.time ?? Math.round(S.time), required: true, style: "width:6rem", oninput: remember("time") })),
+    disasterBox,
+    pairBox,
+    h("button", { type: "submit" }, "Make it so"),
+  ], { open: false }));
 }
 
 /** A people's name as a button that opens its Details tab. */
