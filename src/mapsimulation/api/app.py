@@ -44,6 +44,7 @@ from mapsimulation.edit import (
     edit_event,
     insert_event,
     new_event_id,
+    rename_lore,
     reroll,
     warnings_in,
 )
@@ -172,6 +173,12 @@ class HomelandBody(BaseModel):
 class EditBody(BaseModel):
     patch: dict[str, Any]
     mode: Mode | None = None
+
+
+class RenameBody(BaseModel):
+    kind: Literal["war", "faith", "culture", "place"]
+    id: Annotated[str, Field(min_length=1, max_length=200)]
+    name: Annotated[str, Field(min_length=1, max_length=200)]
 
 
 class RerollBody(BaseModel):
@@ -989,6 +996,11 @@ def create_app(
         return mutate(
             slug, lambda p: edit_event(p, event_id, body.patch, mode=body.mode), heavy=True
         )
+
+    @router.post("/projects/{slug}/rename")
+    def rename(slug: Slug, body: RenameBody) -> dict[str, Any]:
+        """Rename a war, faith, culture or place everywhere the record uses its name."""
+        return mutate(slug, lambda p: rename_lore(p, body.kind, body.id, body.name))
 
     @router.delete("/projects/{slug}/events/{event_id}")
     def remove_event(slug: Slug, event_id: str, mode: Mode = "resimulate") -> dict[str, Any]:

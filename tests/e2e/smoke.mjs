@@ -196,6 +196,17 @@ const detailsText = await page.locator("#panel-details").innerText();
 assert.ok(detailsText.includes("Relationships now") && detailsText.includes("Places") && detailsText.includes("Culture") && detailsText.includes("Faith") && detailsText.includes("Rulers") && detailsText.includes("Wars") && detailsText.includes("Key events"), "details page sections");
 await page.screenshot({ path: `${dir}/details.png`, fullPage: true });
 
+// rename a culture from its Details section: the new name shows there and in the log text
+const cultureRename = page.locator('[data-fold="details-culture"] button:has-text("Rename")');
+assert.ok(await cultureRename.count() > 0, "a people's culture can be renamed");
+{
+  await openFold(page, "details-culture");
+  page.once("dialog", (dialog) => dialog.accept("Renamed Folk"));
+  await cultureRename.first().click();
+  await page.waitForSelector(".toast:has-text('Renamed everywhere')");
+  await page.waitForFunction(() => document.querySelector('[data-fold="details-culture"]')?.innerText.includes("Renamed Folk"));
+}
+
 // edit a people (rename) from the Peoples tab
 await page.click("#tab-peoples");
 // (a living people: the legend lists those, and a people can die out in a changed history)

@@ -14,7 +14,6 @@ Add one with `/todo <idea>` or by editing this file.
 ## Lore
 - [ ] Epithets for peoples, and myths grown from real events beyond the age legends (e.g. a hero's tale per great war).
 - [ ] Wars with several fronts.
-- [ ] Let the DM rename or rewrite a war, faith, culture or place without editing raw events.
 
 ## Export and sharing
 - [ ] A printable chronicle by era, and a per-region gazetteer.
@@ -33,6 +32,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] DM renaming of wars, faiths, cultures and places (`edit.rename_lore`, `POST /rename`, "Rename…" buttons on the Details page): rewritten in payloads and event text as a record edit; lore events are pinned so a re-simulation keeps the name, a war's are not.
 - [x] Eras and legends: named ages folded from the events (`lore.eras_of`: a meteor, a collapse, an extinction or a war that took 3+ regions opens one, at least 100 years apart, at most 12), each with a legend; `GET /eras`, an Ages section in the History tab and an Ages section in the export. Derived, nothing stored.
 - [x] Named treaties: every war ends under a named truce or peace ("the Peace of the Red Ford"), stored as `treaty` in the `war_ended` payload; lore only (`DECISIONS` unchanged). Shown in the log text, the Details wars and the export.
 - [x] Isolation's core is the piece holding the capital (the richest piece when there is none or several).

@@ -1275,8 +1275,22 @@ function placeRows(places) {
     const { title, status, lines } = describePlace(place, regionName);
     return h("div", { className: `relation place-${status}` },
       h("strong", { className: status === "ruin" ? "dead" : "" }, title),
-      ...lines.map((line) => h("span", { className: "stats" }, line)));
+      ...lines.map((line) => h("span", { className: "stats" }, line)),
+      place.id && place.name ? renameButton("place", place.id, place.name) : null);
   });
+}
+
+/** Asks for a new name and renames a war, faith, culture or place everywhere the record uses it. */
+async function renameLore(kind, id, current) {
+  const entered = window.prompt(`New name for ${current}:`, current);
+  const name = entered === null ? "" : entered.trim();
+  if (!name || name === current) return;
+  await mutate("/rename", { method: "POST", json: { kind, id, name } }, "Renamed everywhere it appears.");
+  await loadDetails();
+}
+
+function renameButton(kind, id, current) {
+  return h("button", { className: "small", type: "button", title: `Rename ${current}`, onclick: () => renameLore(kind, id, current) }, "Rename…");
 }
 
 function warCard(war) {
@@ -1286,6 +1300,7 @@ function warCard(war) {
   return h("div", { className: `relation war-${status}` },
     h("strong", {}, title),
     ...lines.map((line) => h("span", { className: "stats" }, line)),
+    war.name ? renameButton("war", war.name, war.name) : null,
   );
 }
 
@@ -1344,6 +1359,7 @@ function renderDetails() {
     ], { count: places.held.length }),
     section("details-culture", "Culture", [
       h("strong", {}, culture.title),
+      S.detail.culture ? renameButton("culture", S.detail.culture.id, S.detail.culture.name) : null,
       ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
       ...(cultureSteps.length > 1
         ? [h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...cultureSteps.map((step) => h("div", { className: "relation" },
@@ -1352,6 +1368,7 @@ function renderDetails() {
     ]),
     section("details-faith", "Faith", [
       h("strong", {}, faith.title),
+      S.detail.faith ? renameButton("faith", S.detail.faith.id, S.detail.faith.name) : null,
       ...faith.lines.map((line) => h("p", { className: "muted" }, line)),
       ...(faithSteps.length > 1
         ? [h("details", {}, h("summary", {}, `Religious history (${faithSteps.length} steps)`), ...faithSteps.map((step) => h("div", { className: "relation" },

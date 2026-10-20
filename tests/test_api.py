@@ -1016,3 +1016,34 @@ def test_eras_are_served_and_appear_in_the_export(client: TestClient) -> None:
         assert "## Ages" in text
         assert str(eras[1]["name"])[:1].upper() + str(eras[1]["name"])[1:] in text
     assert client.get("/api/projects/nope/eras").status_code == 404
+
+
+def test_a_place_can_be_renamed_over_the_api(client: TestClient) -> None:
+    simulated(client)
+    events = client.get("/api/projects/aldoria/events?kind=place&limit=1000").json()["events"]
+    found = next(e for e in events if e["payload"].get("action") == "found")
+    place = found["payload"]["place"]
+    done = client.post(
+        "/api/projects/aldoria/rename",
+        json={"kind": "place", "id": place["id"], "name": "Renamed Hold"},
+    )
+    assert done.status_code == 200, done.text
+    text = client.get("/api/projects/aldoria/export.md").text
+    assert "Renamed Hold" in text
+    assert place["name"] not in text
+    clash = client.post(
+        "/api/projects/aldoria/rename",
+        json={"kind": "place", "id": place["id"], "name": "{people:x}"},
+    )
+    assert clash.status_code == 400
+    assert "{people:x}" not in clash.text  # (errors never echo what was sent)
+    missing = client.post(
+        "/api/projects/aldoria/rename", json={"kind": "faith", "id": "fai-none", "name": "X"}
+    )
+    assert missing.status_code == 400
+    assert (
+        client.post(
+            "/api/projects/nope/rename", json={"kind": "war", "id": "a", "name": "b"}
+        ).status_code
+        == 404
+    )
