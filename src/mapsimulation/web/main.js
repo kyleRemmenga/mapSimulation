@@ -106,6 +106,7 @@ const S = {
   world: null, time: 0, selected: null, mode: null, homelandFor: null,
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
+  settingsDraft: null, // unsaved Settings form values for the open project
   log: { events: [], total: 0, people: "", categories: new Set() },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
   relations: null, relationsPeople: "", // relations: rows for the Relations tab at S.time; null = not loaded
@@ -1420,12 +1421,19 @@ function renderSettings() {
   const panel = $("#panel-settings");
   if (!S.summary) return;
   const c = S.summary.config;
-  const num = (name, value, extra = {}) => h("input", { name, type: "number", step: "any", value, required: true, ...extra });
+  // unsaved edits survive a rebuild (toggling paint or stamp mode redraws this panel)
+  if (S.settingsDraft?.slug !== S.slug) S.settingsDraft = { slug: S.slug, values: {} };
+  const draft = S.settingsDraft.values;
+  const num = (name, value, extra = {}) => h("input", { name, type: "number", step: "any", value: draft[name] ?? value, required: true, ...extra });
+  const layoutValue = draft.layout_version ?? String(c.layout_version);
   const simInputs = Object.entries(c.sim).map(([key, value]) =>
     h("label", {}, SIM_LABELS[key] ?? key, num(`sim.${key}`, value)));
-  const form = h("form", { onsubmit: (event) => { event.preventDefault(); saveConfig(new FormData(event.target)); } },
+  const form = h("form", {
+    onsubmit: (event) => { event.preventDefault(); saveConfig(new FormData(event.target)); },
+    oninput: (event) => { if (event.target.name) draft[event.target.name] = event.target.value; },
+  },
     section("settings-world", "World", [
-      h("label", {}, "Name", h("input", { name: "name", value: c.name, required: true, maxlength: 100 })),
+      h("label", {}, "Name", h("input", { name: "name", value: draft.name ?? c.name, required: true, maxlength: 100 })),
       h("div", { className: "settings-grid" },
         h("label", {}, "First year", num("start_year", c.start_year)),
         h("label", {}, "Last year", num("end_year", c.end_year)),
@@ -1433,8 +1441,8 @@ function renderSettings() {
         h("label", {}, "Region size (cells)", num("target_cells_per_region", c.target_cells_per_region, { min: 1 })),
       ),
       h("label", {}, "Region layout", h("select", { name: "layout_version" },
-        h("option", { value: "1", selected: c.layout_version === 1 }, "Classic (even blobs)"),
-        h("option", { value: "2", selected: c.layout_version === 2 }, "Follows ridges and rivers"))),
+        h("option", { value: "1", selected: layoutValue === "1" }, "Classic (even blobs)"),
+        h("option", { value: "2", selected: layoutValue === "2" }, "Follows ridges and rivers"))),
       h("p", { className: "muted" }, "Changing the seed, region size or layout redraws the regions and discards existing history."),
     ]),
     section("settings-sim", "How the world behaves", [
@@ -1502,7 +1510,7 @@ async function saveConfig(form) {
   await guard(async () => {
     const summary = await withDiscardRetry((discard) =>
       api(`/projects/${S.slug}/config`, { method: "PUT", json: { config, discard_history: discard } }));
-    if (summary) { await applyChange(summary); toast("Settings saved."); }
+    if (summary) { S.settingsDraft = null; await applyChange(summary); toast("Settings saved."); }
   });
 }
 

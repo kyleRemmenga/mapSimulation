@@ -111,6 +111,15 @@ await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
 await page.click('#panel-settings button.primary >> text=Save settings');
 await page.waitForSelector(".toast:has-text('Settings saved')");
 
+// unsaved edits survive the panel rebuilding when paint mode is toggled
+await page.fill('#panel-settings input[name="sim.war_chance"]', "0.3");
+await openFold(page, "settings-terrain");
+await page.click('#panel-settings button >> text=Paint terrain');
+await page.click('#panel-settings button >> text=Stop painting');
+assert.equal(await page.locator('#panel-settings input[name="sim.war_chance"]').inputValue(), "0.3", "unsaved settings must survive a rebuild");
+await openFold(page, "settings-sim");
+await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
+
 // changing the seed needs consent because it discards history
 await page.fill('#panel-settings input[name="seed"]', "99");
 await page.click('#panel-settings button.primary >> text=Save settings');

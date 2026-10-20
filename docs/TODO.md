@@ -41,12 +41,12 @@ Add one with `/todo <idea>` or by editing this file.
       weighed below a distant stranger; an isolation "core" is the largest piece, not the capital's; `_river_crossings`
       also joins bays and lake slivers; extract a shared `_can_split()` from `_try_split`/`_try_isolation`.
 (new ideas land here; sort them into a heading when we next look)
-- [ ] The Settings panel rebuilds when you toggle paint/stamp mode and loses unsaved edits; keep the form's values.
 - [ ] Touch support for the map: pinch to zoom, two-finger pan.
 - [ ] Click a place marker on the map to open its region; show a place's name in a hover tooltip near the marker.
 - [ ] Remember the map zoom per project (it resets to fit on load).
 
 ## Done
+- [x] Settings form keeps unsaved edits when the panel rebuilds (paint/stamp toggles).
 - [x] Spread the UI out: one row of tabs, a wider sticky resizable side panel, foldable sections, a Layers menu, keyboard tabs.
 - [x] Zoom and pan on the map (scroll wheel, +/-/0, arrow keys, middle-drag or Space-drag).
 - [x] Land value: coasts, ore and good soil make land worth more to settle and fight over (`land_value`, geography phase 2).
