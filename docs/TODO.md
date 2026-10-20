@@ -15,7 +15,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Simulation and tuning
 - [ ] Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
-- [ ] Compare two seeds side by side.
 
 ## Tooling
 
@@ -27,6 +26,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Compare timelines (not seeds, which redraw the map): Settings > Alternate timelines sets the history beside the same world re-rolled with a chosen variant (`POST /compare`, `compare.timeline_stats`), saves nothing, and can keep the other one via `/reroll`.
 - [x] The map dims regions that the log's filters (people, kind, pinned, years, region) do not touch (`GET /events?touched=true` counts the regions of all chosen events; Layers: "Dim regions outside the log filter").
 - [x] Map layers: Layers menu "Colour by" People / Culture / Faith (legend groups the peoples; `/state` now names each people's culture and faith).
 - [x] Place names as labels on the map (Layers: "Place names", drawn from 150% zoom at a steady on-screen size).

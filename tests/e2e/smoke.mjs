@@ -145,6 +145,14 @@ assert.equal(await page.locator('#panel-settings input[name="sim.war_chance"]').
 await openFold(page, "settings-sim");
 await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
 
+// alternate timelines: compare a re-roll beside the current history, then change nothing
+await openFold(page, "settings-compare");
+await page.fill('#panel-settings input[name="variant"]', "2");
+await page.click('#panel-settings button:has-text("Compare")');
+await page.waitForSelector('#panel-settings table.compare');
+assert.match(await page.locator("#panel-settings table.compare").innerText(), /wars/, "the table counts wars");
+assert.match(await page.locator("#panel-settings table.compare thead").innerText(), /Variant 2/);
+
 // changing the seed needs consent because it discards history
 await page.fill('#panel-settings input[name="seed"]', "99");
 await page.click('#panel-settings button.primary >> text=Save settings');

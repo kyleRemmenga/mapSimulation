@@ -36,6 +36,7 @@ from mapsimulation.api.store import (
     OverloadedError,
     ProjectStore,
 )
+from mapsimulation.compare import timeline_stats
 from mapsimulation.edit import (
     EditConflictError,
     EditResult,
@@ -180,6 +181,10 @@ class RenameBody(BaseModel):
     kind: Literal["war", "faith", "culture", "place"]
     id: Annotated[str, Field(min_length=1, max_length=200)]
     name: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class CompareBody(BaseModel):
+    variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
 
 
 class RerollBody(BaseModel):
@@ -1033,6 +1038,27 @@ def create_app(
             return insert_event(p, event, mode=mode)
 
         return mutate(slug, change, heavy=True)
+
+    @router.post("/projects/{slug}/compare")
+    def compare_timelines(slug: Slug, body: CompareBody) -> dict[str, Any]:
+        """The current history beside the same world re-rolled from the start (``variant``).
+
+        Nothing is saved: pinned facts and homelands are kept, the dice change. To keep the other
+        timeline, post the same ``variant`` to ``/reroll`` with ``from_time`` at the first year.
+        """
+        project = store.load(slug)
+        with store.heavy():
+            other = reroll(project, project.config.start_year, variant=body.variant)
+        end = project.config.end_year
+        _, _, now_state = replayed_until(project, None)
+        _, _, alt_state = replayed_until(other.project, None)
+        return {
+            "variant": body.variant,
+            "from_time": project.config.start_year,
+            "current": timeline_stats(project, now_state, end),
+            "alternate": timeline_stats(other.project, alt_state, end),
+            "warnings": len(other.warnings),
+        }
 
     @router.post("/projects/{slug}/reroll")
     def reroll_future(slug: Slug, body: RerollBody) -> dict[str, Any]:

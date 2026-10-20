@@ -1061,3 +1061,32 @@ def test_events_can_report_which_regions_the_chosen_ones_touch(client: TestClien
     assert only["total"] == only["touched"][str(region)]  # (every chosen event touches it)
     none = client.get(f"{base}?touched=true&start=1e9").json()
     assert none["touched"] == {}
+
+
+def test_compare_shows_the_current_history_beside_a_re_rolled_one_and_saves_nothing(
+    client: TestClient,
+) -> None:
+    simulated(client)
+    before = client.get("/api/projects/aldoria/events?limit=1000").json()
+    response = client.post("/api/projects/aldoria/compare", json={"variant": 5})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["variant"] == 5
+    for side in ("current", "alternate"):
+        stats = body[side]
+        assert stats["events"] > 0
+        assert set(stats["counts"]) >= {"wars", "alliances", "peoples lost"}
+        assert stats["alive"] == sum(1 for p in stats["peoples"] if p["alive"])
+        assert all(0.0 <= p["share"] <= 1.0 for p in stats["peoples"])
+    assert [p["id"] for p in body["current"]["peoples"]][:8] == [
+        p["id"] for p in body["alternate"]["peoples"]
+    ][:8]  # (the same peoples line up)
+    assert body["current"]["events"] != body["alternate"]["events"] or (
+        body["current"]["counts"] != body["alternate"]["counts"]
+    )
+    after = client.get("/api/projects/aldoria/events?limit=1000").json()
+    assert after == before, "comparing must not change the saved history"
+    again = client.post("/api/projects/aldoria/compare", json={"variant": 5}).json()
+    assert again == body, "the same variant gives the same other timeline"
+    assert client.post("/api/projects/aldoria/compare", json={}).status_code == 422
+    assert client.post("/api/projects/nope/compare", json={"variant": 1}).status_code == 404

@@ -107,6 +107,7 @@ const S = {
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
+  compare: null, // the last "Alternate timelines" result (GET-free: POST /compare), dropped on any change
   eras: [], // the history's named ages (GET /eras), loaded with the log
   log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null, touched: null },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
@@ -183,6 +184,7 @@ async function loadProject(slug) {
   S.log.to = "";
   S.log.region = null;
   S.log.touched = null;
+  S.compare = null;
   S.story = null;
   setZoom(1, null, { save: false }); // (fitted until the map is drawn; the project's own zoom comes back below)
   S.relations = null;
@@ -270,6 +272,7 @@ function updateTimeLabel() { $("#time-label").textContent = formatYear(S.time); 
 async function applyChange(summary, { regions = true, log = true } = {}) {
   const warnings = summary.edit_warnings || [];
   S.summary = summary;
+  S.compare = null; // (a comparison describes the history as it was)
   if (S.time > summary.config.end_year) S.time = summary.config.end_year;
   configureTimeline();
   S.story = null;
@@ -1638,6 +1641,14 @@ function renderSettings() {
     ], { open: false, count: simInputs.length }),
     h("div", { className: "buttons left" }, h("button", { type: "submit", className: "primary" }, "Save settings")),
   );
+  const variantInput = h("input", { name: "variant", type: "number", step: "1", value: String(S.compare?.variant ?? 1), style: "width:6rem", "aria-label": "Timeline variant" });
+  const compare = section("settings-compare", "Alternate timelines", [
+    h("p", { className: "muted" }, "Re-roll the whole history with other dice and set it beside this one. Nothing changes until you keep it."),
+    h("div", { className: "filters" },
+      h("label", { className: "inline" }, "Variant", variantInput),
+      h("button", { type: "button", disabled: S.summary.event_count === 0, onclick: () => compareTimelines(Number(variantInput.value) || 0) }, "Compare")),
+    S.compare ? compareTable(S.compare) : null,
+  ], { open: false });
   // a field the browser rejects must not hide in a folded section: open it so the message can show
   form.addEventListener("invalid", (event) => {
     const fold = event.target.closest?.("details");
@@ -1672,7 +1683,43 @@ function renderSettings() {
       h("button", { type: "button", disabled: S.paint.size === 0, onclick: () => { S.paint.clear(); S.stamps = []; drawMap(); renderSettings(); } }, "Discard"),
       h("span", { className: "muted" }, `${c.terrain_overrides.length} saved correction${c.terrain_overrides.length === 1 ? "" : "s"}`)),
   );
-  setChildren(panel, form, terrain);
+  setChildren(panel, form, compare, terrain);
+}
+
+async function compareTimelines(variant) {
+  await guard(async () => {
+    const slug = S.slug;
+    const result = await api(`/projects/${slug}/compare`, { method: "POST", json: { variant } });
+    if (slug !== S.slug) return;
+    S.compare = result;
+    renderSettings();
+  });
+}
+
+async function keepOtherTimeline() {
+  const { variant, from_time: from } = S.compare;
+  if (!(await ask("Replace this history with the other timeline? Pinned and written events are kept.", "Keep the other timeline"))) return;
+  await mutate("/reroll", { method: "POST", json: { from_time: from, variant } }, "Now following the other timeline.");
+}
+
+/** The side-by-side table of two timelines: counts first, then each people. */
+function compareTable(result) {
+  const cell = (text) => h("td", {}, String(text));
+  const countRows = Object.keys(result.current.counts).map((label) => {
+    const a = result.current.counts[label];
+    const b = result.alternate.counts[label];
+    return h("tr", {}, h("th", { scope: "row" }, label), cell(a), cell(b));
+  });
+  const standing = (p) => (p ? (p.alive ? `${p.regions} regions, ${p.population.toLocaleString()}` : "gone") : "—");
+  const others = new Map(result.alternate.peoples.map((p) => [p.id, p]));
+  const peopleRows = result.current.peoples.map((p) =>
+    h("tr", {}, h("th", { scope: "row" }, p.name), cell(standing(p)), cell(standing(others.get(p.id)))));
+  const head = h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Now"), h("th", {}, `Variant ${result.variant}`)));
+  return h("div", {},
+    h("table", { className: "compare" }, head,
+      h("tbody", {}, h("tr", {}, h("th", { scope: "row" }, "peoples alive"), cell(result.current.alive), cell(result.alternate.alive)), ...countRows, ...peopleRows)),
+    result.warnings ? h("p", { className: "muted" }, `${result.warnings} pinned event${result.warnings === 1 ? "" : "s"} could not happen in the other timeline.`) : null,
+    h("div", { className: "buttons left" }, h("button", { type: "button", onclick: keepOtherTimeline }, "Keep the other timeline")));
 }
 
 async function withDiscardRetry(request) {
