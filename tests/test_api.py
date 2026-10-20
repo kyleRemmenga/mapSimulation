@@ -709,6 +709,87 @@ def test_export_is_markdown_with_a_chronicle_and_a_section_per_people(client: Te
     assert client.get("/api/projects/nope/export.md").status_code == 404
 
 
+def test_export_sections_carry_what_the_details_page_shows(client: TestClient) -> None:
+    simulated(client)
+    people = client.get("/api/projects/aldoria").json()["peoples"]
+    text = client.get("/api/projects/aldoria/export.md").text
+    for heading in ("### Rulers", "### Wars", "### Culture", "### Places"):
+        assert heading in text
+    seen = {"rulers": 0, "wars": 0, "places": 0}
+    for p in people:
+        details = client.get(f"/api/projects/aldoria/peoples/{p['id']}/details").json()
+        start = text.index(f"\n## {p['name']}\n")
+        end = text.find("\n## ", start + 1)
+        section = text[start : end if end >= 0 else len(text)]
+        for ruler in details["rulers"]:
+            assert f"**{ruler['title']}**" in section
+            seen["rulers"] += 1
+        for war in details["wars"]:
+            if war.get("name"):
+                assert f"**{war['name']}**" in section
+                seen["wars"] += 1
+        for place in details["places"]["founded"]:
+            assert f"**{place['name']}**" in section
+            seen["places"] += 1
+    assert all(seen.values()), seen
+    assert "{people:" not in text
+    assert "{region:" not in text
+
+
+def test_state_names_each_peoples_culture_and_faith(client: TestClient) -> None:
+    simulated(client)
+    peoples = client.get("/api/projects/aldoria/state").json()["peoples"]
+    cultures = [v["culture"] for v in peoples.values() if v["alive"]]
+    assert cultures
+    for found in cultures:
+        assert found is None or (found["id"] and found["name"])
+    assert any(c is not None for c in cultures)
+    faiths = [v["faith"] for v in peoples.values()]
+    assert all(f is None or (f["id"] and f["name"]) for f in faiths)
+    assert any(f is not None for f in faiths), "an 8-people world founds at least one faith"
+
+
+def test_events_can_be_filtered_to_pinned_ones(client: TestClient) -> None:
+    simulated(client)
+    base = "/api/projects/aldoria/events"
+    assert client.get(f"{base}?pinned=true").json()["total"] == 0
+    first = client.get(base).json()["events"][0]
+    patched = client.patch(
+        f"/api/projects/aldoria/events/{first['id']}",
+        json={"patch": {"pinned": True}, "mode": "record"},
+    )
+    assert patched.status_code == 200, patched.text
+    pinned = client.get(f"{base}?pinned=true").json()
+    assert pinned["total"] >= 1
+    assert all(e["pinned"] for e in pinned["events"])
+    total = client.get(base).json()["total"]
+    unpinned = client.get(f"{base}?pinned=false&limit=1000").json()
+    assert unpinned["total"] == total - pinned["total"]
+    assert unpinned["total"] > 0
+    assert not any(e["pinned"] for e in unpinned["events"])
+
+
+def test_events_can_be_limited_to_a_span_of_years(client: TestClient) -> None:
+    simulated(client)
+    base = "/api/projects/aldoria/events"
+    everything = client.get(f"{base}?limit=1000").json()["events"]
+    times = sorted(e["time"] for e in everything)
+    low, high = times[len(times) // 4], times[len(times) // 2]
+    span = client.get(f"{base}?start={low}&end={high}&limit=1000").json()["events"]
+    assert span
+    assert all(low <= e["time"] <= high for e in span)
+    assert len(span) == sum(low <= t <= high for t in times)
+
+
+def test_export_war_lines_say_who_won_and_where_it_was_decided(client: TestClient) -> None:
+    simulated(client)
+    text = client.get("/api/projects/aldoria/export.md").text
+    wars = [line for line in text.splitlines() if line.startswith("- ") and " — against " in line]
+    assert wars
+    assert any("victory" in w or "defeat" in w or "stalemate" in w for w in wars)
+    assert all("Year" in w or "BE" in w for w in wars)
+
+
 def test_export_of_an_empty_history_says_so(client: TestClient) -> None:
     make(client)
     assert "_No history yet._" in client.get("/api/projects/aldoria/export.md").text

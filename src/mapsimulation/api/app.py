@@ -10,7 +10,7 @@ changed) and 413 (too large).
 import hmac
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import replace
 from io import BytesIO
@@ -755,6 +755,13 @@ def create_app(
             "related": [p for p in others if state.kinship(pid, p) == 0.5],
         }
 
+    def group_ref(
+        pid: str, held: Mapping[str, str], names: Mapping[str, str]
+    ) -> dict[str, str] | None:
+        """``{id, name}`` of the culture or faith ``pid`` holds in ``held``, or None."""
+        ident = held.get(pid)
+        return None if ident is None or ident not in names else {"id": ident, "name": names[ident]}
+
     def place_view(p: Place) -> dict[str, Any]:
         return {
             "id": p.id,
@@ -828,11 +835,15 @@ def create_app(
     ) -> dict[str, Any]:
         """The world as it stood at ``time`` (default: the end): owners, populations, relations."""
         at, _, state = replayed_until(store.load(slug), time)
+        culture_names = {i: c.name for i, c in state.cultures.items()}
+        faith_names = {i: f.name for i, f in state.faiths.items()}
         peoples = {
             pid: {
                 "alive": s.alive,
                 "population": round(state.population_at(pid, at), 1),
                 "regions": len(state.regions_of.get(pid, ())),
+                "culture": group_ref(pid, state.culture_of, culture_names),
+                "faith": group_ref(pid, state.faith_of, faith_names),
             }
             for pid, s in sorted(state.peoples.items())
         }
@@ -907,6 +918,7 @@ def create_app(
         people: str | None = None,
         kind: Annotated[list[EventKind] | None, Query(max_length=len(EventKind))] = None,
         region: Annotated[int | None, Query(ge=0, le=10**9)] = None,
+        pinned: bool | None = None,
         start: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         end: Annotated[float | None, Query(allow_inf_nan=False)] = None,
         offset: Annotated[int, Query(ge=0, le=10**9)] = 0,
@@ -923,6 +935,7 @@ def create_app(
             if (people is None or people in e.actors)
             and (not kind or e.kind in kind)
             and (region is None or touches_region(e, region))
+            and (pinned is None or e.pinned == pinned)
             and (start is None or e.time >= start)
             and (end is None or e.time <= end)
         ]
@@ -949,8 +962,15 @@ def create_app(
     @router.get("/projects/{slug}/export.md")
     def export_history(slug: Slug) -> Response:
         project = store.load(slug)
+        deaths: dict[str, float] | None = None
+        if project.layout_status() != "changed":  # (else region ids no longer mean the same places)
+            try:
+                _, _, state = replayed_until(project, None)
+                deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
+            except ProjectError:  # a history that does not replay, or a busy server: no end dates
+                deaths = None
         return Response(
-            export_markdown(project),
+            export_markdown(project, deaths),
             media_type="text/markdown; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{slug}-history.md"'},
         )

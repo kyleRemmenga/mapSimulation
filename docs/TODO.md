@@ -21,8 +21,6 @@ Add one with `/todo <idea>` or by editing this file.
       deliberate rule change (re-pin `GOLDEN`, balance check).
 
 ## Export and sharing
-- [ ] Markdown export: per-people sections for Rulers, Wars, Culture, Faith and Places (today only the event text
-      carries them).
 - [ ] A printable chronicle by era, and a per-region gazetteer.
 
 ## Simulation and tuning
@@ -30,23 +28,24 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Compare two seeds side by side.
 
 ## Tooling
-- [ ] Run `scripts/e2e.sh` in CI (needs Playwright installed in the workflow).
-- [ ] `tests/test_sim_hardening.py::test_invariants_on_worlds_with_water` can fail a Hypothesis health check when run
-      alone (nested `@given`); make it robust.
 
 ## Inbox
 - [ ] Sea gaps: let the width of a sea crossing affect sea settlement and sea wars the way land barriers do.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 - [ ] Review follow-ups: `_border_ease` treats "no land border" as 1.0 for alliance/trade, so a walled-off neighbour is
       weighed below a distant stranger; an isolation "core" is the largest piece, not the capital's; `_river_crossings`
-      also joins bays and lake slivers; extract a shared `_can_split()` from `_try_split`/`_try_isolation`.
+      also joins bays and lake slivers. (Each of the first two changes histories: re-pin `GOLDEN` and run the balance check.)
 (new ideas land here; sort them into a heading when we next look)
-- [ ] The Settings panel rebuilds when you toggle paint/stamp mode and loses unsaved edits; keep the form's values.
-- [ ] Touch support for the map: pinch to zoom, two-finger pan.
-- [ ] Click a place marker on the map to open its region; show a place's name in a hover tooltip near the marker.
-- [ ] Remember the map zoom per project (it resets to fit on load).
 
 ## Done
+- [x] `_try_split` and `_try_isolation` share one `_may_split` guard (no change to any history).
+- [x] `scripts/e2e.sh` runs in CI as its own `e2e` job (Playwright installed in the workflow; first run on GitHub still to be watched).
+- [x] Touch support for the map: two-finger pinch to zoom and pan.
+- [x] `test_invariants_on_worlds_with_water` no longer trips Hypothesis's nested-given check (its `check_history` import ran inside the test body).
+- [x] Markdown export: each people's section now has Rulers, Wars, Culture, Faith and Places.
+- [x] Map zoom is remembered per project (localStorage `zoom:<slug>`).
+- [x] Place names show in the hover line and a click on a marker selects its region (a marker sits inside its region).
+- [x] Settings form keeps unsaved edits when the panel rebuilds (paint/stamp toggles).
 - [x] Spread the UI out: one row of tabs, a wider sticky resizable side panel, foldable sections, a Layers menu, keyboard tabs.
 - [x] Zoom and pan on the map (scroll wheel, +/-/0, arrow keys, middle-drag or Space-drag).
 - [x] Land value: coasts, ore and good soil make land worth more to settle and fight over (`land_value`, geography phase 2).

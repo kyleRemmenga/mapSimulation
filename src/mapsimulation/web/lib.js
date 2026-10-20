@@ -36,6 +36,30 @@ export function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
+/**
+ * A steady colour (`#rrggbb`) for a culture or faith id: the same id always gives the same
+ * colour, and different ids spread around the hue wheel. Anything that is not a string reads as "".
+ */
+export function groupColor(id) {
+  const text = typeof id === "string" ? id : "";
+  let hash = 2166136261; // FNV-1a
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+  const hue = (hash % 360) / 360;
+  const sat = 0.55 + ((hash >>> 9) % 20) / 100;
+  const light = 0.5;
+  const q = light + sat * Math.min(light, 1 - light);
+  const p = 2 * light - q;
+  const channel = (t) => {
+    const u = ((t % 1) + 1) % 1;
+    if (u < 1 / 6) return p + (q - p) * 6 * u;
+    if (u < 1 / 2) return q;
+    if (u < 2 / 3) return p + (q - p) * (2 / 3 - u) * 6;
+    return p;
+  };
+  const hex = (v) => Math.round(v * 255).toString(16).padStart(2, "0");
+  return `#${hex(channel(hue + 1 / 3))}${hex(channel(hue))}${hex(channel(hue - 1 / 3))}`;
+}
+
 /** Mix colour `a` toward `b` by fraction t (arrays of [r, g, b]). */
 export function mix(a, b, t) {
   return [0, 1, 2].map((i) => Math.round(a[i] * (1 - t) + b[i] * t));
@@ -364,6 +388,19 @@ export function placeMark(places) {
   return fallen.length ? { kind: pick(fallen).kind, ruin: true } : null;
 }
 
+/**
+ * The name to write beside a region's mark: the same place `placeMark` draws (the most important
+ * standing place, else the most important ruin), or "" when there is none or it has no name.
+ */
+export function placeLabel(places) {
+  const rank = (kind) => (PLACE_RANK.includes(kind) ? PLACE_RANK.indexOf(kind) : PLACE_RANK.length);
+  const pick = (list) => [...list].sort((a, b) => rank(a.kind) - rank(b.kind))[0];
+  const standing = (places ?? []).filter((p) => p.fell === null || p.fell === undefined);
+  const fallen = (places ?? []).filter((p) => p.fell !== null && p.fell !== undefined);
+  const chosen = standing.length ? pick(standing) : fallen.length ? pick(fallen) : null;
+  return chosen && typeof chosen.name === "string" ? chosen.name : "";
+}
+
 export const SIDE_MIN_REM = 24;
 export const SIDE_MAX_REM = 60;
 export const SIDE_DEFAULT_REM = 32;
@@ -413,6 +450,22 @@ export function clampZoom(zoom) {
   const value = Number(zoom);
   if (!Number.isFinite(value)) return ZOOM_MIN;
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+}
+
+/**
+ * The zoom a pinch gives: the zoom when the second finger landed, scaled by how far the fingers
+ * have moved apart or together since (`startDistance` -> `distance`), kept within the limits. A
+ * start distance that is not positive (both fingers on one spot) leaves the zoom unchanged.
+ */
+export function pinchZoom(startZoom, startDistance, distance) {
+  if (!(startDistance > 0) || !Number.isFinite(distance) || distance < 0) return clampZoom(startZoom);
+  return clampZoom(startZoom * (distance / startDistance));
+}
+
+/** A zoom read back from storage: `clampZoom` of it, or fit (1) when it is missing or not a number. */
+export function savedZoom(raw) {
+  if (raw === null || raw === undefined || raw === "") return ZOOM_MIN;
+  return clampZoom(Number(raw));
 }
 
 /**

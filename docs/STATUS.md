@@ -1,8 +1,9 @@
 # Project status
 
 Last updated: 2026-10-19. PRs #1-#10 are merged into `main` (#9 named places, #10 the spread-out UI, folds,
-Layers menu and map zoom). Work on `feature/geography` is complete and committed (phases 1-4: border strength, a
-versioned natural region layout for new projects, land value and travel cost, isolation splits); a PR is about to be opened.
+Layers menu and map zoom). PR #11 (`feature/geography`, phases 1-4: border strength, a versioned natural region layout
+for new projects, land value and travel cost, isolation splits) is open. `feature/todo-batch` is stacked on it (10
+commits of small TODO items, below) and is committed but has no PR yet.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -111,7 +112,8 @@ usage is in `README.md`.
   neighbouring pair, 0 open .. 1 a wall, from the terrain either side via `regions.BARRIER`; not in the fingerprint).
   `ProjectConfig.layout_version`: 1 classic (default, what every saved project keeps) or 2 natural (watershed growth so
   borders settle on ridges and river banks, seeds on passable land, regions across a single-cell river become
-  neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects); `POST /projects` sets 2
+  neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects and sets `land_value`, `barrier_effect` and `isolation_effect` to 0 in their
+`sim` params, so re-simulating an old project keeps the rules it was made under); `POST /projects` sets 2
   for new ones; layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
   (neighbour id string -> strength). UI: Settings "Region layout" select, Region panel lists borders with a word from
   `lib.js borderWord`. Phase 3 (below) makes the rules read barriers; phase 4 adds isolation splits.
@@ -141,11 +143,23 @@ usage is in `README.md`.
   (`SPLIT_CAUSES`); `_split` gained `cut_off`. The child drifts into its own culture more often (`_DRIFT_ISOLATION` 0.45) and
   follows a heresy more often (`_HERESY_ISOLATION` 0.25). Settings label added. `NO_LORE_RULES` now also sets
   `isolation_effect=0`; `GOLDEN` re-pinned. New `tests/test_isolation.py`.
-- Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button.
+- Markdown export: `GET /api/projects/{slug}/export.md` and an **Export Markdown** button. Each people's section now has
+  Rulers, Wars, Culture, Faith and Places subsections (empty ones left out; `history._people_sections`); the endpoint passes
+  the replayed state's deaths so a collapse-ended people's wars close, and still exports (without end dates) if the history does not replay.
+- TODO batch (`feature/todo-batch`, committed, 10 commits): the Settings form keeps unsaved edits across panel rebuilds
+  (`S.settingsDraft`); map zoom is remembered per project (localStorage `zoom:<slug>`, `lib.js savedZoom`); touch pinch to
+  zoom and two-finger pan (`lib.js pinchZoom`); Layers menu gains **Colour by** People/Culture/Faith (kept in localStorage
+  `colorBy`; `GET /state` peoples now carry `culture` and `faith` as `{id, name}` or null; colours via `lib.js groupColor`; the
+  key lists one swatch per culture or faith) and **Place names (when zoomed in)** (from 150% zoom, `lib.js placeLabel`);
+  pinned and DM events are set apart in the log (a "pinned" badge) with a **Pinned only** chip (`GET /events?pinned=true|false`);
+  the log can be narrowed to a From/To span of years and to the region selected on the map (the existing `start`, `end`
+  and `region` parameters); `_Engine._may_split` is the one guard shared by `_try_split` and `_try_isolation` (no history
+  changes); CI has a separate `e2e` job running `scripts/e2e.sh` with Playwright installed in the workflow; the
+  water-invariant test now imports `check_history` at module level.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1191 tests collected; runs in the pre-commit hook, ~150 s).
-- Last recorded run (the geography branch, phases 1-4): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
+- `./scripts/check.sh` (format, ruff, pyright strict, 1196 tests collected; runs in the pre-commit hook, ~150 s).
+- Last recorded run (the geography branch, phases 1-4; not re-run for `feature/todo-batch` by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
   was confirmed to fail when its feature was broken.
@@ -154,15 +168,10 @@ usage is in `README.md`.
 - Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
 
 ## Known gaps
-- `scripts/e2e.sh` now passes locally (Playwright in `~/tools/pw`); it is not part of `check.sh` or CI. It found
-  that the people Edit button had been broken since the trait axes (`...traits` spread), now fixed.
+- `scripts/e2e.sh` passes locally (Playwright in `~/tools/pw`); it is not part of `check.sh`. The new CI `e2e` job
+  has not been seen to run on GitHub yet. The e2e found that the people Edit button had been broken since the trait axes, now fixed.
 - No test for a pinned birth that becomes impossible after an earlier edit (the whole birth, siblings
   included, is replaced by a warning note and the edit is lost).
-- `tests/test_sim_hardening.py::test_invariants_on_worlds_with_water` can fail a Hypothesis health check
-  (nested `@given`) when run together with `tests/test_edit*.py`; it passes in the full `check.sh` run.
-
-- The Markdown export has no Places/Rulers/Wars/Culture/Faith sections of its own; war names, battles, commanders,
-  rulers, cultures, faiths and places appear only through the event text.
 - Lore leftovers: a DM-pinned succession at the same instant as an automatic one shows two rulers at that moment;
   a general can share a name with a ruler; `GET /relations` (not `/details`) does not close wars of peoples a
   collapse ended.

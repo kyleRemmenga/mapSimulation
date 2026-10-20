@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -106,12 +106,14 @@ const S = {
   world: null, time: 0, selected: null, mode: null, homelandFor: null,
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
-  log: { events: [], total: 0, people: "", categories: new Set() },
+  settingsDraft: null, // unsaved Settings form values for the open project
+  log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
   relations: null, relationsPeople: "", // relations: rows for the Relations tab at S.time; null = not loaded
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
   generation: 0, // bumped whenever the project changes, so late responses about the old one are dropped
   logToken: 0, logMore: false,
+  colorBy: "people", // what the map colours regions by: "people", "culture" or "faith"
   playing: null, scale: 1, hover: null, zoom: 1,
 };
 
@@ -173,8 +175,14 @@ async function loadProject(slug) {
   S.slug = slug;
   remember(slug);
   S.selected = null;
+  S.log.people = ""; // (the log's filters belong to the project they were set in)
+  S.log.categories = new Set();
+  S.log.pinnedOnly = false;
+  S.log.from = "";
+  S.log.to = "";
+  S.log.region = null;
   S.story = null;
-  setZoom(1); // (a new project is shown fitted)
+  setZoom(1, null, { save: false }); // (fitted until the map is drawn; the project's own zoom comes back below)
   S.relations = null;
   S.relationsPeople = "";
   S.detailId = null;
@@ -193,6 +201,9 @@ async function loadProject(slug) {
   await loadWorld();
   await loadBackdrop(slug);
   renderAll();
+  let zoom = 1;
+  try { zoom = savedZoom(localStorage.getItem(`zoom:${slug}`)); } catch { /* storage unavailable */ }
+  if (zoom !== 1 && slug === S.slug) setZoom(zoom, null, { save: false });
   await loadLog(true);
 }
 
@@ -283,11 +294,20 @@ async function mutate(path, options, message) {
 const allPeoples = () => [...S.summary.peoples, ...(S.summary.derived_peoples ?? [])];
 const peopleById = () => new Map(allPeoples().map((p) => [p.id, p]));
 
+/** The colour a living people shows on the map: its own, or its culture's or faith's (grey when it has none). */
+function peopleColor(id, people) {
+  if (S.colorBy !== "people") {
+    const group = S.world.peoples[id]?.[S.colorBy];
+    return group ? groupColor(group.id) : "#888888";
+  }
+  const p = people.get(id);
+  return p ? p.color : "#888888";
+}
+
 function ownerColor(regionId, people) {
   const owner = S.world && S.world.owners[regionId];
   if (owner === null || owner === undefined) return null;
-  const p = people.get(owner);
-  return hexToRgb(p ? p.color : "#888888");
+  return hexToRgb(peopleColor(owner, people));
 }
 
 function drawMap() {
@@ -386,14 +406,37 @@ function drawPlaceMark(ctx, kind, ruin, x, y, r) {
   ctx.restore();
 }
 
+const NAME_ZOOM = 1.5; // place names appear on the map from this zoom
+
 /** One small mark per region with places: the most important place there, hollow if a ruin. */
 function drawPlaces(ctx, scale) {
   const places = S.world?.places ?? {};
+  // names are written at a steady on-screen size, and only once the map is zoomed enough to hold them
+  const shown = ctx.canvas.getBoundingClientRect().width || ctx.canvas.width;
+  const fontPx = Math.round(12 * (ctx.canvas.width / shown));
+  const showNames = $("#show-place-names").checked && S.zoom >= NAME_ZOOM;
   for (const [id, list] of Object.entries(places)) {
     const mark = placeMark(list);
     const region = S.regions.regions[Number(id)];
     if (!mark || !region) continue;
-    drawPlaceMark(ctx, mark.kind, mark.ruin, region.centroid[0] * scale, region.centroid[1] * scale, Math.max(3, scale * 1.4));
+    const x = region.centroid[0] * scale;
+    const y = region.centroid[1] * scale;
+    const r = Math.max(3, scale * 1.4);
+    drawPlaceMark(ctx, mark.kind, mark.ruin, x, y, r);
+    if (showNames) {
+      ctx.save();
+      ctx.font = `${fontPx}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.lineWidth = fontPx / 4;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.fillStyle = mark.ruin ? "#555" : "#111";
+      const name = placeLabel(list);
+      ctx.strokeText(name, x, y + r * 1.6);
+      ctx.fillText(name, x, y + r * 1.6);
+      ctx.restore();
+    }
   }
 }
 
@@ -471,7 +514,7 @@ function showZoom() {
  * stays put, or the middle of the frame when none is given. The canvas keeps its drawing and only
  * changes its displayed size inside the scrolling frame, so pointer-to-cell mapping stays exact.
  */
-function setZoom(zoom, at = null) {
+function setZoom(zoom, at = null, { save = true } = {}) {
   const wrap = $(".canvas-wrap");
   const canvas = $("#map");
   const next = clampZoom(zoom);
@@ -491,6 +534,64 @@ function setZoom(zoom, at = null) {
   wrap.scrollLeft = to.left;
   wrap.scrollTop = to.top;
   showZoom();
+  if (S.terrain && $("#show-places").checked && $("#show-place-names").checked && (next >= NAME_ZOOM || oldZoom >= NAME_ZOOM)) drawMap(); // (names keep their screen size)
+  if (save && S.slug) {
+    try { localStorage.setItem(`zoom:${S.slug}`, String(next)); } catch { /* storage unavailable */ }
+  }
+}
+
+/**
+ * Touch: two fingers zoom (pinch) and pan (both moving together). The pinch ends the instant a
+ * finger lifts, and none of its events reach the click, paint or stamp handlers.
+ */
+function setupPinch(canvas, wrap) {
+  const touches = new Map(); // pointerId -> { x, y } for fingers currently down
+  let pinch = null; // { distance, zoom, mid } as the second finger landed / last moved
+  const geometry = () => {
+    const [a, b] = [...touches.values()];
+    return { distance: Math.hypot(a.x - b.x, a.y - b.y), mid: { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 } };
+  };
+  let gesture = false; // from the second finger landing until every finger is up
+  let cancelling = false; // our own pointercancel, sent to end what the first finger began
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch") return;
+    const first = [...touches.keys()][0];
+    touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touches.size >= 2) {
+      event.stopImmediatePropagation();
+      if (touches.size === 2) {
+        const { distance, mid } = geometry();
+        pinch = { distance, zoom: S.zoom, mid };
+      }
+      if (!gesture) { // a paint or stamp stroke the first finger began ends here
+        gesture = true;
+        cancelling = true;
+        canvas.dispatchEvent(new PointerEvent("pointercancel", { pointerId: first, pointerType: "touch", bubbles: true }));
+        cancelling = false;
+      }
+    }
+  }, true);
+  canvas.addEventListener("pointermove", (event) => {
+    if (event.pointerType !== "touch" || !touches.has(event.pointerId)) return;
+    touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (!gesture) return;
+    event.stopImmediatePropagation();
+    if (!pinch || touches.size !== 2) return;
+    const { distance, mid } = geometry();
+    setZoom(pinchZoom(pinch.zoom, pinch.distance, distance), mid);
+    wrap.scrollLeft -= mid.clientX - pinch.mid.clientX;
+    wrap.scrollTop -= mid.clientY - pinch.mid.clientY;
+    pinch.mid = mid;
+  }, true);
+  const lift = (event) => {
+    if (event.pointerType !== "touch" || cancelling) return;
+    if (gesture) event.stopImmediatePropagation(); // (no finger of a pinch is a tap, however it lifts)
+    touches.delete(event.pointerId);
+    if (touches.size < 2) pinch = null;
+    if (touches.size === 0) gesture = false;
+  };
+  canvas.addEventListener("pointerup", lift, true);
+  canvas.addEventListener("pointercancel", lift, true);
 }
 
 function setupZoom() {
@@ -553,6 +654,7 @@ function setupZoom() {
   canvas.addEventListener("pointerup", end, true);
   canvas.addEventListener("pointercancel", end, true);
   canvas.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); }); // (no autoscroll)
+  setupPinch(canvas, wrap);
   showZoom();
 }
 
@@ -606,6 +708,7 @@ function setupMapEvents() {
     S.selected = region ? region.id : null;
     drawMap();
     renderRegion();
+    renderLogPanel(); // (its "Selected region only" chip follows the selection)
     if (region) selectTab("region");
   });
   canvas.addEventListener("pointermove", (event) => {
@@ -626,7 +729,7 @@ function setupMapEvents() {
   });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
-  for (const id of ["show-owners", "show-borders", "show-places", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
+  for (const id of ["show-owners", "show-borders", "show-places", "show-place-names", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
 }
 
 // ---- timeline -------------------------------------------------------------------------------------------------
@@ -777,6 +880,15 @@ function setupLayout() {
   layers.addEventListener("focusout", (event) => { // tabbing out of the menu closes it
     if (layers.open && event.relatedTarget && !layers.contains(event.relatedTarget)) layers.open = false;
   });
+  const colorBy = $("#color-by");
+  try { const saved = localStorage.getItem("colorBy"); if (["people", "culture", "faith"].includes(saved)) S.colorBy = saved; } catch { /* storage unavailable */ }
+  colorBy.value = S.colorBy;
+  colorBy.addEventListener("change", () => {
+    S.colorBy = colorBy.value;
+    try { localStorage.setItem("colorBy", S.colorBy); } catch { /* storage unavailable */ }
+    drawMap();
+    renderLegend();
+  });
   const keyWrap = $("#place-key-wrap");
   keyWrap.open = readFold("place-key", true);
   keyWrap.addEventListener("toggle", () => {
@@ -827,6 +939,19 @@ function renderLegend() {
   renderPlaceKey();
   const people = peopleById();
   const living = Object.entries(S.world.peoples).filter(([, v]) => v.alive);
+  if (S.colorBy !== "people") { // one swatch per culture or faith, naming the peoples that hold it
+    const groups = new Map();
+    for (const [id, v] of living) {
+      const group = v[S.colorBy];
+      const key = group ? group.id : "";
+      if (!groups.has(key)) groups.set(key, { name: group ? group.name : `No ${S.colorBy}`, color: peopleColor(id, people), members: [] });
+      groups.get(key).members.push(people.get(id)?.name ?? id);
+    }
+    legend.replaceChildren(...[...groups.values()].map((g) =>
+      h("span", { className: "legend-item", title: g.members.join(", ") },
+        h("span", { className: "swatch", style: `background:${g.color}` }), `${g.name} (${g.members.length})`)));
+    return;
+  }
   legend.replaceChildren(
     ...living.map(([id, v]) => {
       const p = people.get(id);
@@ -1017,6 +1142,10 @@ async function loadLog(reset = false) {
   const params = new URLSearchParams({ limit: "100", offset: String(S.log.events.length) });
   if (S.log.people) params.set("people", S.log.people);
   for (const kind of kindsFor(S.log.categories)) params.append("kind", kind);
+  if (S.log.pinnedOnly) params.set("pinned", "true");
+  if (S.log.from !== "") params.set("start", S.log.from);
+  if (S.log.to !== "") params.set("end", S.log.to);
+  if (S.log.region !== null) params.set("region", String(S.log.region));
   if (!reset) S.logMore = true;
   try {
     await guard(async () => {
@@ -1033,12 +1162,13 @@ async function loadLog(reset = false) {
 
 function eventCard(e) {
   const isWarning = e.kind === "note" && e.payload && e.payload.warning === "skipped_pinned_event";
-  return h("div", { className: `event${isWarning ? " note-warning" : ""}`, "data-id": e.id },
+  const canon = e.pinned || e.source === "dm"; // facts the DM fixed, set apart from simulated ones
+  return h("div", { className: `event${isWarning ? " note-warning" : ""}${canon ? " canon" : ""}`, "data-id": e.id },
     h("div", { className: "meta" },
       h("span", {}, formatYear(e.time)),
       h("span", {}, e.kind.replace(/_/g, " ")),
-      e.pinned ? h("span", { className: "badge" }, "pinned") : null,
-      e.source === "dm" ? h("span", { className: "badge" }, "yours") : null,
+      e.pinned ? h("span", { className: "badge canon", title: "Re-simulation keeps this as canon" }, "pinned") : null,
+      e.source === "dm" ? h("span", { className: "badge canon", title: "Written or edited by you" }, "yours") : null,
     ),
     h("div", {}, e.rendered),
     h("div", { className: "actions" },
@@ -1061,6 +1191,29 @@ function renderLogPanel() {
       onclick: () => { if (on) S.log.categories.delete(c.id); else S.log.categories.add(c.id); loadLog(true); },
     }, c.label);
   });
+  const pinnedChip = h("button", {
+    type: "button", className: `chip${S.log.pinnedOnly ? " on" : ""}`, "aria-pressed": String(S.log.pinnedOnly),
+    title: "Only the events you wrote, edited or pinned",
+    onclick: () => { S.log.pinnedOnly = !S.log.pinnedOnly; loadLog(true); },
+  }, "Pinned only");
+  // where and when: a span of years, and the region selected on the map
+  const year = (name, label) => h("label", { className: "inline" }, label,
+    h("input", {
+      type: "number", step: "any", value: S.log[name], style: "width:6rem", "aria-label": `${label} year`,
+      onchange: (e) => { S.log[name] = e.target.value.trim(); loadLog(true); },
+    }));
+  const selectedRegion = S.selected !== null && S.selected !== undefined ? S.regions.regions[S.selected] : null;
+  const regionChip = h("button", {
+    type: "button", className: `chip${S.log.region !== null ? " on" : ""}`, "aria-pressed": String(S.log.region !== null),
+    disabled: S.log.region === null && !selectedRegion,
+    title: "Only events that touch the region selected on the map",
+    onclick: () => { S.log.region = S.log.region !== null ? null : selectedRegion.id; loadLog(true); },
+  }, S.log.region !== null ? `Region: ${S.regions.regions[S.log.region]?.name ?? S.log.region}` : "Selected region only");
+  const narrowed = S.log.from !== "" || S.log.to !== "" || S.log.region !== null;
+  const clearNarrow = narrowed ? h("button", {
+    type: "button", className: "small",
+    onclick: () => { S.log.from = ""; S.log.to = ""; S.log.region = null; loadLog(true); },
+  }, "Clear where and when") : null;
   const events = S.log.events.map(eventCard);
   const more = S.log.events.length < S.log.total
     ? h("button", { type: "button", onclick: () => loadLog(false) }, `Load more (${S.log.total - S.log.events.length} left)`)
@@ -1074,7 +1227,8 @@ function renderLogPanel() {
   );
   setChildren(panel, 
     h("div", { className: "filters" }, peopleSelect),
-    h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips),
+    h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips, pinnedChip),
+    h("div", { className: "filters", role: "group", "aria-label": "Filter by place and time" }, year("from", "From"), year("to", "to"), regionChip, clearNarrow),
     h("p", { className: "muted" }, `${S.log.total} event${S.log.total === 1 ? "" : "s"}`),
     ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
     more,
@@ -1420,12 +1574,19 @@ function renderSettings() {
   const panel = $("#panel-settings");
   if (!S.summary) return;
   const c = S.summary.config;
-  const num = (name, value, extra = {}) => h("input", { name, type: "number", step: "any", value, required: true, ...extra });
+  // unsaved edits survive a rebuild (toggling paint or stamp mode redraws this panel)
+  if (S.settingsDraft?.slug !== S.slug) S.settingsDraft = { slug: S.slug, values: {} };
+  const draft = S.settingsDraft.values;
+  const num = (name, value, extra = {}) => h("input", { name, type: "number", step: "any", value: draft[name] ?? value, required: true, ...extra });
+  const layoutValue = draft.layout_version ?? String(c.layout_version);
   const simInputs = Object.entries(c.sim).map(([key, value]) =>
     h("label", {}, SIM_LABELS[key] ?? key, num(`sim.${key}`, value)));
-  const form = h("form", { onsubmit: (event) => { event.preventDefault(); saveConfig(new FormData(event.target)); } },
+  const form = h("form", {
+    onsubmit: (event) => { event.preventDefault(); saveConfig(new FormData(event.target)); },
+    oninput: (event) => { if (event.target.name) draft[event.target.name] = event.target.value; },
+  },
     section("settings-world", "World", [
-      h("label", {}, "Name", h("input", { name: "name", value: c.name, required: true, maxlength: 100 })),
+      h("label", {}, "Name", h("input", { name: "name", value: draft.name ?? c.name, required: true, maxlength: 100 })),
       h("div", { className: "settings-grid" },
         h("label", {}, "First year", num("start_year", c.start_year)),
         h("label", {}, "Last year", num("end_year", c.end_year)),
@@ -1433,8 +1594,8 @@ function renderSettings() {
         h("label", {}, "Region size (cells)", num("target_cells_per_region", c.target_cells_per_region, { min: 1 })),
       ),
       h("label", {}, "Region layout", h("select", { name: "layout_version" },
-        h("option", { value: "1", selected: c.layout_version === 1 }, "Classic (even blobs)"),
-        h("option", { value: "2", selected: c.layout_version === 2 }, "Follows ridges and rivers"))),
+        h("option", { value: "1", selected: layoutValue === "1" }, "Classic (even blobs)"),
+        h("option", { value: "2", selected: layoutValue === "2" }, "Follows ridges and rivers"))),
       h("p", { className: "muted" }, "Changing the seed, region size or layout redraws the regions and discards existing history."),
     ]),
     section("settings-sim", "How the world behaves", [
@@ -1502,7 +1663,7 @@ async function saveConfig(form) {
   await guard(async () => {
     const summary = await withDiscardRetry((discard) =>
       api(`/projects/${S.slug}/config`, { method: "PUT", json: { config, discard_history: discard } }));
-    if (summary) { await applyChange(summary); toast("Settings saved."); }
+    if (summary) { S.settingsDraft = null; await applyChange(summary); toast("Settings saved."); }
   });
 }
 

@@ -25,6 +25,7 @@ from mapsimulation.sim.setup import assign_homes
 from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, pair_key, replay
 from mapsimulation.storage import load_project, save_project
 from sim_helpers import make_ctx, make_event, make_people
+from test_sim_engine import check_history
 from test_sim_setup_run import map_png, project
 
 K = EventKind
@@ -412,8 +413,6 @@ def test_the_test_map_is_not_degenerate() -> None:
     st.integers(2, 5),
 )
 def test_invariants_on_worlds_with_water(w: int, h: int, map_seed: int, seed: int, n: int) -> None:
-    from test_sim_engine import check_history
-
     rng = np.random.default_rng(map_seed)
     cells = rng.integers(0, len(Terrain), size=(h, w), dtype=np.uint8)
     peoples = tuple(
