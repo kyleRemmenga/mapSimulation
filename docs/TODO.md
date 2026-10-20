@@ -32,12 +32,12 @@ Add one with `/todo <idea>` or by editing this file.
 ## Inbox
 - [ ] Sea gaps: let the width of a sea crossing affect sea settlement and sea wars the way land barriers do.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
-- [ ] Review follow-ups: `_border_ease` treats "no land border" as 1.0 for alliance/trade, so a walled-off neighbour is
-      weighed below a distant stranger; an isolation "core" is the largest piece, not the capital's; `_river_crossings`
-      also joins bays and lake slivers. (Each of the first two changes histories: re-pin `GOLDEN` and run the balance check.)
+- [ ] Review follow-ups: an isolation "core" is the largest piece, not the capital's; `_river_crossings` also joins
+      bays and lake slivers. (Each changes histories: re-pin `GOLDEN` and run the balance check.)
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Alliance and trade weigh a sea crossing as a moderate barrier (`_SEA_BARRIER`), so a walled-off neighbour is no longer worse than a stranger across the water.
 - [x] `_try_split` and `_try_isolation` share one `_may_split` guard (no change to any history).
 - [x] `scripts/e2e.sh` runs in CI as its own `e2e` job (Playwright installed in the workflow; first run on GitHub still to be watched).
 - [x] Touch support for the map: two-finger pinch to zoom and pan.

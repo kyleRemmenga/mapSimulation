@@ -161,6 +161,7 @@ _REFORM = {"usurpation": 0.15, "heir": 0.03}  # chance a new ruler leads a schis
 # Splitting (SimParams has the main knobs): fraction of a split's regions, who breaks away how.
 _DRIFT_ISOLATION = 0.45  # a province cut off from the realm drifts into a culture of its own
 _HERESY_ISOLATION = 0.25  # ...and follows a heresy of its parent's faith more often
+_SEA_BARRIER = 0.5  # how hard a sea crossing counts as when weighing alliance and trade partners
 _ISOLATION_BARRIER = 0.5  # a border at least this hard (mountains, a river) cuts a realm in two
 _MIN_SPLIT_REGIONS = 3  # a people needs at least this many regions to fracture
 _SECESSION_SHARE = (0.15, 0.30)  # of its regions a seceding province takes
@@ -1653,15 +1654,24 @@ class _Engine:
         ]
         return max(ways, default=1.0)
 
-    def _border_ease(self, pid: str, other: str) -> float:
-        """The easiest land crossing between two peoples (1.0 if none, or the effect is off)."""
-        if self.ctx.params.barrier_effect <= 0.0:
+    def _border_ease(self, pid: str, other: str, *, sea: bool = False) -> float:
+        """The easiest crossing between two peoples (1.0 if none, or the effect is off).
+
+        Land borders count by their barrier. With ``sea`` a sea link counts too, as a crossing of
+        barrier ``_SEA_BARRIER``: harder than open ground, easier than a wall, so a walled-off
+        neighbour is not weighed below a stranger across the water (alliances and trade). War
+        targets leave it out: sailing to war already carries ``_SEA_WAR_WEIGHT``.
+        """
+        effect = self.ctx.params.barrier_effect
+        if effect <= 0.0:
             return 1.0
         theirs = self.state.regions_of.get(other, ())
         ways = [
             self._ease(r, n)
+            if n in self.ctx.regions.neighbors[r]
+            else 1.0 / (1.0 + effect * _SEA_BARRIER)
             for r in sorted(self.state.regions_of.get(pid, ()))
-            for n in sorted(self.ctx.regions.neighbors[r])
+            for n in sorted(self.ctx.reach[r] if sea else self.ctx.regions.neighbors[r])
             if n in theirs
         ]
         return max(ways, default=1.0)
@@ -1737,7 +1747,7 @@ class _Engine:
                 (3.0 if fights_a_neighbour else 1.0)
                 * self._kin(pid, other)
                 * self._amity(pid, other)
-                * self._border_ease(pid, other)
+                * self._border_ease(pid, other, sea=True)
             )
         if not options:
             return False
@@ -1790,7 +1800,7 @@ class _Engine:
                 (2.0 if key in self.state.alliances else 1.0)
                 * self._kin(pid, other)
                 * self._amity(pid, other)
-                * self._border_ease(pid, other)
+                * self._border_ease(pid, other, sea=True)
             )
         if not options:
             return False
