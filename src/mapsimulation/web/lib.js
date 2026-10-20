@@ -388,6 +388,19 @@ export function placeMark(places) {
   return fallen.length ? { kind: pick(fallen).kind, ruin: true } : null;
 }
 
+/**
+ * The name to write beside a region's mark: the same place `placeMark` draws (the most important
+ * standing place, else the most important ruin), or "" when there is none or it has no name.
+ */
+export function placeLabel(places) {
+  const rank = (kind) => (PLACE_RANK.includes(kind) ? PLACE_RANK.indexOf(kind) : PLACE_RANK.length);
+  const pick = (list) => [...list].sort((a, b) => rank(a.kind) - rank(b.kind))[0];
+  const standing = (places ?? []).filter((p) => p.fell === null || p.fell === undefined);
+  const fallen = (places ?? []).filter((p) => p.fell !== null && p.fell !== undefined);
+  const chosen = standing.length ? pick(standing) : fallen.length ? pick(fallen) : null;
+  return chosen && typeof chosen.name === "string" ? chosen.name : "";
+}
+
 export const SIDE_MIN_REM = 24;
 export const SIDE_MAX_REM = 60;
 export const SIDE_DEFAULT_REM = 32;

@@ -23,6 +23,7 @@ import {
   savedZoom,
   pinchZoom,
   groupColor,
+  placeLabel,
   panStep,
   scrollForZoom,
   tabAfterKey,
@@ -373,6 +374,18 @@ test("clampZoom and zoomStep stay within the limits and snap back to fit", () =>
   assert.equal(zoom, ZOOM_MAX); // many steps in end at the limit
   for (let i = 0; i < 40; i++) zoom = zoomStep(zoom, -1);
   assert.equal(zoom, ZOOM_MIN); // and many out end exactly at fit
+});
+
+test("placeLabel names the place the map mark stands for", () => {
+  const city = { kind: "city", name: "Eldford", fell: null };
+  const capital = { kind: "capital", name: "Hightower", fell: null };
+  const ruin = { kind: "fortress", name: "Old Keep", fell: 40 };
+  assert.equal(placeLabel([city, capital]), "Hightower");
+  assert.equal(placeLabel([ruin, city]), "Eldford"); // a standing place beats a ruin
+  assert.equal(placeLabel([ruin]), "Old Keep");
+  assert.equal(placeLabel([]), "");
+  assert.equal(placeLabel(undefined), "");
+  assert.equal(placeLabel([{ kind: "city", fell: null }]), "");
 });
 
 test("groupColor is a steady hex colour per id", () => {

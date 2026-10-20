@@ -261,6 +261,18 @@ assert.ok(await page.locator("#place-key-wrap").isHidden(), "and so does its hea
 await page.check("#show-places");
 assert.ok(await page.locator("#show-places").isChecked(), "places toggle");
 
+// place names are drawn only once zoomed in; toggling and zooming must not break the map
+await page.check("#show-place-names");
+await page.click("#zoom-in");
+await page.click("#zoom-in");
+await page.click("#zoom-in");
+const withNames = await page.evaluate(() => document.querySelector("#map").toDataURL());
+await page.click("#zoom-fit"); // (a click outside closed the Layers menu)
+await page.click("#layers > summary");
+await page.uncheck("#show-place-names");
+const without = await page.evaluate(() => document.querySelector("#map").toDataURL());
+assert.notEqual(withNames, without, "place names change what the map draws");
+
 // colouring the map by culture, then faith, relabels the legend by group; People restores it
 const legendText = () => page.locator("#legend").innerText();
 const byPeople = await legendText();

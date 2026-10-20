@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readTraits, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -400,14 +400,37 @@ function drawPlaceMark(ctx, kind, ruin, x, y, r) {
   ctx.restore();
 }
 
+const NAME_ZOOM = 1.5; // place names appear on the map from this zoom
+
 /** One small mark per region with places: the most important place there, hollow if a ruin. */
 function drawPlaces(ctx, scale) {
   const places = S.world?.places ?? {};
+  // names are written at a steady on-screen size, and only once the map is zoomed enough to hold them
+  const shown = ctx.canvas.getBoundingClientRect().width || ctx.canvas.width;
+  const fontPx = Math.round(12 * (ctx.canvas.width / shown));
+  const showNames = $("#show-place-names").checked && S.zoom >= NAME_ZOOM;
   for (const [id, list] of Object.entries(places)) {
     const mark = placeMark(list);
     const region = S.regions.regions[Number(id)];
     if (!mark || !region) continue;
-    drawPlaceMark(ctx, mark.kind, mark.ruin, region.centroid[0] * scale, region.centroid[1] * scale, Math.max(3, scale * 1.4));
+    const x = region.centroid[0] * scale;
+    const y = region.centroid[1] * scale;
+    const r = Math.max(3, scale * 1.4);
+    drawPlaceMark(ctx, mark.kind, mark.ruin, x, y, r);
+    if (showNames) {
+      ctx.save();
+      ctx.font = `${fontPx}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.lineWidth = fontPx / 4;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.fillStyle = mark.ruin ? "#555" : "#111";
+      const name = placeLabel(list);
+      ctx.strokeText(name, x, y + r * 1.6);
+      ctx.fillText(name, x, y + r * 1.6);
+      ctx.restore();
+    }
   }
 }
 
@@ -505,6 +528,7 @@ function setZoom(zoom, at = null, { save = true } = {}) {
   wrap.scrollLeft = to.left;
   wrap.scrollTop = to.top;
   showZoom();
+  if (S.terrain && $("#show-places").checked && $("#show-place-names").checked && (next >= NAME_ZOOM || oldZoom >= NAME_ZOOM)) drawMap(); // (names keep their screen size)
   if (save && S.slug) {
     try { localStorage.setItem(`zoom:${S.slug}`, String(next)); } catch { /* storage unavailable */ }
   }
@@ -687,7 +711,7 @@ function setupMapEvents() {
   });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
-  for (const id of ["show-owners", "show-borders", "show-places", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
+  for (const id of ["show-owners", "show-borders", "show-places", "show-place-names", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
 }
 
 // ---- timeline -------------------------------------------------------------------------------------------------
