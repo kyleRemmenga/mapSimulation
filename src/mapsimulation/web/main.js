@@ -1613,6 +1613,7 @@ const SIM_LABELS = {
   land_value: "Worth of coasts, ore and good soil (0 = none)",
   isolation_effect: "Chance a cut-off province secedes (0 = none)",
   place_effect: "Extra people a capital, port or city supports (0 = none)",
+  sea_gap_effect: "Difficulty of crossing wide water (0 = none)",
   barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
 };
 

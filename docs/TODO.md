@@ -17,13 +17,13 @@ Add one with `/todo <idea>` or by editing this file.
 ## Tooling
 
 ## Inbox
-- [ ] Sea gaps: let the width of a sea crossing affect sea settlement and sea wars the way land barriers do.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 - [ ] Review follow-up: `_river_crossings` also joins bays and lake slivers (changes histories: re-pin `GOLDEN` and
       run the balance check).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Sea gaps: `SimParams.sea_gap_effect` (default 0.5; 0 = off) weighs sea settlement targets, the chance of sailing and naval war targets by 1 / (1 + effect x boat distance / sea_range) (`sea.compute_sea_gaps`, `SimContext.sea_gap`, schema 5 zeroes it for saved projects). The 12-world balance run had no water, so `GOLDEN` and the numbers did not move; check it on an islands map.
 - [x] Epithets for peoples and tales from their greatest victories (`lore.epithet_of`, `lore.myths_of`, derived from wars, voyages and treaties): shown on the Details page ("Known as", a Tales section) and in each people's export section.
 - [x] Printable chronicle by age and a per-region gazetteer: the Markdown export groups the chronicle under each age and ends with a Gazetteer (`history.gazetteer`); `GET /print.html` and a "Print chronicle" button open a print-ready page (all text escaped).
 - [x] Compare timelines (not seeds, which redraw the map): Settings > Alternate timelines sets the history beside the same world re-rolled with a chosen variant (`POST /compare`, `compare.timeline_stats`), saves nothing, and can keep the other one via `/reroll`.

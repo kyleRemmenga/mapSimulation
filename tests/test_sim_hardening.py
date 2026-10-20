@@ -73,6 +73,7 @@ NO_LORE_RULES = SimParams(
     barrier_effect=0.0,
     isolation_effect=0.0,
     place_effect=0.0,
+    sea_gap_effect=0.0,
 )
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never

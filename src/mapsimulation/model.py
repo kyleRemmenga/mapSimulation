@@ -352,6 +352,10 @@ class SimParams:
     # 0.6, a city 0.5; one place per region counts, the best). Ruined places add nothing, and
     # whoever holds the region gets the bonus. 0 = off, and the off path changes no number.
     place_effect: _Fraction = 0.2
+    # Sea gaps: a wider stretch of water is harder to cross. A sea settlement or a naval war is
+    # weighed by 1 / (1 + effect x gap / sea_range), the gap being the boat distance in cells, and
+    # a people sails less often when its best crossing is wide. 0 = off; no extra draw.
+    sea_gap_effect: _Fraction = 0.5
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

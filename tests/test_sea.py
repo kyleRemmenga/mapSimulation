@@ -298,3 +298,16 @@ def test_two_landmasses_are_linked_exactly_when_a_boat_can_cross_in_range(
         if regions.regions[a].landmass != regions.regions[b].landmass
     }
     assert bool(cross) == (truth <= distance), f"true distance {truth}, range {distance}"
+
+
+def test_gaps_give_each_links_boat_distance_and_agree_with_the_links() -> None:
+    from mapsimulation.sea import compute_sea_gaps, links_from_gaps
+
+    for gap in (1, 3, 6):
+        regions = two_islands(gap)
+        gaps = compute_sea_gaps(regions, 8)
+        assert gaps, "two islands a few cells apart are linked"
+        assert all(a < b for a, b in gaps)
+        assert min(gaps.values()) == gap + 1, "the boat distance counts the water crossed plus one"
+        assert links_from_gaps(len(regions.regions), gaps) == compute_sea_links(regions, 8)
+    assert compute_sea_gaps(two_islands(1), 1) == {}

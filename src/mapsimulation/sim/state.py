@@ -100,7 +100,7 @@ from mapsimulation.lore import (
 from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
 from mapsimulation.regions import Region, RegionMap
-from mapsimulation.sea import compute_sea_links
+from mapsimulation.sea import compute_sea_gaps, links_from_gaps
 
 # How much each resource adds to a region's value at ``land_value`` 1 (see ``region_value``).
 _WATER_RICHNESS = 0.5
@@ -175,6 +175,7 @@ class SimContext:
     capacity: tuple[float, ...] = field(init=False)
     sea: tuple[frozenset[int], ...] = field(init=False)  # boat-reachable regions per region
     reach: tuple[frozenset[int], ...] = field(init=False)  # land neighbours plus sea links
+    sea_gap: dict[tuple[int, int], int] = field(init=False)  # boat distance per linked (low, high)
     value: tuple[float, ...] = field(init=False)  # how much each region is worth wanting (>= 1)
 
     def __post_init__(self) -> None:
@@ -189,7 +190,9 @@ class SimContext:
             "value",
             tuple(region_value(r, self.params.land_value) for r in self.regions.regions),
         )
-        sea = compute_sea_links(self.regions, self.params.sea_range)
+        gaps = compute_sea_gaps(self.regions, self.params.sea_range)
+        object.__setattr__(self, "sea_gap", gaps)
+        sea = links_from_gaps(len(self.regions.regions), gaps)
         object.__setattr__(self, "sea", sea)
         reach = tuple(n | s for n, s in zip(self.regions.neighbors, sea, strict=True))
         object.__setattr__(self, "reach", reach)

@@ -243,7 +243,7 @@ def _duplicate_first_event(d: dict[str, Any]) -> None:
 
 
 BAD_DOCS: list[tuple[Mutator, str]] = [
-    (_set(schema_version=5), "newer version"),
+    (_set(schema_version=6), "newer version"),
     (_set(schema_version=0), "unsupported"),
     (_set(schema_version=True), "schema_version"),
     (_drop("schema_version"), "schema_version"),
@@ -525,7 +525,13 @@ def test_a_version_2_project_keeps_the_rules_it_was_made_under(tmp_path: Path) -
     save_project(make_project(), tmp_path)
     doc = read_doc(tmp_path)
     doc["schema_version"] = 2
-    for name in ("land_value", "barrier_effect", "isolation_effect", "place_effect"):
+    for name in (
+        "land_value",
+        "barrier_effect",
+        "isolation_effect",
+        "place_effect",
+        "sea_gap_effect",
+    ):
         doc["config"]["sim"].pop(name, None)
     write_doc(tmp_path, doc)
 
@@ -533,6 +539,7 @@ def test_a_version_2_project_keeps_the_rules_it_was_made_under(tmp_path: Path) -
 
     assert (sim.land_value, sim.barrier_effect, sim.isolation_effect) == (0.0, 0.0, 0.0)
     assert sim.place_effect == 0.0
+    assert sim.sea_gap_effect == 0.0
 
 
 def test_a_version_3_project_keeps_the_capacity_it_was_recorded_with(tmp_path: Path) -> None:
@@ -552,3 +559,13 @@ def test_a_version_3_project_keeps_the_capacity_it_was_recorded_with(tmp_path: P
 def test_a_new_project_keeps_the_default_place_effect(tmp_path: Path) -> None:
     save_project(make_project(), tmp_path)
     assert load_project(tmp_path).config.sim.place_effect == 0.2
+
+
+def test_a_version_4_project_keeps_the_crossings_it_was_recorded_with(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 4
+    doc["config"]["sim"].pop("sea_gap_effect", None)
+    write_doc(tmp_path, doc)
+
+    assert load_project(tmp_path).config.sim.sea_gap_effect == 0.0

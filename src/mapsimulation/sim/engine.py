@@ -1642,17 +1642,25 @@ class _Engine:
         for origin in sorted(self.state.regions_of.get(pid, ())):
             for target in sorted(self.ctx.sea[origin]):
                 if self._settleable(target, time):
-                    targets.setdefault(target, origin)
+                    held = targets.get(target)  # (leave from the shore with the narrowest crossing)
+                    if held is None or self._gap_ease(origin, target) > self._gap_ease(
+                        held, target
+                    ):
+                        targets[target] = origin
         if not targets:
             return False
         people = self.state.person(pid)
-        chance = self.ctx.params.sea_settlement_chance * (
-            _SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.seafaring
+        best = max(self._gap_ease(origin, target) for target, origin in targets.items())
+        chance = (
+            self.ctx.params.sea_settlement_chance
+            * (_SEA_SETTLER_BASE + (1.0 - _SEA_SETTLER_BASE) * people.seafaring)
+            * best
         )
         if self.rng.random() >= chance:
             return False
         options = sorted(targets)
-        target = self.rng.choices(options, weights=[self._appeal(r) for r in options])[0]
+        weights = [self._appeal(r) * self._gap_ease(targets[r], r) for r in options]
+        target = self.rng.choices(options, weights=weights)[0]
         origin = targets[target]
         self._emit(
             time,
@@ -1664,6 +1672,29 @@ class _Engine:
         )
         self._maybe_settlement(pid, target, time, by_sea=True)
         return True
+
+    def _gap_ease(self, a: int, b: int) -> float:
+        """How easily boats cross between two linked regions: 1 / (1 + ``sea_gap_effect`` x gap /
+        ``sea_range``), the gap being the boat distance in cells. Exactly 1.0 when the effect is
+        off or the regions are not linked."""
+        effect = self.ctx.params.sea_gap_effect
+        gap = self.ctx.sea_gap.get((a, b) if a < b else (b, a))
+        if effect <= 0.0 or gap is None:
+            return 1.0
+        return 1.0 / (1.0 + effect * gap / max(2.0, self.ctx.params.sea_range))
+
+    def _sea_ease(self, pid: str, other: str) -> float:
+        """The easiest boat crossing between two peoples' lands (1.0 if none, or off)."""
+        if self.ctx.params.sea_gap_effect <= 0.0:
+            return 1.0
+        theirs = self.state.regions_of.get(other, ())
+        ways = [
+            self._gap_ease(r, n)
+            for r in sorted(self.state.regions_of.get(pid, ()))
+            for n in sorted(self.ctx.sea[r])
+            if n in theirs
+        ]
+        return max(ways, default=1.0)
 
     def _settleable(self, region: int, time: float) -> bool:
         """Unclaimed and not still in ruins."""
@@ -1960,7 +1991,7 @@ class _Engine:
             weight = min(_MAX_STRENGTH_ODDS, max(1.0 / _MAX_STRENGTH_ODDS, odds))
             weights.append(
                 weight
-                * (_SEA_WAR_WEIGHT if rivals[rival] else 1.0)
+                * (_SEA_WAR_WEIGHT * self._sea_ease(pid, rival) if rivals[rival] else 1.0)
                 / self._kin(pid, rival)
                 * self._zeal(pid, rival)
                 * self._prize(pid, rival)
