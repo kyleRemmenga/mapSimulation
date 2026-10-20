@@ -6,6 +6,8 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
 - [ ] Expand the real-maps feature entirely: maps from the DM's own images (ingest, terrain recognition and correction, scale, sea range tied to map size) should be as capable as generated ones.
+- [ ] Bug: moving the cursor across the map, past a certain point the map starts to jump around (find the trigger: hover line, scrollbars or frame size changing under the cursor).
+- [ ] DM's hand toolset: quick tools to throw in a disaster, force a war to start and so on at a chosen moment, then re-simulate from there (builds on `insert_event` with `mode="resimulate"`).
 - [ ] Look into a sharper map in general: the canvas is drawn at a fixed scale (about 900 px across) and then stretched, so see whether it can render at the screen's resolution (and zoom level) instead. (Place names and markers are already crisp: they are drawn on an overlay canvas at screen resolution.)
 
 ## Lore
