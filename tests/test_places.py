@@ -679,3 +679,57 @@ def test_over_many_worlds_the_live_state_equals_a_replay_and_places_stay_consist
         for p in result.state.places.values():
             per_region[p.region] = per_region.get(p.region, 0) + 1
         assert max(per_region.values()) <= lore.MAX_PLACES_PER_REGION
+
+
+# ---- a lost capital is replaced ---------------------------------------------------------------
+
+
+def seat_world() -> tuple[_Engine, dict[str, int]]:
+    from test_land_value import engine_with, strip_world
+
+    ctx, region = strip_world(0.0)
+    engine = engine_with(ctx)
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=region["PLAINS"], population=100))
+    engine.state.apply(make_event(K.EXPANSION, ("a",), region=region["FOREST"], population=10))
+    engine._new_place("a", region["PLAINS"], 1.0, "capital")  # pyright: ignore[reportPrivateUsage]
+    return engine, region
+
+
+def test_a_people_whose_capital_falls_raises_a_new_one_in_land_it_holds() -> None:
+    engine, region = seat_world()
+    capital = next(p for p in engine.state.places.values() if p.kind == "capital")
+    engine._reseat("a", 2.0)  # pyright: ignore[reportPrivateUsage]
+    assert len(engine.state.places) == 1, "the seat is still theirs, so nothing moves"
+    engine._fall(capital, 3.0, "war")  # pyright: ignore[reportPrivateUsage]
+    engine._reseat("a", 3.0)  # pyright: ignore[reportPrivateUsage]
+    moved = [e for e in engine.events if e.payload.get("reason") == "relocation"]
+    assert len(moved) == 1
+    assert moved[0].region == region["FOREST"]
+    assert moved[0].payload["replaces"] == capital.id
+    assert "new capital" in moved[0].text
+    engine._reseat("a", 4.0)  # pyright: ignore[reportPrivateUsage]
+    assert len([e for e in engine.events if e.payload.get("reason") == "relocation"]) == 1
+
+
+def test_a_people_that_never_had_a_capital_is_not_given_one_by_losing_it() -> None:
+    from test_land_value import engine_with, strip_world
+
+    ctx, region = strip_world(0.0)
+    engine = engine_with(ctx)
+    engine.state.apply(make_event(K.FOUNDING, ("a",), region=region["PLAINS"], population=100))
+    engine._reseat("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+    assert not engine.state.places
+
+
+def test_relocations_turn_up_in_busy_worlds_with_a_replaced_capital_named() -> None:
+    moves: list[Event] = []
+    for seed in range(1, 9):  # (replay equality is checked for every world by the test below)
+        moves += [
+            e
+            for e in busy_run(seed).events
+            if e.kind == K.PLACE and e.payload.get("reason") == "relocation"
+        ]
+    assert moves, "some capital is lost and replaced across eight busy worlds"
+    for e in moves:
+        assert e.region is not None
+        assert isinstance(e.payload.get("replaces"), str)

@@ -16,7 +16,6 @@ Add one with `/todo <idea>` or by editing this file.
       real events.
 - [ ] Named treaties and peace settlements; wars with several fronts.
 - [ ] Let the DM rename or rewrite a war, faith, culture or place without editing raw events.
-- [ ] Capital moves; a people's seat relocating after a defeat.
 - [ ] Optional rules that read lore: places boosting capacity (ports, capitals), faiths driving more wars. Each is a
       deliberate rule change (re-pin `GOLDEN`, balance check).
 
@@ -37,6 +36,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Capital moves: a people that loses its capital (conquest, sack, disaster) raises a new one in its richest held region (`_reseat`; place event `reason: relocation`). `GOLDEN` re-pinned.
 - [x] Alliance and trade weigh a sea crossing as a moderate barrier (`_SEA_BARRIER`), so a walled-off neighbour is no longer worse than a stranger across the water.
 - [x] `_try_split` and `_try_isolation` share one `_may_split` guard (no change to any history).
 - [x] `scripts/e2e.sh` runs in CI as its own `e2e` job (Playwright installed in the workflow; first run on GitHub still to be watched).

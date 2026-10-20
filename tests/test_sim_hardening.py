@@ -59,7 +59,7 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 # (The reference run holds no isolation split either; tests/test_isolation.py covers that rule.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "83f699b28ba31d80be1603e1b188c4d97296f0494c5d15c4c6849e36f3d4d16a"
+GOLDEN = "1f4f651ad2d94b5aaa8868bf4464a89a023c441abd23049cc80a45c251542b63"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander"})

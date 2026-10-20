@@ -539,8 +539,12 @@ class _Engine:
         kind: str,
         *,
         name: str | None = None,
+        moved_from: Place | None = None,
     ) -> None:
-        """``pid`` founds a named place of ``kind`` in ``region`` (lore stream only)."""
+        """``pid`` founds a named place of ``kind`` in ``region`` (lore stream only).
+
+        ``moved_from`` is the capital being replaced: the new one is its seat moved, not a founding.
+        """
         if (
             not self.state.is_alive(pid)
             or len(self.state.places_in(region)) >= lore.MAX_PLACES_PER_REGION
@@ -570,14 +574,15 @@ class _Engine:
             if kind == "battlefield"
             else f"The {_p(pid)} {what} in {_r(region)}."
         )
-        self._emit(
-            time,
-            EventKind.PLACE,
-            (pid,),
-            text,
-            region=region,
-            payload={"action": "found", "place": place},
-        )
+        payload: dict[str, JsonValue] = {"action": "found", "place": place}
+        if moved_from is not None:
+            text = (
+                f"With {moved_from.name} lost, the {_p(pid)} raise {chosen} in {_r(region)} "
+                "as their new capital."
+            )
+            payload["reason"] = "relocation"
+            payload["replaces"] = moved_from.id
+        self._emit(time, EventKind.PLACE, (pid,), text, region=region, payload=payload)
 
     def _seat_of_power(self, pid: str, time: float) -> None:
         """A people born of a split that holds no settlement names a capital in its first region."""
@@ -587,6 +592,33 @@ class _Engine:
         )
         if owned and not held:
             self._new_place(pid, owned[0], time, "capital")
+
+    def _reseat(self, pid: str, time: float) -> None:
+        """A people that lost its capital (conquered, sacked or destroyed) raises a new one.
+
+        Only a people that once had a capital moves it, and only into land it still holds that
+        is not in ruins: the richest such region, preferring one away from the old seat (ties to the
+        lowest id), so no draw is taken.
+        """
+        if not self.state.is_alive(pid):
+            return
+        owned = sorted(self.state.regions_of.get(pid, ()))
+        mine = [p for p in self.state.places.values() if p.founder == pid and p.kind == "capital"]
+        if not owned or not mine:
+            return
+        held = set(owned)
+        if any(p.fell is None and p.region in held for p in mine):
+            return  # the seat is still theirs
+        old = max(mine, key=lambda p: (p.founded, p.id))
+        sites = [
+            r
+            for r in owned
+            if not self.state.is_ruined(r, time)
+            and len(self.state.places_in(r)) < lore.MAX_PLACES_PER_REGION
+        ]
+        if sites:  # (not among its own ruins if there is anywhere else)
+            seat = max(sites, key=lambda r: (r != old.region, self.ctx.capacity[r], -r))
+            self._new_place(pid, seat, time, "capital", moved_from=old)
 
     def _fall(self, place: Place, time: float, cause: str) -> None:
         """A place falls to ruin: destroyed by a disaster, sacked in a war, or abandoned."""
@@ -2032,6 +2064,8 @@ class _Engine:
                 if place.kind in lore.SETTLEMENT_KINDS and self.lrng.random() < _SACK:
                     self._fall(place, time, "war")
         for pid in (a, d):
+            self._reseat(pid, time)
+        for pid in (a, d):
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
 
@@ -2188,6 +2222,8 @@ class _Engine:
                 payload=payload,
             )
             self._ruin_places(chunk_ruins, time, "disaster")
+            for pid in chunk:
+                self._reseat(pid, time)
 
     def _blast_zone(self, epicentre: int, size: int) -> list[int]:
         """The ``size`` land regions nearest ``epicentre`` (spreading across shared borders)."""
