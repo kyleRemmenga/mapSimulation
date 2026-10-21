@@ -1,9 +1,11 @@
 # Project status
 
-Last updated: 2026-10-21. PRs #1-#16 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+Last updated: 2026-10-21. PRs #1-#17 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
-`feature/reread-map` (PR #17) is merged (re-reading a saved project's picture from Settings and suggesting a palette; below). Branch `feature/war-fronts` (uncommitted, no PR yet) adds wars on several fronts (below).
+`feature/reread-map` (PR #17) is merged (re-reading a saved project's picture from Settings, suggesting a palette from a picture; below).
+`feature/richer-terrain` (PR #18, merged: richer generated terrain, and the DM's hand after a split) and `fix/time-slider-follows-end` (PR #19, merged)
+followed. Branch `feature/war-fronts` (PR #21, open) adds wars on several fronts (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -25,6 +27,11 @@ usage is in `README.md`.
   and re-roll in the New project dialog; `stamps.py` shaped features (mountains, lake, river, forest,
   desert, island) previewed by `POST .../terrain-stamp` and saved as terrain corrections.
   The e2e script's generate+stamp section is covered by the e2e smoke run on PR #17's branch (below).
+  Richer terrain (`feature/richer-terrain`, uncommitted): each `_Profile` gained `coast` (amplitude of a fine fbm laid on the height field,
+  drawn after the moisture noise, giving bays, capes and peninsulas) and `lakes` (`_add_lakes`: up to that many small lakes in the lowest
+  ground well inland (never within two cells of other water), kept apart and never splitting a landmass). Continent now has 2 rivers and archipelago 1;
+  wastes has coast but no lakes. Only maps generated for new projects change; saved maps are untouched. Tests in `tests/test_mapgen.py`
+  (lakes on most continents, lakes enclosed and never splitting a landmass, rugged coasts longer than smooth ones); not yet run through `check.sh` by the docs pass.
 - Personality (committed): seven independent trait axes
   (belligerence, martial, ambition, seafaring, sociability, mercantilism, honor) plus `cohesion`,
   archetype-seeded generation and a derived temperament label; schema 2 migrates old projects.

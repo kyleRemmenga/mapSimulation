@@ -148,3 +148,68 @@ def test_the_newer_templates_have_their_character() -> None:
     assert share(Template.TUNDRA, Terrain.SNOW, Terrain.MOUNTAIN) > 2 * share(
         Template.CONTINENT, Terrain.SNOW, Terrain.MOUNTAIN
     )
+
+
+def _enclosed_water(cells: NDArray[np.uint8]) -> int:
+    """Water cells not connected (4-neighbour) to the border sea, i.e. lakes."""
+    water = cells == Terrain.WATER
+    sea = np.zeros_like(water)
+    sea[0, 0] = True
+    for _ in range(water.size):
+        grown = sea.copy()
+        grown[1:, :] |= sea[:-1, :]
+        grown[:-1, :] |= sea[1:, :]
+        grown[:, 1:] |= sea[:, :-1]
+        grown[:, :-1] |= sea[:, 1:]
+        grown &= water
+        if (grown == sea).all():
+            break
+        sea = grown
+    return int((water & ~sea).sum())
+
+
+def test_continents_hold_lakes() -> None:
+    grids = [generate_terrain(Template.CONTINENT, 128, 128, s).cells for s in range(6)]
+    assert sum(_enclosed_water(g) > 0 for g in grids) >= 4
+
+
+def test_lakes_are_enclosed_and_never_split_a_landmass() -> None:
+    from mapsimulation.mapgen import _add_lakes, _components, fbm  # pyright: ignore[reportPrivateUsage]
+
+    rng = np.random.default_rng(1)
+    land = np.zeros((64, 64), dtype=np.bool_)
+    land[8:56, 8:56] = True
+    out = _add_lakes(land, fbm(rng, 64, 64, 4), 3)
+    lake = land & ~out
+    assert lake.any()
+    assert len(_components(out)[1]) == 1
+    cells = np.where(out, int(Terrain.PLAINS), int(Terrain.WATER)).astype(np.uint8)
+    assert _enclosed_water(cells) == int(lake.sum())
+
+
+def test_rugged_coasts_are_longer_than_smooth_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    from mapsimulation import mapgen
+
+    def coast_cells(cells: NDArray[np.uint8]) -> int:
+        land = cells != Terrain.WATER
+        return int((land[:, 1:] != land[:, :-1]).sum() + (land[1:, :] != land[:-1, :]).sum())
+
+    for template in (Template.CONTINENT, Template.TUNDRA):
+        rugged = coast_cells(generate_terrain(template, 128, 128, 2).cells)
+        profile = mapgen._PROFILES[template]  # pyright: ignore[reportPrivateUsage]
+        smooth_profile = replace(profile, coast=0.0, lakes=0)
+        with monkeypatch.context() as m:
+            m.setitem(mapgen._PROFILES, template, smooth_profile)  # pyright: ignore[reportPrivateUsage]
+            smooth = coast_cells(generate_terrain(template, 128, 128, 2).cells)
+        assert rugged > 1.05 * smooth
+
+
+@pytest.mark.parametrize("template", TEMPLATES)
+def test_lakes_and_coasts_keep_landmasses_within_the_cap(template: Template) -> None:
+    from mapsimulation.mapgen import _components  # pyright: ignore[reportPrivateUsage]
+
+    for seed in range(4):
+        land = generate_terrain(template, 96, 96, seed).cells != Terrain.WATER
+        assert len(_components(land)[1]) <= 16

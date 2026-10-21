@@ -486,6 +486,17 @@ export function borderWord(barrier) {
   return "across mountains";
 }
 
+/**
+ * The year the time slider shows after the project's years change: a viewer resting at the old
+ * last year follows the new one (so a longer simulation does not leave the slider at 1000), anyone
+ * earlier stays put, and the result is kept within [`start`, `newEnd`].
+ */
+export function timeAfterChange(time, oldEnd, newStart, newEnd) {
+  const follows = !Number.isFinite(time) || (Number.isFinite(oldEnd) && time >= oldEnd);
+  const wanted = follows ? newEnd : time;
+  return Math.min(newEnd, Math.max(newStart, wanted));
+}
+
 /** `zoom` kept within [`ZOOM_MIN`, `ZOOM_MAX`]; anything that is not a finite number gives the minimum. */
 export function clampZoom(zoom) {
   const value = Number(zoom);

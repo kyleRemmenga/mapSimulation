@@ -23,6 +23,7 @@ import {
   placeMark,
   clampSideWidth,
   clampZoom,
+  timeAfterChange,
   savedZoom,
   pinchZoom,
   groupColor,
@@ -471,4 +472,13 @@ test("paletteFor keeps only the colours that differ from the defaults", () => {
 test("hexOf writes a pixel as a colour and clamps", () => {
   assert.equal(hexOf(0, 128, 128), "#008080");
   assert.equal(hexOf(300, -5, 15.6), "#ff0010");
+});
+
+test("timeAfterChange follows a longer history only from its end", () => {
+  assert.equal(timeAfterChange(1000, 1000, 0, 2000), 2000); // resting at the end: follow it
+  assert.equal(timeAfterChange(400, 1000, 0, 2000), 400); // looking at the past: stay
+  assert.equal(timeAfterChange(1000, 1000, 0, 600), 600); // a shorter history clamps
+  assert.equal(timeAfterChange(-50, 1000, 0, 2000), 0);
+  assert.equal(timeAfterChange(NaN, 1000, 0, 2000), 2000);
+  assert.equal(timeAfterChange(500, undefined, 0, 2000), 500);
 });
