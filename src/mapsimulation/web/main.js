@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -116,7 +116,7 @@ const S = {
   generation: 0, // bumped whenever the project changes, so late responses about the old one are dropped
   logToken: 0, logMore: false,
   colorBy: "people", // what the map colours regions by: "people", "culture" or "faith"
-  playing: null, scale: 1, hover: null, zoom: 1,
+  playing: null, // the running playback's token (an object compared by identity), or null scale: 1, hover: null, zoom: 1,
 };
 
 function remember(slug) { try { localStorage.setItem("slug", slug); } catch { /* storage unavailable */ } }
@@ -233,10 +233,14 @@ async function loadRegions() {
 }
 
 async function loadWorld() {
-  S.world = await api(`/projects/${S.slug}/state?time=${S.time}`);
+  const { generation, time } = { generation: S.generation, time: S.time };
+  const world = await api(`/projects/${S.slug}/state?time=${time}`);
+  if (generation !== S.generation || time !== S.time) return false; // superseded in flight: keep the newer world
+  S.world = world;
   // (the open tab's own data follows the timeline; its failure must not break the world refresh)
   if (!$("#panel-relations").hidden) guard(loadRelations);
   if (!$("#panel-details").hidden) guard(loadDetails);
+  return true;
 }
 
 async function loadDetails() {
@@ -823,15 +827,41 @@ const scrub = debounce(async () => {
   await guard(async () => { await loadWorld(); drawMap(); renderLegend(); renderPeoples(); renderRegion(); });
 }, 50);
 
+// Playback is one frame at a time: wait for the map to be drawn, then pause, then step. A timer would
+// start a frame before the last one finished, so a pause could be followed by frames still in flight
+// and the year shown would not be the year drawn. `S.playing` holds the run's token; a stale run stops.
 function stopPlaying() {
-  if (S.playing) clearInterval(S.playing);
   S.playing = null;
   $("#play").textContent = "▶";
   $("#play").setAttribute("aria-label", "Play");
 }
 
+const PLAY_FRAME_MS = 140;
+
+async function playFrom(token, step) {
+  try {
+    while (S.playing === token) {
+      await new Promise((resolve) => setTimeout(resolve, PLAY_FRAME_MS));
+      if (S.playing !== token) return; // paused while waiting: leave the year where it is
+      const end = S.summary.config.end_year; // (read each frame: the history may have changed length)
+      S.time = nextPlayTime(S.time, step, end);
+      $("#time").value = String(S.time);
+      updateTimeLabel();
+      const drawn = await guard(async () => {
+        if (!(await loadWorld())) return false;
+        drawMap(); renderLegend(); renderPeoples();
+        return true;
+      });
+      if (!drawn || S.time >= end) return; // a failed frame ends playback rather than toasting every 140 ms
+    }
+  } finally {
+    if (S.playing === token) stopPlaying();
+  }
+}
+
 function setupTimeline() {
   $("#time").addEventListener("input", (event) => {
+    stopPlaying(); // dragging the slider takes over from playback
     S.time = Number(event.target.value);
     updateTimeLabel();
     scrub();
@@ -843,13 +873,8 @@ function setupTimeline() {
     const step = Math.max(1, Math.round((end - start) / 200));
     $("#play").textContent = "❚❚";
     $("#play").setAttribute("aria-label", "Pause");
-    S.playing = setInterval(async () => {
-      S.time = Math.min(end, S.time + step);
-      $("#time").value = String(S.time);
-      updateTimeLabel();
-      await guard(async () => { await loadWorld(); drawMap(); renderLegend(); renderPeoples(); });
-      if (S.time >= end) stopPlaying();
-    }, 140);
+    S.playing = {};
+    playFrom(S.playing, step);
   });
 }
 

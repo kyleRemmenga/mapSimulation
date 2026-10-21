@@ -510,6 +510,11 @@ export function timeAfterChange(time, oldEnd, newStart, newEnd) {
   return Math.min(newEnd, Math.max(newStart, wanted));
 }
 
+/** The year playback moves to from `time`: one `step` on, never past `end`. */
+export function nextPlayTime(time, step, end) {
+  return Math.min(end, time + Math.max(1, step));
+}
+
 /** `zoom` kept within [`ZOOM_MIN`, `ZOOM_MAX`]; anything that is not a finite number gives the minimum. */
 export function clampZoom(zoom) {
   const value = Number(zoom);
