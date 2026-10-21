@@ -24,6 +24,7 @@ import {
   clampSideWidth,
   clampZoom,
   scaleBar,
+  nextPlayTime,
   timeAfterChange,
   savedZoom,
   pinchZoom,
@@ -493,4 +494,11 @@ test("timeAfterChange follows a longer history only from its end", () => {
   assert.equal(timeAfterChange(-50, 1000, 0, 2000), 0);
   assert.equal(timeAfterChange(NaN, 1000, 0, 2000), 2000);
   assert.equal(timeAfterChange(500, undefined, 0, 2000), 500);
+});
+
+test("nextPlayTime steps on and stops at the end", () => {
+  assert.equal(nextPlayTime(100, 5, 1000), 105);
+  assert.equal(nextPlayTime(998, 5, 1000), 1000);
+  assert.equal(nextPlayTime(1000, 5, 1000), 1000);
+  assert.equal(nextPlayTime(10, 0, 1000), 11); // a zero step still moves
 });

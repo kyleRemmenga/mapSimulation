@@ -421,6 +421,10 @@ await page.click("#play");
 await page.waitForFunction(() => document.querySelector("#time-label").textContent !== "Year 0", null, { timeout: 15000 });
 await page.click("#play");
 assert.equal(await page.getAttribute("#play", "aria-label"), "Play");
+// paused means paused: the year must not move afterwards, and the map has caught up with it
+const pausedAt = await page.textContent("#time-label");
+await page.waitForTimeout(700);
+assert.equal(await page.textContent("#time-label"), pausedAt, "the year kept changing after pause");
 
 // terrain painting: pending corrections, consent to discard history, then apply
 await page.click("#tab-settings");
