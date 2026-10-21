@@ -2189,9 +2189,15 @@ function setupProjectControls() {
   $("#delete-project").addEventListener("click", async () => {
     const name = S.summary.name;
     if (!(await ask(`Delete “${name}” and all its history? This cannot be undone.`, "Delete forever"))) return;
+    const slug = S.slug;
+    S.slug = null; // nothing (a pending picture preview) may fetch from the project while it is being deleted
     await guard(async () => {
-      await api(`/projects/${S.slug}?confirm=${S.slug}`, { method: "DELETE" });
-      S.slug = null; // (nothing may fetch from the deleted project while the list reloads)
+      try {
+        await api(`/projects/${slug}?confirm=${slug}`, { method: "DELETE" });
+      } catch (error) {
+        S.slug = slug;
+        throw error;
+      }
       await loadProjectList();
       toast(`Deleted ${name}.`);
     });

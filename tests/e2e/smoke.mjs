@@ -428,8 +428,7 @@ await page.waitForSelector(".toast:has-text('Terrain corrected')");
 assert.ok(await page.locator("#clear-history").isHidden(), "history was discarded with consent");
 assert.ok(await page.locator("#simulate").isVisible());
 
-// delete the project (after the picture previews in Settings have settled, so none lands on the deleted project)
-await page.waitForTimeout(600);
+// delete the project
 await page.click("#delete-project");
 await page.waitForSelector("#confirm-dialog[open]");
 await page.click("#confirm-ok");
