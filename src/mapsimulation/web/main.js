@@ -1748,6 +1748,7 @@ const SIM_LABELS = {
   sea_gap_effect: "Difficulty of crossing wide water (0 = none)",
   sea_bridge: "Extra reach to join far-off islands (cells; 0 = none)",
   barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
+  front_strain: "Strength lost to each extra war a people fights at once (0 = one war at a time)",
 };
 
 function renderSettings() {

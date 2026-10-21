@@ -208,7 +208,7 @@ def test_a_pinned_split_survives_a_reroll_and_keeps_its_child() -> None:
     pinned = edit_event(p, event.id, {"text": "The old kingdom cracked."}, mode="record").project
     # (a variant in which the split can still happen: in others the new future leaves the parent
     # without that region, and the pinned split becomes a warning instead, as tested elsewhere)
-    redone = reroll(pinned, 0.0, variant=1).project
+    redone = reroll(pinned, 0.0, variant=3).project
     kept = next(e for e in redone.events if e.id == event.id)
     assert kept.pinned
     assert kept.kind == event.kind

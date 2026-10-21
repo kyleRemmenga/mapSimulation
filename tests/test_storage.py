@@ -243,7 +243,7 @@ def _duplicate_first_event(d: dict[str, Any]) -> None:
 
 
 BAD_DOCS: list[tuple[Mutator, str]] = [
-    (_set(schema_version=7), "newer version"),
+    (_set(schema_version=8), "newer version"),
     (_set(schema_version=0), "unsupported"),
     (_set(schema_version=True), "schema_version"),
     (_drop("schema_version"), "schema_version"),
@@ -532,6 +532,7 @@ def test_a_version_2_project_keeps_the_rules_it_was_made_under(tmp_path: Path) -
         "place_effect",
         "sea_gap_effect",
         "sea_bridge",
+        "front_strain",
     ):
         doc["config"]["sim"].pop(name, None)
     write_doc(tmp_path, doc)
@@ -540,7 +541,7 @@ def test_a_version_2_project_keeps_the_rules_it_was_made_under(tmp_path: Path) -
 
     assert (sim.land_value, sim.barrier_effect, sim.isolation_effect) == (0.0, 0.0, 0.0)
     assert sim.place_effect == 0.0
-    assert (sim.sea_gap_effect, sim.sea_bridge) == (0.0, 0.0)
+    assert (sim.sea_gap_effect, sim.sea_bridge, sim.front_strain) == (0.0, 0.0, 0.0)
 
 
 def test_a_version_3_project_keeps_the_capacity_it_was_recorded_with(tmp_path: Path) -> None:
@@ -582,6 +583,16 @@ def test_a_version_5_project_keeps_the_links_it_was_recorded_with(tmp_path: Path
     assert load_project(tmp_path).config.sim.sea_bridge == 0.0
 
 
+def test_a_version_6_project_keeps_its_one_war_at_a_time(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 6
+    doc["config"]["sim"].pop("front_strain", None)
+    write_doc(tmp_path, doc)
+
+    assert load_project(tmp_path).config.sim.front_strain == 0.0
+
+
 def test_an_old_file_with_no_sim_block_gets_every_later_setting_switched_off(
     tmp_path: Path,
 ) -> None:
@@ -596,3 +607,4 @@ def test_an_old_file_with_no_sim_block_gets_every_later_setting_switched_off(
 
     assert (sim.land_value, sim.barrier_effect, sim.isolation_effect) == (0.0, 0.0, 0.0)
     assert (sim.place_effect, sim.sea_gap_effect, sim.sea_bridge) == (0.0, 0.0, 0.0)
+    assert sim.front_strain == 0.0
