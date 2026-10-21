@@ -143,6 +143,7 @@ _SEA_SETTLER_BASE = (
     0.3  # even a landlocked-minded (seafaring 0) people sails at this share of the chance
 )
 # Trait scales: a middling people (every trait 0.5) behaves like the old three-trait average.
+_MAX_FRONTS = 3  # wars one people fights at once, when SimParams.front_strain is on
 _WAR_SCALE = 0.5  # belligerence -> share of SimParams.war_chance
 _BETRAYAL_SCALE = 0.5  # (1 - honor) -> share of SimParams.betrayal_chance
 # Lore constants (rulers and commanders); they shape the story only, never a decision.
@@ -1225,6 +1226,7 @@ class _Engine:
             return
         self._schedule_action(pid, time)
         if self.state.at_war(pid):
+            self._maybe_open_front(pid, time)
             return
         params = self.ctx.params
         people = self.state.person(pid)
@@ -1817,7 +1819,9 @@ class _Engine:
         rivals: dict[str, bool] = {}
         for other in sorted(by_land | by_sea):
             key = pair_key(pid, other)
-            if self.state.at_war(other) or key in self.state.alliances:
+            if key in self.state.wars or key in self.state.alliances:
+                continue
+            if self.state.at_war(other) and not self._may_take_front(other):
                 continue
             if key in self.pending["war"]:
                 continue  # a pinned war for this pair is waiting to happen
@@ -1987,6 +1991,8 @@ class _Engine:
                     or key in self.state.alliances  # allied to both sides: stays neutral
                 ):
                     continue
+                if self.ctx.params.front_strain > 0.0 and self._fronts(ally) >= _MAX_FRONTS:
+                    continue  # (checked before the draw, so it costs none)
                 # a dishonourable ally is a poor friend: honor scales the call by 0.5x to 1.5x
                 if self.rng.random() < min(1.0, chance * (0.5 + self.state.person(ally).honor)):
                     call: dict[str, JsonValue] = {"intervention": True, "on_behalf_of": principal}
@@ -2000,6 +2006,29 @@ class _Engine:
                         text=f"The {_p(ally)} join the {name or 'war'} against the {_p(enemy)}.",
                         call_allies=False,
                     )
+
+    def _fronts(self, pid: str) -> int:
+        """How many wars ``pid`` is fighting right now."""
+        return sum(1 for key in self.state.wars if pid in key)
+
+    def _may_take_front(self, pid: str) -> bool:
+        """Could ``pid``, already at war, be dragged into another? Only with fronts switched on."""
+        return self.ctx.params.front_strain > 0.0 and self._fronts(pid) < _MAX_FRONTS
+
+    def _maybe_open_front(self, pid: str, time: float) -> None:
+        """A people already at war may open another front, less readily the more it holds.
+
+        Takes no draw unless fronts are on and the people can still take one. Unlike a first war it
+        needs neither crowding nor the diplomacy rolls: a people already fighting is not idling.
+        """
+        params = self.ctx.params
+        if not self._may_take_front(pid):
+            return
+        strain = 1.0 + params.front_strain * self._fronts(pid)
+        people = self.state.person(pid)
+        odds = params.war_chance * _WAR_SCALE * people.belligerence * self._crusade(pid) / strain
+        if self.rng.random() < odds:
+            self._maybe_declare_war(pid, time)
 
     def _maybe_declare_war(self, pid: str, time: float) -> None:
         rivals = self._rival_peoples(pid, time)
@@ -2074,7 +2103,9 @@ class _Engine:
         base = self.state.population_at(pid, time) * (0.6 + 0.8 * people.martial)
         base *= 1.0 + _FAVOR_STRENGTH * people.favor
         bonus = self.ctx.params.defender_bonus if defending else 1.0
-        return max(base * bonus, 1e-9)
+        # each war beyond the first divides the might a people can bring to any one of them
+        spread = 1.0 + self.ctx.params.front_strain * max(0, self._fronts(pid) - 1)
+        return max(base * bonus / spread, 1e-9)
 
     # ---- war resolution ----------------------------------------------------------------
 

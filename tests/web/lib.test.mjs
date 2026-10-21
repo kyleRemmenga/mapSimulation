@@ -24,6 +24,7 @@ import {
   clampSideWidth,
   clampZoom,
   scaleBar,
+  timeAfterChange,
   savedZoom,
   pinchZoom,
   groupColor,
@@ -483,4 +484,13 @@ test("scaleBar picks a round distance that fits and sizes the bar to it", () => 
   assert.equal(scaleBar(0.25, 100).label, "0.2 km"); // 0.3 km fits: 0.2
   for (const bad of [0, -1, NaN, Infinity, undefined]) assert.equal(scaleBar(bad, 2), null);
   assert.equal(scaleBar(5, 0), null);
+});
+
+test("timeAfterChange follows a longer history only from its end", () => {
+  assert.equal(timeAfterChange(1000, 1000, 0, 2000), 2000); // resting at the end: follow it
+  assert.equal(timeAfterChange(400, 1000, 0, 2000), 400); // looking at the past: stay
+  assert.equal(timeAfterChange(1000, 1000, 0, 600), 600); // a shorter history clamps
+  assert.equal(timeAfterChange(-50, 1000, 0, 2000), 0);
+  assert.equal(timeAfterChange(NaN, 1000, 0, 2000), 2000);
+  assert.equal(timeAfterChange(500, undefined, 0, 2000), 500);
 });

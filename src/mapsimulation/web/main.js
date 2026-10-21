@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -274,9 +274,10 @@ function updateTimeLabel() { $("#time-label").textContent = formatYear(S.time); 
 /** After any change on the server: take the new summary, reload what depends on it. */
 async function applyChange(summary, { regions = true, log = true } = {}) {
   const warnings = summary.edit_warnings || [];
+  const oldEnd = S.summary?.config.end_year;
   S.summary = summary;
   S.compare = null; // (a comparison describes the history as it was)
-  if (S.time > summary.config.end_year) S.time = summary.config.end_year;
+  S.time = timeAfterChange(S.time, oldEnd, summary.config.start_year, summary.config.end_year);
   configureTimeline();
   S.story = null;
   S.generation += 1;
@@ -1764,6 +1765,7 @@ const SIM_LABELS = {
   sea_gap_effect: "Difficulty of crossing wide water (0 = none)",
   sea_bridge: "Extra reach to join far-off islands (cells; 0 = none)",
   barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
+  front_strain: "Strength lost to each extra war a people fights at once (0 = one war at a time)",
 };
 
 function renderSettings() {

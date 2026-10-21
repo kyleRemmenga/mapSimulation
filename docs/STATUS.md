@@ -3,7 +3,7 @@
 Last updated: 2026-10-21. PRs #1-#17 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
-`feature/reread-map` (PR #17, merged) added re-reading a saved project's picture from Settings and suggesting a palette from a picture (below). PRs #18 (richer generated terrain) and #19 (time slider follows the end year) are open on their own branches. Branch `feature/map-scale` (uncommitted) adds a map scale (below).
+`feature/reread-map` (PR #17, merged) added re-reading a saved project's picture from Settings and suggesting a palette from a picture (below). PRs #18 (richer generated terrain), #19 (time slider) and #21 (wars on several fronts) are merged too; `feature/layout-3` (PR #22) and `feature/fold-history` (PR #23) are open, and `feature/map-scale` (PR #20) adds the map scale (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -25,6 +25,11 @@ usage is in `README.md`.
   and re-roll in the New project dialog; `stamps.py` shaped features (mountains, lake, river, forest,
   desert, island) previewed by `POST .../terrain-stamp` and saved as terrain corrections.
   The e2e script's generate+stamp section is covered by the e2e smoke run on PR #17's branch (below).
+  Richer terrain (`feature/richer-terrain`, uncommitted): each `_Profile` gained `coast` (amplitude of a fine fbm laid on the height field,
+  drawn after the moisture noise, giving bays, capes and peninsulas) and `lakes` (`_add_lakes`: up to that many small lakes in the lowest
+  ground well inland (never within two cells of other water), kept apart and never splitting a landmass). Continent now has 2 rivers and archipelago 1;
+  wastes has coast but no lakes. Only maps generated for new projects change; saved maps are untouched. Tests in `tests/test_mapgen.py`
+  (lakes on most continents, lakes enclosed and never splitting a landmass, rugged coasts longer than smooth ones); not yet run through `check.sh` by the docs pass.
 - Personality (committed): seven independent trait axes
   (belligerence, martial, ambition, seafaring, sociability, mercantilism, honor) plus `cohesion`,
   archetype-seeded generation and a derived temperament label; schema 2 migrates old projects.
@@ -261,8 +266,19 @@ usage is in `README.md`.
   10^n km that fits in 120 px; null, so hidden, without a usable scale), refreshed on zoom, timeline setup and window resize. Tests:
   `test_the_map_scale_is_display_only` and `test_a_bad_map_scale_is_refused` in `tests/test_layout.py`, and `scaleBar` in `tests/web/lib.test.mjs`. Not yet run through `check.sh` or a browser by me.
 
+- Wars with several fronts (`feature/war-fronts`, PR #21, merged): `SimParams.front_strain` (default 0.5; 0 = off). A people already at
+  war can be chosen as a war target (`engine._rival_peoples` via `_may_take_front`) and can open another front itself
+  (`_maybe_open_front`, called from `_act` while at war; no draw unless fronts are on and it holds fewer than `_MAX_FRONTS` = 3 wars; odds
+  divided by 1 + strain x fronts). `_strength` divides by 1 + strain x (open wars - 1). All exactly neutral when off; the reducer is
+  unchanged. An ally is not called into a war while it already holds `_MAX_FRONTS` wars (checked before the draw), but a principal that several allies fight can still end up with more than three. Storage schema 7 (`_migrate_6_to_7`) zeroes it for saved projects;
+  `NO_LORE_RULES` has `front_strain=0`; Settings label added (`SIM_LABELS`). `GOLDEN` re-pinned, `DECISIONS` unchanged. Two fixture tests
+  were retuned to other seeds/variants (`test_culture` `busy_run(8)`, `test_split_project` `variant=3`) because they depended on one
+  particular history. New `tests/test_sim_fronts.py`, plus a storage migration test. Balance as reported by the author (12 worlds x 1000
+  years, `front_strain` 0 -> 0.5, not re-run by me): 4 peoples wars/century 2.21 -> 2.15, extinct share 0.207 -> 0.176; 8 peoples 3.95 -> 4.34,
+  0.311 -> 0.313.
+
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1302 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1308 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (reported by the author on `feature/reread-map`, PR #17; the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
