@@ -224,6 +224,9 @@ details.fold > summary .count {
 
 /* map zoom */
 .zoom-controls { display: inline-flex; align-items: center; gap: .25rem; }
+.scale { display: inline-flex; align-items: center; gap: .35rem; color: var(--muted); font-size: .85rem; }
+.scale[hidden] { display: none; }
+.scale-bar { height: .45rem; border: 2px solid var(--muted); border-top: 0; box-sizing: border-box; }
 .zoom-controls output { min-width: 3rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .88rem; }
 .canvas-wrap.zoomed #map { margin: 0; }
 #map.panning { cursor: grabbing; }

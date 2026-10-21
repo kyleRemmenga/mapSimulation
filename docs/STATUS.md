@@ -1,9 +1,9 @@
 # Project status
 
-Last updated: 2026-10-21. PRs #1-#16 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+Last updated: 2026-10-21. PRs #1-#17 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
-`feature/reread-map` (PR #17, open, awaiting merge; all committed and pushed) adds re-reading a saved project's picture from Settings and suggesting a palette from a picture (below).
+`feature/reread-map` (PR #17, merged) added re-reading a saved project's picture from Settings and suggesting a palette from a picture (below). PRs #18 (richer generated terrain) and #19 (time slider follows the end year) are open on their own branches. Branch `feature/map-scale` (uncommitted) adds a map scale (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -255,9 +255,14 @@ usage is in `README.md`.
   (`main.js suggestButton`, `paletteEditor.apply`); it fills the rows, which stay editable, or toasts when nothing clear is found. Tests:
   `test_a_palette_is_suggested_from_a_pictures_colours` in `tests/test_api.py`, `test_suggest_palette_names_the_terrains_a_picture_uses`
   in `tests/test_mapgrid.py`, and the e2e smoke script.
+- Map scale (`feature/map-scale`, uncommitted): `ProjectConfig.km_per_cell` (float 0..10000, default 0 = no scale; display only: not a layout
+  input, so it neither redraws regions nor trips the history guard, and no schema bump since it is defaulted). UI: Settings -> **Kilometres per
+  cell**; `main.js showScale()` fills the `#scale` bar beside the zoom controls from `lib.js scaleBar(kmPerCell, pxPerCell)` (the longest 1/2/5 x
+  10^n km that fits in 120 px; null, so hidden, without a usable scale), refreshed on zoom, timeline setup and window resize. Tests:
+  `test_the_map_scale_is_display_only` and `test_a_bad_map_scale_is_refused` in `tests/test_layout.py`, and `scaleBar` in `tests/web/lib.test.mjs`. Not yet run through `check.sh` or a browser by me.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1300 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1302 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (reported by the author on `feature/reread-map`, PR #17; the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

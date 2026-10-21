@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -266,6 +266,7 @@ function configureTimeline() {
   slider.max = String(end);
   slider.value = String(S.time);
   updateTimeLabel();
+  showScale();
 }
 
 function updateTimeLabel() { $("#time-label").textContent = formatYear(S.time); }
@@ -572,6 +573,21 @@ function showZoom() {
   $("#zoom-fit").disabled = S.zoom <= 1;
   $("#zoom-in").disabled = S.zoom >= ZOOM_MAX;
   $("#map").classList.toggle("pannable", S.zoom > 1);
+  showScale();
+}
+
+/** The scale bar beside the zoom controls: a bar of a round distance at the size the map is shown now. */
+function showScale() {
+  const box = $("#scale");
+  const kmPerCell = S.summary?.config.km_per_cell ?? 0;
+  const width = S.terrain?.width ?? 0;
+  const shown = width ? $("#map").getBoundingClientRect().width / width : 0;
+  const bar = scaleBar(kmPerCell, shown);
+  box.hidden = !bar;
+  if (!bar) return;
+  box.querySelector(".scale-bar").style.width = `${Math.round(bar.px)}px`;
+  box.querySelector(".scale-label").textContent = bar.label;
+  box.title = `One cell is ${kmPerCell} km across`;
 }
 
 /**
@@ -895,6 +911,7 @@ function setupLayout() {
   syncTopbar();
   if (typeof ResizeObserver === "function") new ResizeObserver(syncTopbar).observe(topbar);
   window.addEventListener("resize", syncTopbar);
+  window.addEventListener("resize", debounce(showScale, 100)); // (a fitted map changes size with the window)
 
   const bar = $("#side-resizer");
   bar.setAttribute("aria-valuemin", String(SIDE_MIN_REM));
@@ -1770,6 +1787,7 @@ function renderSettings() {
         h("label", {}, "First year", num("start_year", c.start_year)),
         h("label", {}, "Last year", num("end_year", c.end_year)),
         h("label", {}, "Seed", num("seed", c.seed, { min: 0 })),
+        h("label", { title: "Shows a scale bar by the zoom controls; 0 for none. Display only." }, "Kilometres per cell", num("km_per_cell", c.km_per_cell ?? 0, { min: 0, step: "any" })),
         h("label", {}, "Region size (cells)", num("target_cells_per_region", c.target_cells_per_region, { min: 1 })),
       ),
       h("label", {}, "Region layout", h("select", { name: "layout_version" },
@@ -1882,6 +1900,7 @@ async function saveConfig(form) {
     ...c, name: String(form.get("name")).trim(), start_year: Number(form.get("start_year")),
     end_year: Number(form.get("end_year")), seed: Number(form.get("seed")),
     target_cells_per_region: Number(form.get("target_cells_per_region")),
+    km_per_cell: Number(form.get("km_per_cell") || 0),
     layout_version: Number(form.get("layout_version")), sim,
     max_dimension: Number(form.get("max_dimension")), palette: paletteFor(JSON.parse(S.settingsDraft?.values.palette ?? JSON.stringify(c.palette ?? {}))),
   };

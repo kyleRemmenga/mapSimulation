@@ -5,7 +5,7 @@ build an item just because it is listed. Mark one done by changing `[ ]` to `[x]
 Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
-- [ ] Real maps, next steps: rivers and roads drawn on the picture as water/land features; a map scale (km per cell) shown on the map.
+- [ ] Real maps, next steps: rivers and roads drawn on the picture as water/land features.
 
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
@@ -28,6 +28,7 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Done
 
+- [x] Real maps: a map scale. `ProjectConfig.km_per_cell` (display only, 0 = off, set in Settings) shows a scale bar by the zoom controls (`scaleBar` in `lib.js`).
 - [x] Real maps: "Suggest colours" guesses each terrain's colour from the colours covering most of the picture (`mapgrid.suggest_palette`, `POST /map-palette`, `GET /projects/{slug}/map-palette`), in the New project dialog and Settings.
 - [x] Real maps: re-read a project's stored picture with a new detail or palette from Settings ("How the picture is read"), behind the history guard; a new detail clears corrections and region names whose cells move.
 - [x] Real maps, first step: the New project dialog shows the chosen picture beside the terrain it will be read as (`POST /map-preview`), with a detail setting (`detail` = `max_dimension`, up to 1024) and an editable colour palette (`ProjectConfig.palette`, laid over the default; "Pick" a terrain and click the picture to sample its colour). The sea range and sea bridge of a new map follow its size (`model.scaled_sea`: a tenth and two fifths of the longest side) instead of 25 and 100 cells.

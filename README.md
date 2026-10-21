@@ -58,7 +58,8 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - Zoom from 1x to 8x with the scroll wheel (around the pointer), the **+**, **Fit** and **-** buttons, or, with the
   map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space
   and dragging. On a touch screen, pinch to zoom and drag with two fingers to pan. The zoom is remembered per
-  project. The **Layers** menu switches peoples, borders, places, place names (from 150% zoom) and the original
+  project. Set **Settings → Kilometres per cell** to show a scale bar beside the zoom controls (0 hides it; display
+  only). The **Layers** menu switches peoples, borders, places, place names (from 150% zoom) and the original
   map on and off, and **Colour by** People, Culture or Faith recolours the regions.
 
 **History and the world**

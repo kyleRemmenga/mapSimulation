@@ -23,6 +23,7 @@ import {
   placeMark,
   clampSideWidth,
   clampZoom,
+  scaleBar,
   savedZoom,
   pinchZoom,
   groupColor,
@@ -471,4 +472,15 @@ test("paletteFor keeps only the colours that differ from the defaults", () => {
 test("hexOf writes a pixel as a colour and clamps", () => {
   assert.equal(hexOf(0, 128, 128), "#008080");
   assert.equal(hexOf(300, -5, 15.6), "#ff0010");
+});
+
+test("scaleBar picks a round distance that fits and sizes the bar to it", () => {
+  const bar = scaleBar(5, 2); // 5 km a cell shown 2px wide: 120px would be 300 km
+  assert.equal(bar.km, 200);
+  assert.equal(bar.px, 80);
+  assert.equal(bar.label, "200 km");
+  assert.equal(scaleBar(1, 10).km, 10); // 12 km fits: 10
+  assert.equal(scaleBar(0.25, 100).label, "0.2 km"); // 0.3 km fits: 0.2
+  for (const bad of [0, -1, NaN, Infinity, undefined]) assert.equal(scaleBar(bad, 2), null);
+  assert.equal(scaleBar(5, 0), null);
 });

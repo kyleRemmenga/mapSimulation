@@ -422,6 +422,9 @@ class ProjectConfig:
     layout_version: Annotated[int, Field(ge=1, le=2)] = 1
     start_year: Year = 0.0
     end_year: Year = 1000.0
+    # How far one map cell is, in kilometres, for the scale bar under the map; 0 = no scale. Pure
+    # display: it feeds neither the layout nor the simulation.
+    km_per_cell: Annotated[float, Field(ge=0.0, le=10_000.0, allow_inf_nan=False)] = 0.0
     sim: SimParams = Field(default_factory=SimParams)
     region_names: Annotated[tuple[RegionName, ...], Field(max_length=MAX_REGION_NAMES)] = ()
     terrain_overrides: Annotated[

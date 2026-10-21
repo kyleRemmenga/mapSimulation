@@ -486,6 +486,19 @@ export function borderWord(barrier) {
   return "across mountains";
 }
 
+/**
+ * A scale bar for the map: the longest "nice" distance (1, 2 or 5 times a power of ten kilometres) whose bar fits
+ * in `maxPx` pixels, given `kmPerCell` and the pixels one cell is shown at. Null when there is no usable scale.
+ */
+export function scaleBar(kmPerCell, pxPerCell, maxPx = 120) {
+  if (!(kmPerCell > 0) || !(pxPerCell > 0) || !Number.isFinite(kmPerCell) || !Number.isFinite(pxPerCell)) return null;
+  const fits = (maxPx / pxPerCell) * kmPerCell;
+  if (!(fits > 0) || !Number.isFinite(fits)) return null;
+  const power = Math.pow(10, Math.floor(Math.log10(fits)));
+  const km = [5, 2, 1].map((m) => m * power).find((v) => v <= fits) ?? power;
+  return { km, px: (km / kmPerCell) * pxPerCell, label: `${Number(km.toPrecision(3))} km` };
+}
+
 /** `zoom` kept within [`ZOOM_MIN`, `ZOOM_MAX`]; anything that is not a finite number gives the minimum. */
 export function clampZoom(zoom) {
   const value = Number(zoom);
