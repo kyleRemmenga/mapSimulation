@@ -418,8 +418,9 @@ class ProjectConfig:
     max_dimension: Annotated[int, Field(ge=1, le=MAX_DIMENSION_LIMIT)] = DEFAULT_MAX_DIMENSION
     target_cells_per_region: Annotated[int, Field(ge=1, le=10**6)] = DEFAULT_TARGET_CELLS
     # How regions are drawn: 1 "classic" (every project made before layouts existed keeps it) or
-    # 2 "natural" (borders follow ridges and rivers). Changing it redraws the regions.
-    layout_version: Annotated[int, Field(ge=1, le=2)] = 1
+    # 2 "natural" (borders follow ridges and rivers) or 3 (the same, but only real rivers join the
+    # regions on their two banks). Changing it redraws the regions.
+    layout_version: Annotated[int, Field(ge=1, le=3)] = 1
     start_year: Year = 0.0
     end_year: Year = 1000.0
     sim: SimParams = Field(default_factory=SimParams)

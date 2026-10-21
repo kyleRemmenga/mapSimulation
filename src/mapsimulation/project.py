@@ -220,7 +220,14 @@ class Project:
             return candidate
         if status == "unverified" and not inputs_changed:
             return candidate  # no new damage; still unverifiable
-        if self.layout is not None and candidate.region_map().fingerprint() == self.layout:
+        # (a changed layout version is never waved through: layouts 2 and 3 share their labels, and
+        # so their fingerprint, yet differ in which regions touch)
+        same_version = candidate.config.layout_version == self.config.layout_version
+        if (
+            same_version
+            and self.layout is not None
+            and candidate.region_map().fingerprint() == self.layout
+        ):
             return candidate  # unchanged by this edit, or restored to the recorded layout
         if not discard_history:
             msg = (

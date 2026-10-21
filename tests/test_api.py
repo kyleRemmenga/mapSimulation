@@ -989,12 +989,12 @@ def test_a_place_shows_in_its_regions_history(client: TestClient) -> None:
     assert found["payload"]["place"]["name"]
 
 
-def test_new_projects_use_the_natural_layout_and_regions_report_barriers(
+def test_new_projects_use_the_newest_layout_and_regions_report_barriers(
     client: TestClient,
 ) -> None:
     make(client)
     config = client.get("/api/projects/aldoria").json()["config"]
-    assert config["layout_version"] == 2
+    assert config["layout_version"] == 3
     regions = client.get("/api/projects/aldoria/regions").json()["regions"]
     for region in regions:
         assert set(region["barriers"]) == {str(n) for n in region["neighbors"]}

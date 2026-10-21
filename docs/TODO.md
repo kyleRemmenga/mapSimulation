@@ -21,12 +21,11 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Inbox
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
-- [ ] Review follow-up: `_river_crossings` also joins bays and lake slivers (changes histories: re-pin `GOLDEN` and
-      run the balance check).
 - [ ] Map generation: more interesting terrain within a template (inland seas and lakes, coastlines with bays and peninsulas, rivers that reach the sea).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Review follow-up: `_river_crossings` joined bays and lake slivers. Shipped as a new region layout (3, `LAYOUT_RIVERS`: only a thin line of water of at least 6 cells is a river) rather than a history change, so layouts 1 and 2 and `GOLDEN` are untouched.
 
 - [x] Real maps: "Suggest colours" guesses each terrain's colour from the colours covering most of the picture (`mapgrid.suggest_palette`, `POST /map-palette`, `GET /projects/{slug}/map-palette`), in the New project dialog and Settings.
 - [x] Real maps: re-read a project's stored picture with a new detail or palette from Settings ("How the picture is read"), behind the history guard; a new detail clears corrections and region names whose cells move.

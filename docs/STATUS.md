@@ -3,7 +3,7 @@
 Last updated: 2026-10-21. PRs #1-#16 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
-`feature/reread-map` (PR #17, open, awaiting merge; all committed and pushed) adds re-reading a saved project's picture from Settings and suggesting a palette from a picture (below).
+`feature/reread-map` (PR #17) is merged (re-reading a saved project's picture from Settings, suggested palette; below). Branch `feature/layout-3` (uncommitted, no PR yet) adds region layout 3 (rivers only; Geography phase 1 below). `uv run pytest --collect-only` collects 1305 tests; `check.sh` was not run by the docs update.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -110,11 +110,14 @@ usage is in `README.md`.
   `panStep`, `clampSideWidth`, `tabAfterKey`) are unit tested. Also new: `docs/TODO.md` and `.claude/commands/todo.md`.
 - Geography, phase 1 (branch `feature/geography`, committed): `RegionMap.barriers` (derived border strength per
   neighbouring pair, 0 open .. 1 a wall, from the terrain either side via `regions.BARRIER`; not in the fingerprint).
-  `ProjectConfig.layout_version`: 1 classic (default, what every saved project keeps) or 2 natural (watershed growth so
+  `ProjectConfig.layout_version`: 1 classic (default, what every saved project keeps), 2 natural (also joins across bays; watershed growth so
   borders settle on ridges and river banks, seeds on passable land, regions across a single-cell river become
   neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects and sets `land_value`, `barrier_effect` and `isolation_effect` to 0 in their
-`sim` params, so re-simulating an old project keeps the rules it was made under); `POST /projects` sets 2
-  for new ones; layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
+`sim` params, so re-simulating an old project keeps the rules it was made under); `POST /projects` sets 3
+  for new ones (layout 3, branch `feature/layout-3`, uncommitted when written: draws regions exactly like 2, same labels and
+  fingerprint, but only joins regions across a real river, a thin line of water (not covered by an all-water 3x3 block)
+  of at least `MIN_RIVER_CELLS` = 6 cells, so inlets, pools and bay mouths no longer count; layouts 1 and 2 are unchanged
+  and `GOLDEN` is untouched; no schema bump, `layout_version` now allows 1..3; the Settings select has a third option); layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
   (neighbour id string -> strength). UI: Settings "Region layout" select, Region panel lists borders with a word from
   `lib.js borderWord`. Phase 3 (below) makes the rules read barriers; phase 4 adds isolation splits.
 - Geography, phase 2 (branch `feature/geography`, committed): land value. `state.region_value(region, land_value)` =

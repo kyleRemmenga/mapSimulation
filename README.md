@@ -47,9 +47,11 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - Upload a map or generate one; **Settings → Add features** stamps mountain ranges, lakes, rivers, forests,
   deserts or islands where you want them. Features are previewed, can be undone, and are saved as ordinary
   terrain corrections.
-- New projects draw their regions so borders follow ridges and rivers; **Settings → Region layout** switches
-  between that and the classic even blobs (changing it redraws the regions and discards history). Projects made
-  earlier keep the classic layout.
+- New projects draw their regions so borders follow ridges and rivers, and regions are neighbours across a river
+  only where it is a real one (a thin line of water at least 6 cells long; not an inlet, pool or bay mouth).
+  **Settings → Region layout** switches between that, the older "follows ridges and rivers (also joins across
+  bays)" layout and the classic even blobs (changing it redraws the regions and discards history). Projects made
+  earlier keep the layout they had.
 - **Settings → How the picture is read** re-reads the stored picture with another detail (cells across the longest
   side) or colours, showing the picture beside the terrain it would give (`Pick` a terrain, then click the picture).
   Saving redraws the terrain and regions and discards history; a new detail also clears hand-painted terrain and
