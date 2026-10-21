@@ -1,8 +1,8 @@
 # Project status
 
-Last updated: 2026-10-20. PRs #1-#14 are merged into `main` (#14 was `feature/seeds-and-more`: map dimming, timelines, export,
-epithets, sea gaps and bridges, crisp markers, plot armor, README). PR #15 (`feature/seeds-and-more` again: sharper terrain, the
-hover fix) is open; the DM's hand (below) is uncommitted work on that branch.
+Last updated: 2026-10-21. PRs #1-#15 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
+`feature/small-todos` (PR #16, open) adds an `extinction` order to the hand and the first step of real-map uploads (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -217,9 +217,9 @@ usage is in `README.md`.
     the toolbar and moves the map under the cursor; the e2e hovers at a narrow width and checks the toolbar height.
   - README rewritten (Install, Run, Your first world, feature groups). `docs/TODO.md` gained map-realism, AI-summary and
     history-Q&A ideas.
-  - The DM's hand (uncommitted): `hand.order_event(project, id, order, time, ...)` turns an order (`disaster`, `war`, `alliance`,
-    `break_alliance`, `open_trade`, `close_trade`) into an ordinary unpinned `Event` using the world replayed up to that time (`hand.world_at`);
-    pair orders need two different living peoples (aggressor first), a disaster needs a region, a kind from `DISASTER_TYPES` and severity 0..1.
+  - The DM's hand (merged in #15; an `extinction` order was added after): `hand.order_event(project, id, order, time, ...)` turns an order (`disaster`, `war`, `alliance`,
+    `break_alliance`, `open_trade`, `close_trade`, `extinction`) into an ordinary unpinned `Event` using the world replayed up to that time (`hand.world_at`);
+    an extinction takes one living people; pair orders need two different living peoples (aggressor first), a disaster needs a region, a kind from `DISASTER_TYPES` and severity 0..1.
     Disasters use `engine.plan_disaster` (returns a `DisasterPlan`) with the same reach, ruin threshold and loss formula as a natural one but no
     dice: losses are the mean of the natural range, a meteor ruins its nearest 60%, a plague hits only the owner of the epicentre, favour shelters.
     The blast-zone search became the module function `engine.blast_zone` (the engine method calls it). `POST /api/projects/{slug}/hand`
@@ -227,9 +227,18 @@ usage is in `README.md`.
     is regenerated. UI: History tab, fold **The DM's hand** (`main.js handForm`): what happens, year, kind and severity with the region selected on the map
     as epicentre, or two peoples; asks for consent first. Tests: `tests/test_hand.py` (9 test functions), `test_the_dms_hand_orders_a_disaster_and_a_war`
     in `tests/test_api.py`, and an e2e step; I collected the tests but did not run them.
+- Real maps, first step (PR #16, uncommitted work; I read the code and collected the tests but did not run them): `ProjectConfig.palette`
+  (terrain name -> `#rrggbb`, validated; terrains left out keep the default) read through `mapgrid.detection_palette` in
+  `Project._build_terrain_grid`, and part of the layout inputs in `_layout_inputs_differ`; no storage migration (defaults to empty).
+  `POST /api/projects` takes `detail` (sets `max_dimension`) and `palette` (JSON text) for an uploaded image; `POST /api/map-preview`
+  returns the terrain a picture would be read as and saves nothing (upload-sized body limit). `model.scaled_sea` sets a new project's
+  `sea_range` (a tenth of the longest side, at least 3) and `sea_bridge` (two fifths, at least 10) for every new map, uploaded or generated. UI: the
+  New project dialog shows, once a file is chosen, a detail field, a colour row per terrain with **Pick** (eyedropper on the picture), the
+  picture and the detected terrain (`main.js setupUploadTools`; `lib.js DETECT_COLORS`, `paletteFor`, `hexOf`). Tests: four in
+  `tests/test_api.py`, plus `test_mapgrid.py`, `test_model.py`, `tests/web/lib.test.mjs` and the e2e smoke script (not run).
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1267 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1293 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (the geography branch, phases 1-4; not re-run for later branches by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

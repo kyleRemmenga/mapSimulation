@@ -165,3 +165,15 @@ def test_a_war_between_the_same_people_is_refused() -> None:
     a = world().peoples[0].id
     with pytest.raises(ProjectError):
         order(world(), "war", actors=(a, a))
+
+
+def test_an_extinction_order_ends_the_people() -> None:
+    p = world()
+    victim = p.peoples[0].id
+    event = order(p, "extinction", actors=(victim,))
+    assert event.kind is K.EXTINCTION
+    after = insert_event(p, event).project
+    _, state = world_at(after, 301.0)
+    assert not state.is_alive(victim)
+    with pytest.raises(ProjectError):
+        order(p, "extinction", actors=(victim, p.peoples[1].id))

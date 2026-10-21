@@ -109,6 +109,31 @@ export const TERRAIN_COLORS = {
   snow: "#eef3f7",
 };
 
+/** The colours a picture is read by unless the DM changes them (the server's default palette). */
+export const DETECT_COLORS = {
+  water: "#346eaa",
+  plains: "#82b45a",
+  forest: "#286437",
+  mountain: "#786e64",
+  desert: "#e1c882",
+  snow: "#f0f5fa",
+};
+
+/** Only the colours that differ from the defaults, as the server's palette object (empty when untouched). */
+export function paletteFor(colors) {
+  const palette = {};
+  for (const [terrain, fallback] of Object.entries(DETECT_COLORS)) {
+    const chosen = String(colors?.[terrain] ?? fallback).toLowerCase();
+    if (/^#[0-9a-f]{6}$/.test(chosen) && chosen !== fallback) palette[terrain] = chosen;
+  }
+  return palette;
+}
+
+/** "#rrggbb" for a pixel's red, green and blue (0..255, clamped). */
+export function hexOf(r, g, b) {
+  return `#${[r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** Groups of event kinds the History panel filters by (an empty selection means everything). */
 export const EVENT_CATEGORIES = [
   { id: "expansion", label: "Expansion", kinds: ["founding", "expansion"] },

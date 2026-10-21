@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  DETECT_COLORS,
   EVENT_CATEGORIES,
   MAX_CORRECTIONS,
   TRAIT_KEYS,
@@ -9,6 +10,8 @@ import {
   borderMasks,
   borderWord,
   correctionCount,
+  hexOf,
+  paletteFor,
   cellAt,
   debounce,
   decodeRle,
@@ -454,4 +457,18 @@ test("borderWord describes a barrier strength and tolerates junk", () => {
   assert.equal(borderWord(0.7), "over hills");
   assert.equal(borderWord(1), "across mountains");
   for (const junk of [undefined, null, NaN, "x", -1]) assert.equal(borderWord(junk), "open");
+});
+
+test("paletteFor keeps only the colours that differ from the defaults", () => {
+  assert.deepEqual(paletteFor({}), {});
+  assert.deepEqual(paletteFor(DETECT_COLORS), {});
+  assert.deepEqual(paletteFor({ ...DETECT_COLORS, water: "#008080" }), { water: "#008080" });
+  assert.deepEqual(paletteFor({ water: "#008080".toUpperCase() }), { water: "#008080" });
+  assert.deepEqual(paletteFor({ water: "teal", plains: 5 }), {}, "junk is ignored");
+  assert.deepEqual(paletteFor(null), {});
+});
+
+test("hexOf writes a pixel as a colour and clamps", () => {
+  assert.equal(hexOf(0, 128, 128), "#008080");
+  assert.equal(hexOf(300, -5, 15.6), "#ff0010");
 });

@@ -88,6 +88,7 @@ from mapsimulation.model import (
     ProjectConfig,
     RegionName,
     TerrainOverride,
+    scaled_sea,
 )
 from mapsimulation.project import EventNotFoundError, Project, ProjectError, short_error
 from mapsimulation.regions import LAYOUT_NATURAL
@@ -217,6 +218,21 @@ def parse[T](kind: type[T], data: object) -> T:
         return TypeAdapter(kind).validate_json(json.dumps(data))
     except (ValidationError, ValueError, TypeError) as exc:
         raise ProjectError(short_error(exc)) from exc
+
+
+def parse_palette(text: str) -> dict[str, Any]:
+    """A form field holding a JSON object of ``terrain: "#rrggbb"`` (empty: the default palette)."""
+    if not text.strip():
+        return {}
+    try:
+        value = json.loads(text)
+    except ValueError as exc:
+        msg = "palette must be a JSON object"
+        raise ProjectError(msg) from exc
+    if not isinstance(value, dict):
+        msg = "palette must be a JSON object"
+        raise ProjectError(msg)
+    return {str(k): str(v).lower() for k, v in value.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
 
 
 def dump(value: object, kind: type[Any]) -> Any:
@@ -378,7 +394,7 @@ class SafetyMiddleware:
             if length is not None and chunked:
                 await refuse(400, "ambiguous request framing")
                 return
-            upload = scope["method"] == "POST" and path == "/api/projects"
+            upload = scope["method"] == "POST" and path in {"/api/projects", "/api/map-preview"}
             limit = MAX_UPLOAD_BODY if upload else MAX_JSON_BODY
             if length is not None and (not length.isdigit() or int(length) > limit):
                 await refuse(413, "request body too large")
@@ -537,6 +553,8 @@ def create_app(
         map_seed: Annotated[Seed | None, Form()] = None,
         seed: Annotated[Seed, Form()] = 0,
         target_cells_per_region: Annotated[int, Form()] = 64,
+        detail: Annotated[int | None, Form()] = None,
+        palette: Annotated[str, Form(max_length=1000)] = "",
     ) -> dict[str, Any]:
         if (map is None) == (template is None):
             msg = "give either a map image or a template, not both and not neither"
@@ -549,6 +567,10 @@ def create_app(
             "seed": seed,
             "target_cells_per_region": target_cells_per_region,
         }
+        if map is not None:  # (how finely to read the picture, and the colours to read it by)
+            if detail is not None:
+                fields["max_dimension"] = detail
+            fields["palette"] = parse_palette(palette)
         config = parse(ProjectConfig, fields)  # (validates the seed etc. before any real work)
         config = replace(
             config, layout_version=LAYOUT_NATURAL
@@ -571,11 +593,32 @@ def create_app(
             raise AssertionError  # unreachable: exactly one source was checked above
         project = Project(config=config, map_bytes=data)
         with store.heavy():
-            project.terrain_grid()  # decodes and validates the image (ProjectError -> 400)
+            grid = project.terrain_grid()  # decodes and validates the image (ProjectError -> 400)
+            project = replace(
+                project,
+                config=replace(config, sim=scaled_sea(config.sim, max(grid.width, grid.height))),
+            )
             project.region_map()
         with store.lock(slug):
             store.create(slug, project)
         return summary(slug, project)
+
+    @router.post("/map-preview")
+    def preview_map(
+        map: Annotated[UploadFile, File()],
+        detail: Annotated[int, Form()] = DEFAULT_MAX_DIMENSION,
+        palette: Annotated[str, Form(max_length=1000)] = "",
+    ) -> dict[str, Any]:
+        """The terrain a picture would be read as with this detail and palette; nothing is saved."""
+        data = map.file.read(MAX_MAP_BYTES + 1)
+        if len(data) > MAX_MAP_BYTES:
+            return reply(413, "map image is too large")  # type: ignore[return-value]
+        config = parse(
+            ProjectConfig,
+            {"name": "preview", "max_dimension": detail, "palette": parse_palette(palette)},
+        )
+        with store.heavy():
+            return terrain_payload(Project(config=config, map_bytes=data).terrain_grid())
 
     @router.get("/projects/{slug}")
     def get_project(slug: Slug) -> dict[str, Any]:

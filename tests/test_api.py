@@ -1215,3 +1215,66 @@ def test_markdown_to_html_escapes_everything_a_name_can_carry() -> None:
     assert "<h2><strong>bold</strong> heading</h2>" in page
     assert "<title>&lt;title&gt;x&lt;/title&gt;</title>" in page
     assert page.count("<ul>") == page.count("</ul>") == 1
+
+
+def _picture(width: int = 40, height: int = 30) -> bytes:
+    """A picture in non-default colours: a teal sea with a rust-coloured island."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    img = Image.new("RGB", (width, height), (0, 128, 128))
+    for x in range(8, width - 8):
+        for y in range(6, height - 6):
+            img.putpixel((x, y), (160, 82, 45))
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_a_picture_is_read_by_the_palette_the_dm_gives(client: TestClient) -> None:
+    files = {"map": ("m.png", _picture(), "image/png")}
+    palette = '{"water": "#008080", "plains": "#a0522d"}'
+    shown = client.post("/api/map-preview", data={"palette": palette}, files=files)
+    assert shown.status_code == 200, shown.text
+    rows = shown.json()["rows"]
+    legend = {name: ch for ch, name in shown.json()["legend"].items()}
+    assert set("".join(rows)) == {legend["water"], legend["plains"]}
+    guess = client.post("/api/map-preview", files=files).json()["rows"]
+    assert guess != rows  # (the default palette reads these colours as something else)
+    made = client.post(
+        "/api/projects",
+        data={"slug": "teal", "name": "Teal", "palette": palette},
+        files=files,
+    )
+    assert made.status_code == 201, made.text
+    terrain = client.get("/api/projects/teal/terrain").json()
+    assert terrain["rows"] == rows
+    assert made.json()["config"]["palette"] == {"water": "#008080", "plains": "#a0522d"}
+
+
+def test_detail_sets_how_finely_a_picture_is_read(client: TestClient) -> None:
+    files = {"map": ("m.png", _picture(80, 60), "image/png")}
+    coarse = client.post("/api/map-preview", data={"detail": "20"}, files=files).json()
+    assert max(coarse["width"], coarse["height"]) == 20
+    made = client.post(
+        "/api/projects", data={"slug": "coarse", "name": "C", "detail": "40"}, files=files
+    )
+    assert made.status_code == 201, made.text
+    assert client.get("/api/projects/coarse/terrain").json()["width"] == 40
+
+
+def test_bad_palettes_are_refused(client: TestClient) -> None:
+    files = {"map": ("m.png", _picture(), "image/png")}
+    for palette in ("nope", "[1]", '{"lava": "#ff0000"}', '{"water": "blue"}', '{"water": 5}'):
+        response = client.post("/api/map-preview", data={"palette": palette}, files=files)
+        assert response.status_code == 400, palette
+
+
+def test_the_sea_range_follows_the_size_of_a_new_map(client: TestClient) -> None:
+    files = {"map": ("m.png", _picture(80, 60), "image/png")}
+    small = client.post("/api/projects", data={"slug": "small", "name": "S"}, files=files)
+    assert small.status_code == 201
+    sim = small.json()["config"]["sim"]
+    assert sim["sea_range"] == 8.0
+    assert sim["sea_bridge"] == 32.0

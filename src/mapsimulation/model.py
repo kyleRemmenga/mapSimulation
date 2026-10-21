@@ -14,6 +14,7 @@ import json
 import math
 import unicodedata
 from collections.abc import Iterable
+from dataclasses import replace
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 
@@ -392,6 +393,24 @@ class RegionName:
     name: Name
 
 
+def scaled_sea(sim: SimParams, longest_side: int) -> SimParams:
+    """``sim`` with the sea range and sea bridge set for a map ``longest_side`` cells across.
+
+    Both are absolute cells, so the 256-cell defaults (25 and 100) would leave a small map one
+    landmass and a large one cut into groups no boat reaches; a tenth and two fifths of the
+    longest side keep the same reach across the same share of the map.
+    """
+    return replace(
+        sim,
+        sea_range=float(max(3, round(longest_side * 0.1))),
+        sea_bridge=float(max(10, round(longest_side * 0.4))),
+    )
+
+
+HexColor = Annotated[str, Field(pattern=r"^#[0-9a-f]{6}$")]
+TERRAIN_NAMES = tuple(t.name.lower() for t in Terrain)
+
+
 @dataclass(frozen=True, config=_STRICT_SHAPE)
 class ProjectConfig:
     name: Name
@@ -408,6 +427,19 @@ class ProjectConfig:
     terrain_overrides: Annotated[
         tuple[TerrainOverride, ...], Field(max_length=MAX_TERRAIN_OVERRIDES)
     ] = ()
+    # The colours an uploaded picture's pixels are matched to, by terrain name ("water": "#346eaa");
+    # terrains left out keep the default palette. Changing it redetects the terrain.
+    palette: Annotated[dict[str, HexColor], Field(max_length=len(TERRAIN_NAMES))] = Field(
+        default_factory=dict[str, HexColor]
+    )
+
+    @model_validator(mode="after")
+    def _palette_names(self) -> Self:
+        unknown = set(self.palette) - set(TERRAIN_NAMES)
+        if unknown:
+            msg = f"palette terrains must be among {list(TERRAIN_NAMES)}"
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _years_ordered(self) -> Self:

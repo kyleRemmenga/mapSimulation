@@ -1,8 +1,8 @@
 // mapSimulation front end: no build step, no dependencies. All user-supplied text is inserted
 // with textContent (never innerHTML).
 import {
-  EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM,
+  DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -1328,6 +1328,7 @@ const HAND_ORDERS = [
   ["break_alliance", "An alliance is broken"],
   ["open_trade", "A trade route opens"],
   ["close_trade", "A trade route closes"],
+  ["extinction", "A people dies out"],
 ];
 const DISASTERS = ["flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor"];
 
@@ -1351,10 +1352,12 @@ function handForm() {
       ? `Epicentre: ${S.regions.regions[S.selected].name} (the region selected on the map).`
       : "Select a region on the map to be its epicentre."));
   const pairBox = h("div", {}, pick("first", "First people (the aggressor in a war)"), pick("second", "Second people"));
+  const second = pairBox.lastElementChild;
   const show = () => {
     const disaster = order.value === "disaster";
     disasterBox.hidden = !disaster;
     pairBox.hidden = disaster;
+    second.hidden = order.value === "extinction"; // (one people only)
   };
   order.addEventListener("change", show);
   show();
@@ -1368,9 +1371,10 @@ function handForm() {
         if (S.selected === null || S.selected === undefined) { toast("Select a region on the map first.", "error"); return; }
         Object.assign(json, { region: S.selected, disaster: form.get("disaster"), severity: Number(form.get("severity")) });
       } else {
-        const [first, second] = [form.get("first"), form.get("second")];
-        if (!first || !second || first === second) { toast("Choose two different living peoples.", "error"); return; }
-        Object.assign(json, { actors: [first, second] });
+        const [first, other] = [form.get("first"), form.get("second")];
+        const one = form.get("order") === "extinction";
+        if (!first || (!one && (!other || first === other))) { toast(one ? "Choose a living people." : "Choose two different living peoples.", "error"); return; }
+        Object.assign(json, { actors: one ? [first] : [first, other] });
       }
       if (!(await ask(`Make this happen in ${formatYear(json.time)} and re-simulate everything after it? Your pinned events stay.`, "Do it"))) return;
       await mutate("/hand", { method: "POST", json }, "It happens. The future was re-simulated from there.");
@@ -1936,6 +1940,102 @@ async function applyTerrain() {
   });
 }
 
+/** Draws a terrain payload (rows of legend characters) onto `canvas`, one pixel per cell. */
+function paintTerrain(canvas, terrain) {
+  canvas.width = terrain.width;
+  canvas.height = terrain.height;
+  const image = new ImageData(terrain.width, terrain.height);
+  const colors = Object.fromEntries(Object.entries(terrain.legend).map(([c, t]) => [c, hexToRgb(TERRAIN_COLORS[t])]));
+  terrain.rows.forEach((row, y) => {
+    for (let x = 0; x < terrain.width; x++) {
+      const [r, g, b] = colors[row[x]];
+      image.data.set([r, g, b, 255], (y * terrain.width + x) * 4);
+    }
+  });
+  canvas.getContext("2d").putImageData(image, 0, 0);
+}
+
+/**
+ * The upload half of the New project dialog: shows the picture and how it will be read, with the detail
+ * and the colours the DM can change (press Pick, then click the picture). Returns what the form submits.
+ */
+function setupUploadTools(newForm) {
+  const colors = { ...DETECT_COLORS };
+  let picking = null;
+  let token = 0;
+  const pickCanvas = $("#pick-canvas");
+  const rows = $("#palette-rows");
+  const preview = debounce(async () => {
+    const file = newForm.elements.map.files[0];
+    if (!file) return;
+    const detail = Number(newForm.elements.detail.value || 256);
+    if (!Number.isInteger(detail) || detail < 16 || detail > 1024) return; // (typing; wait for a usable number)
+    const mine = ++token;
+    const form = new FormData();
+    form.set("map", file);
+    form.set("detail", String(detail));
+    form.set("palette", JSON.stringify(paletteFor(colors)));
+    await guard(async () => {
+      const terrain = await api("/map-preview", { method: "POST", form });
+      if (mine === token && $("#new-dialog").open) paintTerrain($("#up-canvas"), terrain);
+    });
+  }, 250);
+  const inputs = {};
+  const buttons = {};
+  for (const terrain of Object.keys(DETECT_COLORS)) {
+    inputs[terrain] = h("input", {
+      type: "color", value: colors[terrain], "aria-label": `${terrain} colour`,
+      oninput: (e) => { colors[terrain] = e.target.value; preview(); },
+    });
+    buttons[terrain] = h("button", {
+      type: "button", className: "small",
+      onclick: () => {
+        picking = picking === terrain ? null : terrain;
+        for (const [name, b] of Object.entries(buttons)) b.setAttribute("aria-pressed", String(name === picking));
+        pickCanvas.classList.toggle("picking", picking !== null);
+      },
+    }, "Pick");
+    buttons[terrain].setAttribute("aria-pressed", "false");
+    rows.append(h("div", { className: "palette-row" }, h("span", { className: "name" }, terrain), inputs[terrain], buttons[terrain]));
+  }
+  pickCanvas.addEventListener("click", (event) => {
+    if (!picking) return;
+    const box = pickCanvas.getBoundingClientRect();
+    const x = Math.min(pickCanvas.width - 1, Math.floor(((event.clientX - box.left) / box.width) * pickCanvas.width));
+    const y = Math.min(pickCanvas.height - 1, Math.floor(((event.clientY - box.top) / box.height) * pickCanvas.height));
+    const [r, g, b] = pickCanvas.getContext("2d").getImageData(x, y, 1, 1).data;
+    colors[picking] = hexOf(r, g, b);
+    inputs[picking].value = colors[picking];
+    buttons[picking].click(); // done picking this one
+    preview();
+  });
+  newForm.elements.detail.addEventListener("input", preview);
+  newForm.elements.map.addEventListener("change", async () => {
+    const file = newForm.elements.map.files[0];
+    $("#upload-tools").hidden = !file;
+    if (!file) return;
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 480 / Math.max(bitmap.width, bitmap.height));
+      pickCanvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      pickCanvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      pickCanvas.getContext("2d", { willReadFrequently: true }).drawImage(bitmap, 0, 0, pickCanvas.width, pickCanvas.height);
+    } catch { /* the browser could not draw it; the server's reading below still shows */ }
+    preview();
+  });
+  return {
+    reset() {
+      Object.assign(colors, DETECT_COLORS);
+      for (const [terrain, input] of Object.entries(inputs)) input.value = colors[terrain];
+      picking = null;
+      for (const b of Object.values(buttons)) b.setAttribute("aria-pressed", "false");
+      pickCanvas.classList.remove("picking");
+      $("#upload-tools").hidden = true;
+    },
+    fields: () => ({ detail: String(newForm.elements.detail.value || 256), palette: JSON.stringify(paletteFor(colors)) }),
+  };
+}
+
 // ---- projects ------------------------------------------------------------------------------------------------------------------
 
 function setupProjectControls() {
@@ -1947,6 +2047,7 @@ function setupProjectControls() {
     $("#source-generate").hidden = !generating();
     newForm.elements.map.required = !generating();
   };
+  const upload = setupUploadTools(newForm);
   let previewToken = 0;
   const previewMap = async () => {
     const token = ++previewToken;
@@ -1960,17 +2061,7 @@ function setupProjectControls() {
       const terrain = await api("/map-templates/preview", { method: "POST", json: body });
       if (token !== previewToken || !$("#new-dialog").open) return; // a newer preview, or the dialog closed
       const canvas = $("#gen-canvas");
-      canvas.width = terrain.width;
-      canvas.height = terrain.height;
-      const image = new ImageData(terrain.width, terrain.height);
-      const colors = Object.fromEntries(Object.entries(terrain.legend).map(([c, t]) => [c, hexToRgb(TERRAIN_COLORS[t])]));
-      terrain.rows.forEach((row, y) => {
-        for (let x = 0; x < terrain.width; x++) {
-          const [r, g, b] = colors[row[x]];
-          image.data.set([r, g, b, 255], (y * terrain.width + x) * 4);
-        }
-      });
-      canvas.getContext("2d").putImageData(image, 0, 0);
+      paintTerrain(canvas, terrain);
       canvas.hidden = false;
     });
   };
@@ -1980,7 +2071,7 @@ function setupProjectControls() {
     newForm.elements.map_seed.value = String(Math.floor(Math.random() * 1_000_000));
     previewMap();
   });
-  const open = () => { newForm.reset(); $("#gen-canvas").hidden = true; syncSource(); $("#new-dialog").showModal(); };
+  const open = () => { newForm.reset(); $("#gen-canvas").hidden = true; upload.reset(); syncSource(); $("#new-dialog").showModal(); };
   $("#new-project").addEventListener("click", open);
   $("#welcome-new").addEventListener("click", open);
   $("#new-form").addEventListener("submit", async (event) => {
@@ -2003,6 +2094,7 @@ function setupProjectControls() {
       if (String(data.get("map_seed")).trim()) form.set("map_seed", String(data.get("map_seed")).trim());
     } else {
       form.set("map", data.get("map"));
+      for (const [key, value] of Object.entries(upload.fields())) form.set(key, value);
     }
     $("#new-dialog").close();
     await guard(async () => {

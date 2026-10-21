@@ -105,6 +105,18 @@ class TerrainGrid:
         return isinstance(other, TerrainGrid) and np.array_equal(self.cells, other.cells)
 
 
+def detection_palette(custom: Mapping[str, str]) -> dict[Terrain, tuple[int, int, int]]:
+    """The default palette with a project's ``"water": "#rrggbb"`` entries laid over it."""
+    palette = dict(DEFAULT_PALETTE)
+    for name, hex_color in custom.items():
+        palette[Terrain[name.upper()]] = (
+            int(hex_color[1:3], 16),
+            int(hex_color[3:5], 16),
+            int(hex_color[5:7], 16),
+        )
+    return palette
+
+
 def _validate_palette(palette: Mapping[Terrain, tuple[int, int, int]]) -> None:
     if not palette:
         msg = "palette must not be empty"

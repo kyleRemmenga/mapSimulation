@@ -33,6 +33,17 @@ assert.equal(await page.isVisible("#workspace"), false, "with no projects only t
 await page.click("#welcome-new");
 await page.fill('#new-form input[name="name"]', "Test World");
 await page.setInputFiles('#new-form input[name="map"]', `${dir}/map.png`);
+// choosing a picture shows how it will be read, and the detail changes that
+await page.waitForSelector("#upload-tools:not([hidden])");
+await page.waitForFunction(() => document.querySelector("#up-canvas").width > 1);
+assert.equal(await page.evaluate(() => document.querySelector("#pick-canvas").width), 80, "the picture is shown");
+await page.fill('#new-form input[name="detail"]', "40");
+await page.waitForFunction(() => document.querySelector("#up-canvas").width === 40);
+// picking a colour: choose Pick for water, click the picture's sea (its corner)
+await page.click('#palette-rows .palette-row:has-text("water") button');
+await page.click("#pick-canvas", { position: { x: 1, y: 1 } });
+assert.equal(await page.inputValue('#palette-rows input[aria-label="water colour"]'), "#346eaa", "the picked colour is the picture's sea");
+await page.fill('#new-form input[name="detail"]', "256");
 await page.fill('#new-form input[name="target"]', "40");
 await page.click('#new-form button[type="submit"]');
 await page.waitForSelector("#workspace:not([hidden])");
@@ -252,6 +263,10 @@ await page.click('#panel-log button:has-text("Make it so")');
 await page.waitForSelector("#confirm-dialog[open]");
 await page.click("#confirm-ok");
 await page.waitForSelector(".toast:has-text('It happens')");
+// a people can be ordered out of history too (one picker only)
+await page.click("#tab-log");
+await page.selectOption('#panel-log select[name="order"]', "extinction");
+assert.equal(await page.isVisible('#panel-log select[name="second"]'), false, "an extinction names one people");
 await page.click("#tab-log");
 await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Disaster');
 await page.click('#panel-log .chip:has-text("Pinned only")');

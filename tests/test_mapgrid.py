@@ -233,3 +233,12 @@ def test_classification_matches_brute_force_nearest(r: int, g: int, b: int) -> N
     }
     best = min(dists.values())
     assert dists[got] == best
+
+
+def test_a_custom_palette_is_laid_over_the_default() -> None:
+    from mapsimulation.mapgrid import DEFAULT_PALETTE, detection_palette
+
+    palette = detection_palette({"water": "#010203"})
+    assert palette[Terrain.WATER] == (1, 2, 3)
+    assert palette[Terrain.SNOW] == DEFAULT_PALETTE[Terrain.SNOW]
+    assert detection_palette({}) == DEFAULT_PALETTE
