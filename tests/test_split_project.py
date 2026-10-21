@@ -451,3 +451,16 @@ def test_the_api_refuses_a_born_people_edit_that_clashes_or_is_invalid(client: T
     assert (
         client.patch("/api/projects/aldoria/peoples/ghost", json={"name": "x"}).status_code == 400
     )
+
+
+def test_the_dms_hand_works_after_a_people_was_born() -> None:
+    """`world_at` must not register born peoples twice (once as known, once from their event)."""
+    from mapsimulation.hand import order_event, world_at
+
+    p = splitting()
+    born = next(e for e in p.ordered_events() if e.kind in (K.SPLIT, K.COLLAPSE))
+    after = born.time + 1.0
+    _, state = world_at(p, after)
+    assert set(state.extra_peoples) == {c.id for c in children_of(born)}
+    event = order_event(p, new_event_id(p), "disaster", after, region=0, disaster="plague")
+    assert event.kind is K.DISASTER
