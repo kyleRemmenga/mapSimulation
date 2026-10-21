@@ -34,7 +34,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
    (cells across the longest side), see your picture beside the terrain it will be read as, and change the colours it
    looks for, typing one or pressing **Pick** and clicking that terrain on the picture; any cell can still be corrected
    afterwards in Settings) or choose **Generate one** (continent, islands, mountainous, river valley, archipelago, wastes or tundra; preview and re-roll
-   before you commit).
+   before you commit; coasts are ragged with bays and peninsulas, and most templates hold a few inland lakes and rivers).
 2. Add peoples by hand, or use **Or add random peoples** to roll a set with their own temperaments.
 3. Press **Simulate history**, then drag the timeline to watch the map change.
 4. Click a region to see everything that happened there, click a people's name for its **Details** page, and use
