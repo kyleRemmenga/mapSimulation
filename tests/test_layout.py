@@ -419,3 +419,18 @@ def test_region_ids_inside_event_payloads_are_range_checked(
     with pytest.raises(ProjectError, match="has region 99999"):
         broken.validate_references()
     assert label
+
+
+def test_the_map_scale_is_display_only() -> None:
+    """Setting km_per_cell neither redraws the regions nor trips the history guard."""
+    p = simulated()
+    scaled = p.modified(config=replace(p.config, km_per_cell=12.5))
+    assert fingerprint_of(scaled) == fingerprint_of(p)
+    assert scaled.events == p.events
+    assert scaled.layout_status() == p.layout_status()
+
+
+def test_a_bad_map_scale_is_refused() -> None:
+    for bad in (-1.0, float("inf"), float("nan"), 10_001.0):
+        with pytest.raises(ValueError):  # noqa: PT011 (pydantic's ValidationError is a ValueError)
+            ProjectConfig(name="x", km_per_cell=bad)

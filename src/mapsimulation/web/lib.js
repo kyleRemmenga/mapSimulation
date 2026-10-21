@@ -487,6 +487,19 @@ export function borderWord(barrier) {
 }
 
 /**
+ * A scale bar for the map: the longest "nice" distance (1, 2 or 5 times a power of ten kilometres) whose bar fits
+ * in `maxPx` pixels, given `kmPerCell` and the pixels one cell is shown at. Null when there is no usable scale.
+ */
+export function scaleBar(kmPerCell, pxPerCell, maxPx = 120) {
+  if (!(kmPerCell > 0) || !(pxPerCell > 0) || !Number.isFinite(kmPerCell) || !Number.isFinite(pxPerCell)) return null;
+  const fits = (maxPx / pxPerCell) * kmPerCell;
+  if (!(fits > 0) || !Number.isFinite(fits)) return null;
+  const power = Math.pow(10, Math.floor(Math.log10(fits)));
+  const km = [5, 2, 1].map((m) => m * power).find((v) => v <= fits) ?? power;
+  return { km, px: (km / kmPerCell) * pxPerCell, label: `${Number(km.toPrecision(3))} km` };
+}
+
+/**
  * The year the time slider shows after the project's years change: a viewer resting at the old
  * last year follows the new one (so a longer simulation does not leave the slider at 1000), anyone
  * earlier stays put, and the result is kept within [`start`, `newEnd`].
