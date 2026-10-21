@@ -1309,17 +1309,15 @@ function renderLogPanel() {
       h("span", { className: "muted" }, ` ${formatYear(age.start)} – ${formatYear(age.end)}`),
       age.legend ? h("p", { className: "muted legend-text" }, age.legend) : null)),
     { open: false, count: S.eras.length }) : null;
-  setChildren(panel, 
-    ages,
+  // the events fold away, so the DM's hand and the entry form below them are one click from the top
+  const eventsFold = section("log-events", "Events", [
     h("div", { className: "filters" }, peopleSelect),
     h("div", { className: "filters", role: "group", "aria-label": "Filter by kind of event" }, categoryChips, pinnedChip),
     h("div", { className: "filters", role: "group", "aria-label": "Filter by place and time" }, year("from", "From"), year("to", "to"), regionChip, clearNarrow),
-    h("p", { className: "muted" }, `${S.log.total} event${S.log.total === 1 ? "" : "s"}`),
     ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
     more,
-    addNote,
-    hand,
-  );
+  ], { open: true, count: S.log.total });
+  setChildren(panel, ages, eventsFold, addNote, hand);
 }
 
 const HAND_ORDERS = [
@@ -1454,7 +1452,11 @@ function renderDetails() {
   const names = peopleById();
   const people = names.get(S.detailId);
   if (!people) {
-    setChildren(panel, h("p", { className: "muted" }, "Click a people's name to see its story."));
+    const everyone = allPeoples();
+    setChildren(panel,
+      h("p", { className: "muted" }, everyone.length ? "Choose a people to see its story (or click a people's name anywhere)." : "Add peoples to see their stories."),
+      h("div", { className: "filters" }, everyone.map((p) =>
+        h("button", { type: "button", className: "chip", onclick: () => showPeopleDetails(p.id) }, p.name))));
     return;
   }
   const nameOf = (id) => names.get(id)?.name ?? id;

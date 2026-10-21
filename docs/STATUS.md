@@ -4,7 +4,7 @@ Last updated: 2026-10-21. PRs #1-#17 are merged into `main` (#14: map dimming, t
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
 `feature/reread-map` (PR #17) is merged (re-reading a saved project's picture from Settings, suggesting a palette from a picture; below).
-Branch `feature/richer-terrain` (uncommitted so far, no PR yet) makes generated maps richer (below).
+Branch `feature/richer-terrain` (PR #18) is merged (richer generated maps, below). Branch `feature/fold-history` (uncommitted, no PR yet) folds the History tab's events (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -262,8 +262,13 @@ usage is in `README.md`.
   `test_a_palette_is_suggested_from_a_pictures_colours` in `tests/test_api.py`, `test_suggest_palette_names_the_terrains_a_picture_uses`
   in `tests/test_mapgrid.py`, and the e2e smoke script.
 
+- History fold (`feature/fold-history`, uncommitted): the History tab's event list, filters and Load more sit in a foldable section
+  `log-events` ("Events", open by default, count = total events), so "Add your own entry" and The DM's hand are reachable without scrolling
+  past them. The Details tab with no people chosen lists every people as a button (`renderDetails`). `tests/e2e/smoke.mjs` checks the fold
+  (not run by the docs update).
+
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1303 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1311 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (reported by the author on `feature/reread-map`, PR #17; the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
