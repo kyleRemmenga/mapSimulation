@@ -1,8 +1,9 @@
 # Project status
 
-Last updated: 2026-10-21. PRs #1-#15 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+Last updated: 2026-10-21. PRs #1-#16 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
-`feature/small-todos` (PR #16, open) adds an `extinction` order to the hand and the first step of real-map uploads (below).
+`feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
+`feature/reread-map` (PR #17, open, awaiting merge; all committed and pushed) adds re-reading a saved project's picture from Settings and suggesting a palette from a picture (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -23,7 +24,7 @@ usage is in `README.md`.
   islands, mountainous, river valley) rendered to a palette PNG at project creation, with a preview
   and re-roll in the New project dialog; `stamps.py` shaped features (mountains, lake, river, forest,
   desert, island) previewed by `POST .../terrain-stamp` and saved as terrain corrections.
-  The e2e script has a new generate+stamp section that has not been run (Playwright not installed).
+  The e2e script's generate+stamp section is covered by the e2e smoke run on PR #17's branch (below).
 - Personality (committed): seven independent trait axes
   (belligerence, martial, ambition, seafaring, sociability, mercantilism, honor) plus `cohesion`,
   archetype-seeded generation and a derived temperament label; schema 2 migrates old projects.
@@ -194,7 +195,7 @@ usage is in `README.md`.
     odds of sailing, and `_sea_ease` weights sea war targets; sailors leave from the narrowest shore; exactly 1.0 when off,
     no extra draw. Storage schema 5 (`_migrate_4_to_5`) sets it to 0 on saved projects. `NO_LORE_RULES` also sets
     `sea_gap_effect=0`. No balance check with the effect on is recorded here.
-- Seeds and more, uncommitted work on the same branch (reported by the author; I read the code and collected the tests but did not run the suite or the balance checks):
+- Seeds and more (merged in #15; balance figures below are as reported by the author, not re-run by me):
   - Sea bridges: `SimParams.sea_bridge` (default 100 cells; 0 = off). `sea_range` is absolute cells, so on big maps whole island
     groups had no sea link. `sea.compute_sea_gaps(regions, max_distance, bridge_distance)` also collects crossings up to
     `sea_range + sea_bridge` and adds, Kruskal-style (shortest first), only those that join landmass groups the in-range links leave
@@ -226,8 +227,8 @@ usage is in `README.md`.
     (`HandBody`; 201; heavy slot) builds the event and runs `edit.insert_event(..., mode="resimulate")`, so it is pinned (`source="dm"`) and the future
     is regenerated. UI: History tab, fold **The DM's hand** (`main.js handForm`): what happens, year, kind and severity with the region selected on the map
     as epicentre, or two peoples; asks for consent first. Tests: `tests/test_hand.py` (9 test functions), `test_the_dms_hand_orders_a_disaster_and_a_war`
-    in `tests/test_api.py`, and an e2e step; I collected the tests but did not run them.
-- Real maps, first step (PR #16, uncommitted work; I read the code and collected the tests but did not run them): `ProjectConfig.palette`
+    in `tests/test_api.py`, and an e2e step.
+- Real maps, first step (PR #16, merged): `ProjectConfig.palette`
   (terrain name -> `#rrggbb`, validated; terrains left out keep the default) read through `mapgrid.detection_palette` in
   `Project._build_terrain_grid`, and part of the layout inputs in `_layout_inputs_differ`; no storage migration (defaults to empty).
   `POST /api/projects` takes `detail` (sets `max_dimension`) and `palette` (JSON text) for an uploaded image; `POST /api/map-preview`
@@ -235,11 +236,29 @@ usage is in `README.md`.
   `sea_range` (a tenth of the longest side, at least 3) and `sea_bridge` (two fifths, at least 10) for every new map, uploaded or generated. UI: the
   New project dialog shows, once a file is chosen, a detail field, a colour row per terrain with **Pick** (eyedropper on the picture), the
   picture and the detected terrain (`main.js setupUploadTools`; `lib.js DETECT_COLORS`, `paletteFor`, `hexOf`). Tests: four in
-  `tests/test_api.py`, plus `test_mapgrid.py`, `test_model.py`, `tests/web/lib.test.mjs` and the e2e smoke script (not run).
+  `tests/test_api.py`, plus `test_mapgrid.py`, `test_model.py`, `tests/web/lib.test.mjs` and the e2e smoke script.
+- Real maps, re-reading (`feature/reread-map`, committed in PR #17):
+  `POST /api/projects/{slug}/map-reading` (`ReadingBody`: `detail` 16..1024, `palette`) returns the terrain the stored picture would be read
+  as, without the hand-painted corrections, and saves nothing (heavy slot). `PUT .../config` now clears `terrain_overrides` and `region_names`
+  when `max_dimension` changes (their cells move), then goes through `Project.modified` and its history guard; a palette change keeps them.
+  UI: Settings fold **How the picture is read** (`main.js pictureSection`; `paletteEditor` is now shared with the New project dialog,
+  `drawPicture` draws the picture), fetched only while the fold is open; Save sends `max_dimension` and `palette`. Tests:
+  `test_a_saved_picture_can_be_read_again_with_a_new_palette` and `test_a_new_detail_clears_corrections_whose_cells_moved` in
+  `tests/test_api.py`, and an e2e step.
+- Real maps, suggested colours (`feature/reread-map`, committed in PR #17):
+  `mapgrid.suggest_palette(data)` samples the picture down to about 160 px across, groups pixels into coarse colour buckets (16 levels per
+  channel), sends each bucket covering at least 2% of the picture to the terrain with the nearest default colour, and keeps each terrain's
+  largest bucket's mean as `{"water": "#rrggbb", ...}`; terrains no bucket claims are left out. `_decode_rgb` was split out of
+  `grid_from_image_bytes` to share the decoding. `POST /api/map-palette` (upload, upload-sized body limit) and
+  `GET /api/projects/{slug}/map-palette` (stored picture) return it, take the heavy slot and save nothing; an unreadable image is a 400. UI:
+  a **Suggest colours** button above the colour rows in the New project dialog and in Settings -> How the picture is read
+  (`main.js suggestButton`, `paletteEditor.apply`); it fills the rows, which stay editable, or toasts when nothing clear is found. Tests:
+  `test_a_palette_is_suggested_from_a_pictures_colours` in `tests/test_api.py`, `test_suggest_palette_names_the_terrains_a_picture_uses`
+  in `tests/test_mapgrid.py`, and the e2e smoke script.
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1293 tests collected; runs in the pre-commit hook, ~150 s).
-- Last recorded run (the geography branch, phases 1-4; not re-run for later branches by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
+- `./scripts/check.sh` (format, ruff, pyright strict, 1300 tests collected; runs in the pre-commit hook, ~150 s).
+- Last recorded run (reported by the author on `feature/reread-map`, PR #17; the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
   was confirmed to fail when its feature was broken.

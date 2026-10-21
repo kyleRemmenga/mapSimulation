@@ -43,6 +43,10 @@ await page.waitForFunction(() => document.querySelector("#up-canvas").width === 
 await page.click('#palette-rows .palette-row:has-text("water") button');
 await page.click("#pick-canvas", { position: { x: 1, y: 1 } });
 assert.equal(await page.inputValue('#palette-rows input[aria-label="water colour"]'), "#346eaa", "the picked colour is the picture's sea");
+const suggested = page.waitForResponse((r) => r.url().endsWith("/api/map-palette") && r.ok());
+await page.click('#new-form button:has-text("Suggest colours")');
+const colours = await (await suggested).json();
+assert.ok(colours.water && colours.forest, "the picture's sea and land are suggested: " + JSON.stringify(colours));
 await page.fill('#new-form input[name="detail"]', "256");
 await page.fill('#new-form input[name="target"]', "40");
 await page.click('#new-form button[type="submit"]');
@@ -164,6 +168,12 @@ await openFold(page, "settings-sim");
 await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
 
 // alternate timelines: compare a re-roll beside the current history, then change nothing
+await openFold(page, "settings-picture");
+await page.waitForFunction(() => {
+  const canvases = document.querySelectorAll("#panel-settings [data-fold='settings-picture'] canvas");
+  return canvases.length === 2 && canvases[0].width > 1 && canvases[1].width > 1;
+});
+assert.equal(await page.locator("#panel-settings .palette-row").count(), 6, "one colour row per terrain");
 await openFold(page, "settings-compare");
 await page.fill('#panel-settings input[name="variant"]', "2");
 await page.click('#panel-settings button:has-text("Compare")');

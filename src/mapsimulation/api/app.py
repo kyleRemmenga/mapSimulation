@@ -79,7 +79,13 @@ from mapsimulation.mapgen import (
     generate_terrain,
     grid_to_png,
 )
-from mapsimulation.mapgrid import DEFAULT_MAX_DIMENSION, Terrain, TerrainGrid
+from mapsimulation.mapgrid import (
+    DEFAULT_MAX_DIMENSION,
+    MapImageError,
+    Terrain,
+    TerrainGrid,
+    suggest_palette,
+)
 from mapsimulation.model import (
     TRAIT_FIELDS,
     Event,
@@ -158,6 +164,13 @@ class StampBody(BaseModel):
 class ConfigBody(BaseModel):
     config: dict[str, Any]
     discard_history: bool = False
+
+
+class ReadingBody(BaseModel):
+    """How to read a project's picture: cells across its longest side, and the palette."""
+
+    detail: Annotated[int, Field(ge=16, le=1024)]
+    palette: dict[str, str] = {}
 
 
 class FillBody(BaseModel):
@@ -394,7 +407,11 @@ class SafetyMiddleware:
             if length is not None and chunked:
                 await refuse(400, "ambiguous request framing")
                 return
-            upload = scope["method"] == "POST" and path in {"/api/projects", "/api/map-preview"}
+            upload = scope["method"] == "POST" and path in {
+                "/api/projects",
+                "/api/map-preview",
+                "/api/map-palette",
+            }
             limit = MAX_UPLOAD_BODY if upload else MAX_JSON_BODY
             if length is not None and (not length.isdigit() or int(length) > limit):
                 await refuse(413, "request body too large")
@@ -620,6 +637,43 @@ def create_app(
         with store.heavy():
             return terrain_payload(Project(config=config, map_bytes=data).terrain_grid())
 
+    @router.post("/map-palette")
+    def suggest_picture_palette(map: Annotated[UploadFile, File()]) -> dict[str, str]:
+        """Colours the terrains of an uploaded picture seem to use; nothing is saved."""
+        data = map.file.read(MAX_MAP_BYTES + 1)
+        if len(data) > MAX_MAP_BYTES:
+            return reply(413, "map image is too large")  # type: ignore[return-value]
+        return _suggested(data)
+
+    @router.get("/projects/{slug}/map-palette")
+    def suggest_stored_palette(slug: Slug) -> dict[str, str]:
+        """The same for the project's stored picture."""
+        return _suggested(store.load(slug).map_bytes)
+
+    def _suggested(data: bytes) -> dict[str, str]:
+        try:
+            with store.heavy():
+                return suggest_palette(data)
+        except MapImageError as exc:
+            raise ProjectError(str(exc)) from exc
+
+    @router.post("/projects/{slug}/map-reading")
+    def read_map_again(slug: Slug, body: ReadingBody) -> dict[str, Any]:
+        """The terrain the stored picture would be read as with this detail and palette.
+
+        Nothing is saved (the DM's hand-painted corrections are left out, so the picture's own
+        reading shows); saving goes through ``PUT .../config``, behind the history guard.
+        """
+        project = store.load(slug)
+        config = parse(
+            ProjectConfig,
+            {"name": "preview", "max_dimension": body.detail, "palette": body.palette},
+        )
+        with store.heavy():
+            return terrain_payload(
+                Project(config=config, map_bytes=project.map_bytes).terrain_grid()
+            )
+
     @router.get("/projects/{slug}")
     def get_project(slug: Slug) -> dict[str, Any]:
         return summary(slug, store.load(slug))
@@ -715,11 +769,20 @@ def create_app(
     @router.put("/projects/{slug}/config")
     def put_config(slug: Slug, body: ConfigBody) -> dict[str, Any]:
         config = parse(ProjectConfig, body.config)
+
+        def change(p: Project) -> Project:
+            chosen = config
+            if chosen.max_dimension != p.config.max_dimension:
+                before = p.terrain_grid()
+                after = Project(config=chosen, map_bytes=p.map_bytes).terrain_grid()
+                if (before.width, before.height) != (after.width, after.height):
+                    # corrections and region names are cell coordinates, which a new grid moves
+                    chosen = replace(chosen, terrain_overrides=(), region_names=())
+            return p.modified(config=chosen, discard_history=body.discard_history)
+
         return mutate(
-            slug,
-            lambda p: p.modified(config=config, discard_history=body.discard_history),
-            heavy=True,  # modified() may build the new region layout to check the history
-        )
+            slug, change, heavy=True
+        )  # modified() may build the new layout to check history
 
     # ---- peoples --------------------
 

@@ -242,3 +242,37 @@ def test_a_custom_palette_is_laid_over_the_default() -> None:
     assert palette[Terrain.WATER] == (1, 2, 3)
     assert palette[Terrain.SNOW] == DEFAULT_PALETTE[Terrain.SNOW]
     assert detection_palette({}) == DEFAULT_PALETTE
+
+
+def test_suggest_palette_names_the_terrains_a_picture_uses() -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    from mapsimulation.mapgrid import suggest_palette
+
+    img = Image.new("RGB", (60, 40), (0, 0, 200))  # a sea close to the default water
+    for x in range(10, 50):
+        for y in range(10, 30):
+            img.putpixel((x, y), (20, 120, 20))  # land close to the default forest
+    img.putpixel((0, 0), (255, 0, 255))  # one stray pixel is too rare to suggest
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    suggested = suggest_palette(buf.getvalue())
+    assert suggested == {"water": "#0000c8", "forest": "#147814"}
+
+
+def test_suggest_palette_is_empty_when_no_colour_stands_out() -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    from mapsimulation.mapgrid import suggest_palette
+
+    img = Image.new("RGB", (64, 64))
+    for x in range(64):
+        for y in range(64):
+            img.putpixel((x, y), (x * 4, y * 4, (x * y) % 256))  # every colour is rare
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    assert suggest_palette(buf.getvalue()) == {}
