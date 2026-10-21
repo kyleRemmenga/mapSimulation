@@ -362,7 +362,7 @@ def test_a_long_drift_chain_stays_within_the_name_limit_and_replays() -> None:
 
 
 def test_cultures_are_founded_inherited_or_drifted_with_unique_ids_and_names() -> None:
-    events = busy_run().events
+    events = busy_run(8).events  # (a seed whose run drifts at least once; drift is a chance)
     cultures = [e for e in events if e.kind == K.CULTURE]
     defining = [e for e in cultures if "name" in body(e)]
     ids = [body(e)["id"] for e in defining]

@@ -269,15 +269,17 @@ def test_region_count_is_capped() -> None:
 # --- layouts and border strength -------------------------------------------------------------
 
 # Classic region layout is what every saved project relies on; these pin it byte-for-byte.
+# The grids come from `mapgen`, so a change to map generation re-pins them; a change to
+# `regions.py` must never need to.
 CLASSIC_FINGERPRINTS = {
-    ("continent", 1): "c200609fce8e1f4d",
-    ("continent", 2): "0f997c5888df6a91",
-    ("islands", 1): "ab0e1a7a32c52b12",
-    ("islands", 2): "145566b2b67851c3",
-    ("mountainous", 1): "a5165a6bbf981129",
-    ("mountainous", 2): "fc958aadd13ea36f",
-    ("river_valley", 1): "edcc37f40dd2ccc4",
-    ("river_valley", 2): "074c9cc518bd3ca0",
+    ("continent", 1): "ff0d668a05b0c8c7",
+    ("continent", 2): "44107fa1a8593f50",
+    ("islands", 1): "6c950a19163e1dba",
+    ("islands", 2): "42f3ac2d561fda54",
+    ("mountainous", 1): "af9e2baab4a20934",
+    ("mountainous", 2): "bc60763155b12bec",
+    ("river_valley", 1): "6617304eef846487",
+    ("river_valley", 2): "073f123aa5188ea1",
 }
 
 

@@ -10,7 +10,6 @@ Add one with `/todo <idea>` or by editing this file.
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
 - [ ] Ask questions across the whole history: index the events (RAG over the chronicle, lore and state) so the DM can prompt about details anywhere in the sim and get answers that cite events. Shares the open model/key question with the AI summaries above.
-- [ ] Wars with several fronts.
 
 ## Export and sharing
 
@@ -21,12 +20,13 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Inbox
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
-- [ ] Map generation: more interesting terrain within a template (inland seas and lakes, coastlines with bays and peninsulas, rivers that reach the sea).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
 - [x] Review follow-up: `_river_crossings` joined bays and lake slivers. Shipped as a new region layout (3, `LAYOUT_RIVERS`: only a thin line of water of at least 6 cells is a river) rather than a history change, so layouts 1 and 2 and `GOLDEN` are untouched.
 
+- [x] Wars with several fronts: `SimParams.front_strain` (default 0.5; 0 = off; schema 7 zeroes it for saved projects). A people at war can be targeted and can open up to 3 fronts, each extra war dividing its strength by 1 + strain. Balance, 12 worlds x 1000 years, 0 -> 0.5: 4 peoples wars/century 2.21 -> 2.15, extinct share 0.207 -> 0.176; 8 peoples 3.95 -> 4.34, 0.311 -> 0.313.
+- [x] Map generation: richer terrain within a template: a `coast` noise gives bays, capes and peninsulas, `lakes` drops small enclosed lakes inland (never splitting a landmass), and continent and archipelago now get rivers (`mapgen._Profile`, `_add_lakes`). New projects only.
 - [x] Real maps: "Suggest colours" guesses each terrain's colour from the colours covering most of the picture (`mapgrid.suggest_palette`, `POST /map-palette`, `GET /projects/{slug}/map-palette`), in the New project dialog and Settings.
 - [x] Real maps: re-read a project's stored picture with a new detail or palette from Settings ("How the picture is read"), behind the history guard; a new detail clears corrections and region names whose cells move.
 - [x] Real maps, first step: the New project dialog shows the chosen picture beside the terrain it will be read as (`POST /map-preview`), with a detail setting (`detail` = `max_dimension`, up to 1024) and an editable colour palette (`ProjectConfig.palette`, laid over the default; "Pick" a terrain and click the picture to sample its colour). The sea range and sea bridge of a new map follow its size (`model.scaled_sea`: a tenth and two fifths of the longest side) instead of 25 and 100 cells.

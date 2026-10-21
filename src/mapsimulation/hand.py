@@ -51,9 +51,9 @@ def world_at(project: Project, time: float) -> tuple[SimContext, WorldState]:
     if not math.isfinite(time):
         msg = "time must be a finite number"
         raise ProjectError(msg)
-    ctx = SimContext(
-        project.region_map(), {p.id: p for p in project.all_peoples()}, project.config.sim
-    )
+    # Only the DM's peoples: replay creates the born ones from their events (state.extra_peoples),
+    # so registering them here too would make a split's child "already exist".
+    ctx = SimContext(project.region_map(), {p.id: p for p in project.peoples}, project.config.sim)
     events = [e for e in project.ordered_events() if e.time <= time]
     try:
         return ctx, replay(ctx, events, project.config.start_year)

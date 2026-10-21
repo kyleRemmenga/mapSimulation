@@ -208,7 +208,7 @@ def test_a_pinned_split_survives_a_reroll_and_keeps_its_child() -> None:
     pinned = edit_event(p, event.id, {"text": "The old kingdom cracked."}, mode="record").project
     # (a variant in which the split can still happen: in others the new future leaves the parent
     # without that region, and the pinned split becomes a warning instead, as tested elsewhere)
-    redone = reroll(pinned, 0.0, variant=1).project
+    redone = reroll(pinned, 0.0, variant=3).project
     kept = next(e for e in redone.events if e.id == event.id)
     assert kept.pinned
     assert kept.kind == event.kind
@@ -451,3 +451,16 @@ def test_the_api_refuses_a_born_people_edit_that_clashes_or_is_invalid(client: T
     assert (
         client.patch("/api/projects/aldoria/peoples/ghost", json={"name": "x"}).status_code == 400
     )
+
+
+def test_the_dms_hand_works_after_a_people_was_born() -> None:
+    """`world_at` must not register born peoples twice (once as known, once from their event)."""
+    from mapsimulation.hand import order_event, world_at
+
+    p = splitting()
+    born = next(e for e in p.ordered_events() if e.kind in (K.SPLIT, K.COLLAPSE))
+    after = born.time + 1.0
+    _, state = world_at(p, after)
+    assert set(state.extra_peoples) == {c.id for c in children_of(born)}
+    event = order_event(p, new_event_id(p), "disaster", after, region=0, disaster="plague")
+    assert event.kind is K.DISASTER

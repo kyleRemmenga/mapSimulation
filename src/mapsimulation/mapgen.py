@@ -57,19 +57,21 @@ class _Profile:
     desert: float
     forest: float
     rivers: int
+    coast: float = 0.0  # amplitude of fine noise on the height field: bays, capes, peninsulas
+    lakes: int = 0  # inland lakes dropped into the lowest interior ground
 
 
 _PROFILES: dict[Template, _Profile] = {
-    Template.CONTINENT: _Profile(0.45, 0.9, False, 0.0, 4, 0.12, 0.02, 0.08, 0.25, 0),
-    Template.ISLANDS: _Profile(0.28, 0.1, False, 0.0, 7, 0.08, 0.01, 0.03, 0.25, 0),
-    Template.MOUNTAINOUS: _Profile(0.55, 0.5, True, 0.0, 4, 0.35, 0.08, 0.03, 0.20, 2),
-    Template.RIVER_VALLEY: _Profile(0.6, 0.35, False, 0.6, 4, 0.12, 0.02, 0.04, 0.25, 4),
+    Template.CONTINENT: _Profile(0.45, 0.9, False, 0.0, 4, 0.12, 0.02, 0.08, 0.25, 2, 0.25, 2),
+    Template.ISLANDS: _Profile(0.28, 0.1, False, 0.0, 7, 0.08, 0.01, 0.03, 0.25, 0, 0.2, 0),
+    Template.MOUNTAINOUS: _Profile(0.55, 0.5, True, 0.0, 4, 0.35, 0.08, 0.03, 0.20, 2, 0.2, 1),
+    Template.RIVER_VALLEY: _Profile(0.6, 0.35, False, 0.6, 4, 0.12, 0.02, 0.04, 0.25, 4, 0.2, 1),
     # a few large islands, between the one continent and a scatter of small ones
-    Template.ARCHIPELAGO: _Profile(0.38, 0.25, False, 0.0, 5, 0.12, 0.02, 0.06, 0.25, 0),
+    Template.ARCHIPELAGO: _Profile(0.38, 0.25, False, 0.0, 5, 0.12, 0.02, 0.06, 0.25, 1, 0.25, 1),
     # dry, broken country: desert over most of it, ridges, one or two rivers
-    Template.WASTES: _Profile(0.6, 0.45, True, 0.0, 4, 0.15, 0.02, 0.5, 0.05, 1),
+    Template.WASTES: _Profile(0.6, 0.45, True, 0.0, 4, 0.15, 0.02, 0.5, 0.05, 1, 0.15, 0),
     # cold land: heavy snow and mountain, thin forest, little desert
-    Template.TUNDRA: _Profile(0.5, 0.7, True, 0.0, 4, 0.3, 0.3, 0.0, 0.2, 2),
+    Template.TUNDRA: _Profile(0.5, 0.7, True, 0.0, 4, 0.3, 0.3, 0.0, 0.2, 2, 0.25, 2),
 }
 
 
@@ -211,6 +213,52 @@ def _add_rivers(
     return out
 
 
+def _grow(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    """``mask`` plus its 4-neighbours."""
+    out = mask.copy()
+    out[1:, :] |= mask[:-1, :]
+    out[:-1, :] |= mask[1:, :]
+    out[:, 1:] |= mask[:, :-1]
+    out[:, :-1] |= mask[:, 1:]
+    return out
+
+
+def _add_lakes(
+    land: NDArray[np.bool_], elevation: NDArray[np.float64], count: int
+) -> NDArray[np.bool_]:
+    """Drop up to ``count`` small lakes into the lowest ground well inland.
+
+    Centres lie at least four cells from other water and only cells more than two cells from
+    water are carved, so a lake stays enclosed by land and cannot split a landmass (it may come
+    out ragged near its edge); the lowest interior cells (basins) are chosen first and kept apart.
+    Deterministic: ties break on the array order.
+    """
+    out = land.copy()
+    near = ~land
+    for _ in range(3):
+        near = _grow(near)
+    near2 = _grow(_grow(~land))
+    interior = land & ~near
+    if not interior.any():
+        return out
+    radius = 2 if min(land.shape) >= 64 else 1
+    spacing = max(4, min(land.shape) // 4)
+    flat = np.where(interior, elevation, np.inf).ravel()
+    centres: list[tuple[int, int]] = []
+    for index in np.argsort(flat, kind="stable").tolist():
+        if len(centres) >= count or not np.isfinite(flat[index]):
+            break
+        y, x = divmod(index, land.shape[1])
+        if all(abs(x - cx) + abs(y - cy) >= spacing for cx, cy in centres):
+            centres.append((x, y))
+    for cx, cy in centres:
+        for y in range(max(0, cy - radius), min(land.shape[0], cy + radius + 1)):
+            for x in range(max(0, cx - radius), min(land.shape[1], cx + radius + 1)):
+                if abs(x - cx) + abs(y - cy) <= radius and out[y, x] and not near2[y, x]:
+                    out[y, x] = False
+    return out
+
+
 def generate_terrain(template: Template, width: int, height: int, seed: int) -> TerrainGrid:
     """Generate a ``width`` x ``height`` map for ``template``; deterministic in all inputs."""
     if not (MIN_DIMENSION <= width <= MAX_DIMENSION and MIN_DIMENSION <= height <= MAX_DIMENSION):
@@ -223,6 +271,7 @@ def generate_terrain(template: Template, width: int, height: int, seed: int) -> 
     if profile.ridged:
         noise = 1.0 - np.abs(2.0 * noise - 1.0)
     moisture = fbm(rng, height, width, profile.base_scale + 1)
+    coast_noise = fbm(rng, height, width, profile.base_scale * 4, octaves=3)
 
     yy, xx = np.mgrid[0:height, 0:width]
     u = (xx + 0.5) / width
@@ -232,6 +281,7 @@ def generate_terrain(template: Template, width: int, height: int, seed: int) -> 
         0.55 * noise + 0.45 * np.clip(1.0 - centre, 0.0, 1.0)
     )
     elevation = elevation + profile.tilt * (0.5 - u)
+    elevation = elevation + profile.coast * (coast_noise - 0.5)
 
     # Open ocean around the edge so landmasses never touch the border.
     margin = max(1, min(width, height) // 16)
@@ -243,6 +293,8 @@ def generate_terrain(template: Template, width: int, height: int, seed: int) -> 
     if profile.rivers:
         land = _add_rivers(land, elevation, profile.rivers)
         land = _tidy(land)
+    if profile.lakes:
+        land = _add_lakes(land, elevation, profile.lakes)
     if not land.any():
         land[height // 2, width // 2] = True
 
