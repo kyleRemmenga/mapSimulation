@@ -164,6 +164,12 @@ await openFold(page, "settings-sim");
 await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
 
 // alternate timelines: compare a re-roll beside the current history, then change nothing
+await openFold(page, "settings-picture");
+await page.waitForFunction(() => {
+  const canvases = document.querySelectorAll("#panel-settings [data-fold='settings-picture'] canvas");
+  return canvases.length === 2 && canvases[0].width > 1 && canvases[1].width > 1;
+});
+assert.equal(await page.locator("#panel-settings .palette-row").count(), 6, "one colour row per terrain");
 await openFold(page, "settings-compare");
 await page.fill('#panel-settings input[name="variant"]', "2");
 await page.click('#panel-settings button:has-text("Compare")');
@@ -422,7 +428,8 @@ await page.waitForSelector(".toast:has-text('Terrain corrected')");
 assert.ok(await page.locator("#clear-history").isHidden(), "history was discarded with consent");
 assert.ok(await page.locator("#simulate").isVisible());
 
-// delete the project
+// delete the project (after the picture previews in Settings have settled, so none lands on the deleted project)
+await page.waitForTimeout(600);
 await page.click("#delete-project");
 await page.waitForSelector("#confirm-dialog[open]");
 await page.click("#confirm-ok");

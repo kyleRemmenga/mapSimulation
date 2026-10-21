@@ -1777,6 +1777,7 @@ function renderSettings() {
         h("option", { value: "2", selected: layoutValue === "2" }, "Follows ridges and rivers"))),
       h("p", { className: "muted" }, "Changing the seed, region size or layout redraws the regions and discards existing history."),
     ]),
+    pictureSection(c, draft),
     section("settings-sim", "How the world behaves", [
       h("p", { className: "muted" }, "Rates and limits for wars, alliances, trade, disasters, splits, kinship and faith."),
       h("div", { className: "settings-grid" }, simInputs),
@@ -1882,6 +1883,7 @@ async function saveConfig(form) {
     end_year: Number(form.get("end_year")), seed: Number(form.get("seed")),
     target_cells_per_region: Number(form.get("target_cells_per_region")),
     layout_version: Number(form.get("layout_version")), sim,
+    max_dimension: Number(form.get("max_dimension")), palette: paletteFor(JSON.parse(S.settingsDraft?.values.palette ?? JSON.stringify(c.palette ?? {}))),
   };
   await guard(async () => {
     const summary = await withDiscardRetry((discard) =>
@@ -1956,15 +1958,79 @@ function paintTerrain(canvas, terrain) {
 }
 
 /**
+ * One colour per terrain, each editable or picked from a picture: press Pick, then click that terrain on the
+ * canvas given to `watch`. `onChange` runs after any colour changes. Used by the New project dialog and Settings.
+ */
+function paletteEditor(initial, onChange) {
+  const colors = { ...DETECT_COLORS, ...initial };
+  let picking = null;
+  let canvas = null;
+  const inputs = {};
+  const buttons = {};
+  const element = h("div", { className: "palette-rows" });
+  const stopPicking = () => {
+    picking = null;
+    for (const b of Object.values(buttons)) b.setAttribute("aria-pressed", "false");
+    canvas?.classList.remove("picking");
+  };
+  for (const terrain of Object.keys(DETECT_COLORS)) {
+    inputs[terrain] = h("input", {
+      type: "color", value: colors[terrain], "aria-label": `${terrain} colour`,
+      oninput: (e) => { colors[terrain] = e.target.value; onChange(); },
+    });
+    buttons[terrain] = h("button", {
+      type: "button", className: "small",
+      onclick: () => {
+        const next = picking === terrain ? null : terrain;
+        stopPicking();
+        picking = next;
+        if (next) { buttons[next].setAttribute("aria-pressed", "true"); canvas?.classList.add("picking"); }
+      },
+    }, "Pick");
+    buttons[terrain].setAttribute("aria-pressed", "false");
+    element.append(h("div", { className: "palette-row" }, h("span", { className: "name" }, terrain), inputs[terrain], buttons[terrain]));
+  }
+  return {
+    element,
+    colors,
+    watch(pickCanvas) {
+      canvas = pickCanvas;
+      pickCanvas.addEventListener("click", (event) => {
+        if (!picking) return;
+        const box = pickCanvas.getBoundingClientRect();
+        const x = Math.min(pickCanvas.width - 1, Math.floor(((event.clientX - box.left) / box.width) * pickCanvas.width));
+        const y = Math.min(pickCanvas.height - 1, Math.floor(((event.clientY - box.top) / box.height) * pickCanvas.height));
+        const [r, g, b] = pickCanvas.getContext("2d").getImageData(x, y, 1, 1).data;
+        colors[picking] = hexOf(r, g, b);
+        inputs[picking].value = colors[picking];
+        stopPicking();
+        onChange();
+      });
+    },
+    reset() {
+      Object.assign(colors, DETECT_COLORS);
+      for (const [terrain, input] of Object.entries(inputs)) input.value = colors[terrain];
+      stopPicking();
+    },
+  };
+}
+
+/** Draws a picture (a File or Blob) onto `canvas`, at most 480 px on its longest side, so colours can be picked from it. */
+async function drawPicture(canvas, blob) {
+  const bitmap = await createImageBitmap(blob);
+  const scale = Math.min(1, 480 / Math.max(bitmap.width, bitmap.height));
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d", { willReadFrequently: true }).drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+}
+
+/**
  * The upload half of the New project dialog: shows the picture and how it will be read, with the detail
  * and the colours the DM can change (press Pick, then click the picture). Returns what the form submits.
  */
 function setupUploadTools(newForm) {
-  const colors = { ...DETECT_COLORS };
-  let picking = null;
   let token = 0;
   const pickCanvas = $("#pick-canvas");
-  const rows = $("#palette-rows");
   const preview = debounce(async () => {
     const file = newForm.elements.map.files[0];
     if (!file) return;
@@ -1974,66 +2040,83 @@ function setupUploadTools(newForm) {
     const form = new FormData();
     form.set("map", file);
     form.set("detail", String(detail));
-    form.set("palette", JSON.stringify(paletteFor(colors)));
+    form.set("palette", JSON.stringify(paletteFor(editor.colors)));
     await guard(async () => {
       const terrain = await api("/map-preview", { method: "POST", form });
       if (mine === token && $("#new-dialog").open) paintTerrain($("#up-canvas"), terrain);
     });
   }, 250);
-  const inputs = {};
-  const buttons = {};
-  for (const terrain of Object.keys(DETECT_COLORS)) {
-    inputs[terrain] = h("input", {
-      type: "color", value: colors[terrain], "aria-label": `${terrain} colour`,
-      oninput: (e) => { colors[terrain] = e.target.value; preview(); },
-    });
-    buttons[terrain] = h("button", {
-      type: "button", className: "small",
-      onclick: () => {
-        picking = picking === terrain ? null : terrain;
-        for (const [name, b] of Object.entries(buttons)) b.setAttribute("aria-pressed", String(name === picking));
-        pickCanvas.classList.toggle("picking", picking !== null);
-      },
-    }, "Pick");
-    buttons[terrain].setAttribute("aria-pressed", "false");
-    rows.append(h("div", { className: "palette-row" }, h("span", { className: "name" }, terrain), inputs[terrain], buttons[terrain]));
-  }
-  pickCanvas.addEventListener("click", (event) => {
-    if (!picking) return;
-    const box = pickCanvas.getBoundingClientRect();
-    const x = Math.min(pickCanvas.width - 1, Math.floor(((event.clientX - box.left) / box.width) * pickCanvas.width));
-    const y = Math.min(pickCanvas.height - 1, Math.floor(((event.clientY - box.top) / box.height) * pickCanvas.height));
-    const [r, g, b] = pickCanvas.getContext("2d").getImageData(x, y, 1, 1).data;
-    colors[picking] = hexOf(r, g, b);
-    inputs[picking].value = colors[picking];
-    buttons[picking].click(); // done picking this one
-    preview();
-  });
+  const editor = paletteEditor({}, preview);
+  editor.watch(pickCanvas);
+  $("#palette-rows").replaceWith(editor.element);
+  editor.element.id = "palette-rows";
   newForm.elements.detail.addEventListener("input", preview);
   newForm.elements.map.addEventListener("change", async () => {
     const file = newForm.elements.map.files[0];
     $("#upload-tools").hidden = !file;
     if (!file) return;
     try {
-      const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 480 / Math.max(bitmap.width, bitmap.height));
-      pickCanvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      pickCanvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      pickCanvas.getContext("2d", { willReadFrequently: true }).drawImage(bitmap, 0, 0, pickCanvas.width, pickCanvas.height);
+      await drawPicture(pickCanvas, file);
     } catch { /* the browser could not draw it; the server's reading below still shows */ }
     preview();
   });
   return {
     reset() {
-      Object.assign(colors, DETECT_COLORS);
-      for (const [terrain, input] of Object.entries(inputs)) input.value = colors[terrain];
-      picking = null;
-      for (const b of Object.values(buttons)) b.setAttribute("aria-pressed", "false");
-      pickCanvas.classList.remove("picking");
+      editor.reset();
       $("#upload-tools").hidden = true;
     },
-    fields: () => ({ detail: String(newForm.elements.detail.value || 256), palette: JSON.stringify(paletteFor(colors)) }),
+    fields: () => ({ detail: String(newForm.elements.detail.value || 256), palette: JSON.stringify(paletteFor(editor.colors)) }),
   };
+}
+
+/**
+ * Settings: read the project's stored picture again with another detail or palette. Shows the picture beside
+ * the terrain it would give; saving goes through the ordinary settings save (and its history guard).
+ */
+function pictureSection(c, draft) {
+  const slug = S.slug;
+  let token = 0;
+  const detailInput = h("input", { name: "max_dimension", type: "number", min: 16, max: 1024, step: 1, required: true, value: draft.max_dimension ?? c.max_dimension });
+  const pickCanvas = h("canvas", { width: 1, height: 1, "aria-label": "The stored picture; click a colour to pick it" });
+  const readCanvas = h("canvas", { width: 1, height: 1, "aria-label": "The terrain it would be read as" });
+  const palette = JSON.parse(draft.palette ?? JSON.stringify(c.palette ?? {}));
+  const ed = paletteEditor(palette, () => { draft.palette = JSON.stringify(paletteFor(ed.colors)); show(); });
+  ed.watch(pickCanvas);
+  const fold = section("settings-picture", "How the picture is read", [
+    h("p", { className: "muted" }, "Re-read the stored picture with a finer or coarser grid, or other colours. Changing these redraws the terrain and regions and discards existing history. A new detail also clears hand-painted terrain and region names (their cells move); a new palette keeps them."),
+    h("label", {}, "Detail (cells across the longest side)", detailInput),
+    ed.element,
+    h("div", { className: "upload-previews" },
+      h("figure", {}, pickCanvas, h("figcaption", { className: "muted" }, "The stored picture")),
+      h("figure", {}, readCanvas, h("figcaption", { className: "muted" }, "As the simulation would read it"))),
+  ], { open: false });
+  // (the picture and its reading are only fetched while the section is open, and only while this project is shown)
+  const live = () => fold.open && slug === S.slug;
+  const show = debounce(async () => {
+    const detail = Number(detailInput.value);
+    if (!live() || !Number.isInteger(detail) || detail < 16 || detail > 1024) return;
+    const mine = ++token;
+    await guard(async () => {
+      const terrain = await api(`/projects/${slug}/map-reading`, { method: "POST", json: { detail, palette: paletteFor(ed.colors) } });
+      if (mine === token && live()) paintTerrain(readCanvas, terrain);
+    });
+  }, 250);
+  let loaded = false;
+  const load = async () => {
+    if (!live()) return;
+    if (!loaded) {
+      loaded = true;
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(slug)}/map`);
+        if (response.ok) await drawPicture(pickCanvas, await response.blob());
+      } catch { /* no picture to pick from; the colours can still be typed */ }
+    }
+    show();
+  };
+  detailInput.addEventListener("input", show);
+  fold.addEventListener("toggle", load);
+  load();
+  return fold;
 }
 
 // ---- projects ------------------------------------------------------------------------------------------------------------------
@@ -2108,6 +2191,7 @@ function setupProjectControls() {
     if (!(await ask(`Delete “${name}” and all its history? This cannot be undone.`, "Delete forever"))) return;
     await guard(async () => {
       await api(`/projects/${S.slug}?confirm=${S.slug}`, { method: "DELETE" });
+      S.slug = null; // (nothing may fetch from the deleted project while the list reloads)
       await loadProjectList();
       toast(`Deleted ${name}.`);
     });

@@ -1,8 +1,9 @@
 # Project status
 
-Last updated: 2026-10-21. PRs #1-#15 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+Last updated: 2026-10-21. PRs #1-#16 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
-`feature/small-todos` (PR #16, open) adds an `extinction` order to the hand and the first step of real-map uploads (below).
+`feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
+`feature/reread-map` (uncommitted) adds re-reading a saved project's picture from Settings (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -227,7 +228,7 @@ usage is in `README.md`.
     is regenerated. UI: History tab, fold **The DM's hand** (`main.js handForm`): what happens, year, kind and severity with the region selected on the map
     as epicentre, or two peoples; asks for consent first. Tests: `tests/test_hand.py` (9 test functions), `test_the_dms_hand_orders_a_disaster_and_a_war`
     in `tests/test_api.py`, and an e2e step; I collected the tests but did not run them.
-- Real maps, first step (PR #16, uncommitted work; I read the code and collected the tests but did not run them): `ProjectConfig.palette`
+- Real maps, first step (PR #16, merged; I read the code and collected the tests but did not run them): `ProjectConfig.palette`
   (terrain name -> `#rrggbb`, validated; terrains left out keep the default) read through `mapgrid.detection_palette` in
   `Project._build_terrain_grid`, and part of the layout inputs in `_layout_inputs_differ`; no storage migration (defaults to empty).
   `POST /api/projects` takes `detail` (sets `max_dimension`) and `palette` (JSON text) for an uploaded image; `POST /api/map-preview`
@@ -236,9 +237,17 @@ usage is in `README.md`.
   New project dialog shows, once a file is chosen, a detail field, a colour row per terrain with **Pick** (eyedropper on the picture), the
   picture and the detected terrain (`main.js setupUploadTools`; `lib.js DETECT_COLORS`, `paletteFor`, `hexOf`). Tests: four in
   `tests/test_api.py`, plus `test_mapgrid.py`, `test_model.py`, `tests/web/lib.test.mjs` and the e2e smoke script (not run).
+- Real maps, re-reading (`feature/reread-map`, uncommitted; I read the code and collected the tests but did not run them):
+  `POST /api/projects/{slug}/map-reading` (`ReadingBody`: `detail` 16..1024, `palette`) returns the terrain the stored picture would be read
+  as, without the hand-painted corrections, and saves nothing (heavy slot). `PUT .../config` now clears `terrain_overrides` and `region_names`
+  when `max_dimension` changes (their cells move), then goes through `Project.modified` and its history guard; a palette change keeps them.
+  UI: Settings fold **How the picture is read** (`main.js pictureSection`; `paletteEditor` is now shared with the New project dialog,
+  `drawPicture` draws the picture), fetched only while the fold is open; Save sends `max_dimension` and `palette`. Tests:
+  `test_a_saved_picture_can_be_read_again_with_a_new_palette` and `test_a_new_detail_clears_corrections_whose_cells_moved` in
+  `tests/test_api.py`, and an e2e step (not run).
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1293 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1295 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (the geography branch, phases 1-4; not re-run for later branches by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

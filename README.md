@@ -50,6 +50,10 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - New projects draw their regions so borders follow ridges and rivers; **Settings → Region layout** switches
   between that and the classic even blobs (changing it redraws the regions and discards history). Projects made
   earlier keep the classic layout.
+- **Settings → How the picture is read** re-reads the stored picture with another detail (cells across the longest
+  side) or colours, showing the picture beside the terrain it would give (`Pick` a terrain, then click the picture).
+  Saving redraws the terrain and regions and discards history; a new detail also clears hand-painted terrain and
+  region names (their cells move), a new palette keeps them.
 - Zoom from 1x to 8x with the scroll wheel (around the pointer), the **+**, **Fit** and **-** buttons, or, with the
   map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space
   and dragging. On a touch screen, pinch to zoom and drag with two fingers to pan. The zoom is remembered per
@@ -122,7 +126,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 1. `POST /api/projects` (multipart: `slug`, `name`, then either a `map` image or a `template`
    (`continent`, `islands`, `mountainous`, `river_valley`, `archipelago`, `wastes`, `tundra`) with optional `width`, `height`,
    `map_seed`; optional `seed`; for an image, optional `detail` and a `palette` JSON object such as `{"water": "#346eaa"}`). A new map's
-   `sea_range` and `sea_bridge` are set from its size. `POST /api/map-templates/preview` shows a template without saving, and `POST /api/map-preview` (`map`, optional `detail`, `palette`) shows the terrain a picture would be read as;
+   `sea_range` and `sea_bridge` are set from its size. `POST /api/map-templates/preview` shows a template without saving, and `POST /api/map-preview` (`map`, optional `detail`, `palette`) shows the terrain a picture would be read as, and `POST .../map-reading` (`detail`, `palette`) does the same for a saved project's stored picture (nothing saved; saving is `PUT .../config`);
    `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
 3. `POST /api/projects/{slug}/simulate`

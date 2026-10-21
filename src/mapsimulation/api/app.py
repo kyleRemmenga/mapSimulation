@@ -160,6 +160,13 @@ class ConfigBody(BaseModel):
     discard_history: bool = False
 
 
+class ReadingBody(BaseModel):
+    """How to read a project's picture: cells across its longest side, and the palette."""
+
+    detail: Annotated[int, Field(ge=16, le=1024)]
+    palette: dict[str, str] = {}
+
+
 class FillBody(BaseModel):
     count: Annotated[int, Field(ge=0, le=MAX_PEOPLES)]
 
@@ -620,6 +627,23 @@ def create_app(
         with store.heavy():
             return terrain_payload(Project(config=config, map_bytes=data).terrain_grid())
 
+    @router.post("/projects/{slug}/map-reading")
+    def read_map_again(slug: Slug, body: ReadingBody) -> dict[str, Any]:
+        """The terrain the stored picture would be read as with this detail and palette.
+
+        Nothing is saved (the DM's hand-painted corrections are left out, so the picture's own
+        reading shows); saving goes through ``PUT .../config``, behind the history guard.
+        """
+        project = store.load(slug)
+        config = parse(
+            ProjectConfig,
+            {"name": "preview", "max_dimension": body.detail, "palette": body.palette},
+        )
+        with store.heavy():
+            return terrain_payload(
+                Project(config=config, map_bytes=project.map_bytes).terrain_grid()
+            )
+
     @router.get("/projects/{slug}")
     def get_project(slug: Slug) -> dict[str, Any]:
         return summary(slug, store.load(slug))
@@ -715,11 +739,20 @@ def create_app(
     @router.put("/projects/{slug}/config")
     def put_config(slug: Slug, body: ConfigBody) -> dict[str, Any]:
         config = parse(ProjectConfig, body.config)
+
+        def change(p: Project) -> Project:
+            chosen = config
+            if chosen.max_dimension != p.config.max_dimension:
+                before = p.terrain_grid()
+                after = Project(config=chosen, map_bytes=p.map_bytes).terrain_grid()
+                if (before.width, before.height) != (after.width, after.height):
+                    # corrections and region names are cell coordinates, which a new grid moves
+                    chosen = replace(chosen, terrain_overrides=(), region_names=())
+            return p.modified(config=chosen, discard_history=body.discard_history)
+
         return mutate(
-            slug,
-            lambda p: p.modified(config=config, discard_history=body.discard_history),
-            heavy=True,  # modified() may build the new region layout to check the history
-        )
+            slug, change, heavy=True
+        )  # modified() may build the new layout to check history
 
     # ---- peoples --------------------
 

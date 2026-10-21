@@ -1278,3 +1278,78 @@ def test_the_sea_range_follows_the_size_of_a_new_map(client: TestClient) -> None
     sim = small.json()["config"]["sim"]
     assert sim["sea_range"] == 8.0
     assert sim["sea_bridge"] == 32.0
+
+
+def test_a_saved_picture_can_be_read_again_with_a_new_palette(client: TestClient) -> None:
+    files = {"map": ("m.png", _picture(), "image/png")}
+    made = client.post("/api/projects", data={"slug": "again", "name": "Again"}, files=files)
+    assert made.status_code == 201, made.text
+    before = client.get("/api/projects/again/terrain").json()["rows"]
+    palette = {"water": "#008080", "plains": "#a0522d"}
+    shown = client.post("/api/projects/again/map-reading", json={"detail": 256, "palette": palette})
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["rows"] != before
+    assert client.get("/api/projects/again/terrain").json()["rows"] == before  # nothing saved
+    bad_readings: list[dict[str, object]] = [
+        {"detail": 4, "palette": {}},
+        {"detail": 256, "palette": {"lava": "#ff0000"}},
+        {"detail": 256, "palette": {"water": "blue"}},
+    ]
+    for bad in bad_readings:
+        assert client.post("/api/projects/again/map-reading", json=bad).status_code in (400, 422)
+    assert client.post("/api/projects/nope/map-reading", json={"detail": 64}).status_code == 404
+    config = {**made.json()["config"], "palette": palette}
+    saved = client.put("/api/projects/again/config", json={"config": config})
+    assert saved.status_code == 200, saved.text
+    assert client.get("/api/projects/again/terrain").json()["rows"] == shown.json()["rows"]
+
+
+def test_a_new_detail_clears_corrections_whose_cells_moved(client: TestClient) -> None:
+    files = {"map": ("m.png", _picture(80, 60), "image/png")}
+    made = client.post("/api/projects", data={"slug": "moved", "name": "M"}, files=files)
+    assert made.status_code == 201, made.text
+    painted = client.put(
+        "/api/projects/moved/terrain-corrections",
+        json={"corrections": [{"x": 3, "y": 3, "terrain": "mountain"}]},
+    )
+    assert painted.status_code == 200, painted.text
+    config = {**painted.json()["config"], "max_dimension": 40}
+    saved = client.put("/api/projects/moved/config", json={"config": config})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["config"]["terrain_overrides"] == []
+    assert client.get("/api/projects/moved/terrain").json()["width"] == 40
+
+
+def test_detail_above_the_picture_size_keeps_corrections_and_palette_only_keeps_them(
+    client: TestClient,
+) -> None:
+    files = {"map": ("m.png", _picture(80, 60), "image/png")}
+    client.post("/api/projects", data={"slug": "same", "name": "S", "detail": "128"}, files=files)
+    painted = client.put(
+        "/api/projects/same/terrain-corrections",
+        json={"corrections": [{"x": 3, "y": 3, "terrain": "mountain"}]},
+    ).json()
+    config = {**painted["config"], "max_dimension": 512}  # 80x60 is already below both caps
+    kept = client.put("/api/projects/same/config", json={"config": config}).json()
+    assert len(kept["config"]["terrain_overrides"]) == 1
+    config = {**kept["config"], "palette": {"water": "#008080"}}
+    kept = client.put("/api/projects/same/config", json={"config": config}).json()
+    assert len(kept["config"]["terrain_overrides"]) == 1
+
+
+def test_re_reading_a_picture_with_history_needs_the_guard(client: TestClient) -> None:
+    files = {"map": ("m.png", _picture(80, 60), "image/png")}
+    client.post("/api/projects", data={"slug": "hist", "name": "H"}, files=files)
+    client.post("/api/projects/hist/peoples/fill", json={"count": 3})
+    assert client.post("/api/projects/hist/simulate").status_code == 200
+    summary = client.get("/api/projects/hist").json()
+    assert summary["event_count"] > 0
+    config = {**summary["config"], "palette": {"plains": "#008080"}}  # (the sea now reads as land)
+    refused = client.put("/api/projects/hist/config", json={"config": config})
+    assert refused.status_code == 400
+    assert "discard_history" in refused.text
+    forced = client.put(
+        "/api/projects/hist/config", json={"config": config, "discard_history": True}
+    )
+    assert forced.status_code == 200, forced.text
+    assert forced.json()["event_count"] == 0

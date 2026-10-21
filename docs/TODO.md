@@ -5,7 +5,7 @@ build an item just because it is listed. Mark one done by changing `[ ]` to `[x]
 Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
-- [ ] Real maps, next steps: re-read an existing project's picture with a new palette or detail from Settings (a layout change, so behind the history guard); suggest a palette from the picture's dominant colours; rivers and roads drawn on the picture as water/land features; a map scale (km per cell) shown on the map.
+- [ ] Real maps, next steps: suggest a palette from the picture's dominant colours; rivers and roads drawn on the picture as water/land features; a map scale (km per cell) shown on the map.
 
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
@@ -27,6 +27,8 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+
+- [x] Real maps: re-read a project's stored picture with a new detail or palette from Settings ("How the picture is read"), behind the history guard; a new detail clears corrections and region names whose cells move.
 - [x] Real maps, first step: the New project dialog shows the chosen picture beside the terrain it will be read as (`POST /map-preview`), with a detail setting (`detail` = `max_dimension`, up to 1024) and an editable colour palette (`ProjectConfig.palette`, laid over the default; "Pick" a terrain and click the picture to sample its colour). The sea range and sea bridge of a new map follow its size (`model.scaled_sea`: a tenth and two fifths of the longest side) instead of 25 and 100 cells.
 - [x] Three more map templates: archipelago (a few large islands), wastes (dry, ridged, mostly desert) and tundra (cold, snow and mountain); profile-only additions in `mapgen.py`, in the Generate form and the README. Existing templates and saved maps are unchanged.
 - [x] DM's hand toolset: History tab > "The DM's hand" orders a disaster (kind, severity, the selected region), a war, an alliance, a broken alliance or a trade route opening/closing at a year (`hand.order_event`, `POST /hand`, `engine.plan_disaster`); the server works out the facts from the world then (deterministic, favour shelters), pins the event and re-simulates the future. More tools (extinction, a split, a ruler's death) can follow.
