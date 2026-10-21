@@ -178,6 +178,7 @@ async function loadProject(slug) {
   S.slug = slug;
   remember(slug);
   S.selected = null;
+  S.hand = null;
   S.log.people = ""; // (the log's filters belong to the project they were set in)
   S.log.categories = new Set();
   S.log.pinnedOnly = false;
@@ -316,10 +317,24 @@ function ownerColor(regionId, people) {
   return hexToRgb(peopleColor(owner, people));
 }
 
+/** Whole device pixels per map cell for the map as displayed now (never below the layout scale; bitmap held to MAP_MAX_SIDE). */
+function bitmapScale(width, height, layoutScale) {
+  const shown = $("#map").clientWidth || S.layoutWidth || width * layoutScale;
+  const wanted = Math.ceil((shown * (window.devicePixelRatio || 1)) / width);
+  return Math.max(layoutScale, Math.min(wanted, Math.floor(MAP_MAX_SIDE / Math.max(width, height))));
+}
+
+const MAP_MAX_SIDE = 3072; // the longest side of the terrain bitmap, in device pixels
+
 function drawMap() {
   const { width, height } = S.terrain;
   const canvas = $("#map");
-  const scale = Math.max(1, Math.floor(900 / Math.max(width, height)));
+  // The layout size stays what the old fixed drawing gave (fit and zoom are worked out from it); the bitmap itself
+  // is drawn at whole device pixels per cell for the size now displayed, so it is sharp when zoomed or on a hi-dpi screen.
+  const layoutScale = Math.max(1, Math.floor(900 / Math.max(width, height)));
+  S.layoutWidth = width * layoutScale;
+  S.layoutHeight = height * layoutScale;
+  const scale = bitmapScale(width, height, layoutScale);
   S.scale = scale;
   canvas.width = width * scale;
   canvas.height = height * scale;
@@ -376,10 +391,12 @@ function drawMap() {
     }
   }
   ctx.putImageData(image, 0, 0);
+  if (S.zoom <= 1) canvas.style.width = `${S.layoutWidth}px`; // (a bigger bitmap must not make the map bigger)
   drawOverlay();
   $("#place-key-wrap").hidden = !$("#show-places").checked;
   $("#backdrop").hidden = !$("#show-backdrop").checked;
   canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
+  sharpenSoon(); // (the first draw happens before the map has its displayed size)
 }
 
 /** Draws one place marker of `kind` centred on (x, y): a ruin is hollow and grey. */
@@ -517,13 +534,13 @@ function describeRegion(region) {
  * (Worked out from sizes, not measured: scrollbars on a zoomed frame would change a measurement.)
  */
 function fitWidth() {
-  return Math.min($("#map").width, $(".canvas-wrap").getBoundingClientRect().width);
+  return Math.min(S.layoutWidth ?? $("#map").width, $(".canvas-wrap").getBoundingClientRect().width);
 }
 
 /** The height of the frame when the map fits it (so a zoomed frame keeps that size). */
 function fitHeight() {
   const canvas = $("#map");
-  return canvas.height ? (fitWidth() * canvas.height) / canvas.width : 0;
+  return canvas.height ? (fitWidth() * canvas.height) / canvas.width : 0; // (the bitmap's aspect equals the layout's)
 }
 
 /** Re-applies the zoom after the frame changed size (a window or panel resize). */
@@ -533,6 +550,20 @@ function refreshZoom() {
   $("#map").style.width = `${fitWidth() * S.zoom}px`;
   wrap.style.height = `${fitHeight()}px`;
   if (S.terrain) drawOverlay();
+  sharpenSoon();
+}
+
+let sharpenTimer = null;
+
+/** Redraws the terrain when the map's displayed size now wants a different bitmap resolution (debounced: zooming is bursty). */
+function sharpenSoon() {
+  clearTimeout(sharpenTimer);
+  sharpenTimer = setTimeout(() => {
+    if (!S.terrain || !S.regions) return;
+    const { width, height } = S.terrain;
+    const layoutScale = Math.max(1, Math.floor(900 / Math.max(width, height)));
+    if (bitmapScale(width, height, layoutScale) !== S.scale) drawMap();
+  }, 150);
 }
 
 function showZoom() {
@@ -561,7 +592,7 @@ function setZoom(zoom, at = null, { save = true } = {}) {
   // the frame keeps the height it had when fitted, so zooming scrolls it instead of growing it
   wrap.style.height = next === 1 ? "" : `${fitHeight()}px`;
   S.zoom = next;
-  canvas.style.width = next === 1 ? "" : `${fit * next}px`;
+  canvas.style.width = next === 1 ? `${S.layoutWidth}px` : `${fit * next}px`;
   canvas.style.maxWidth = next === 1 ? "" : "none";
   wrap.classList.toggle("zoomed", next > 1);
   const to = scrollForZoom({ scrollLeft: wrap.scrollLeft, scrollTop: wrap.scrollTop, pointerX, pointerY, oldZoom, newZoom: next });
@@ -569,6 +600,7 @@ function setZoom(zoom, at = null, { save = true } = {}) {
   wrap.scrollTop = to.top;
   showZoom();
   if (S.terrain) drawOverlay(); // (marks and names keep their screen size and stay crisp)
+  sharpenSoon();
   if (save && S.slug) {
     try { localStorage.setItem(`zoom:${S.slug}`, String(next)); } catch { /* storage unavailable */ }
   }
@@ -753,7 +785,9 @@ function setupMapEvents() {
       const last = dragPath[dragPath.length - 1];
       if (last.x !== cell.x || last.y !== cell.y) dragPath.push(cell);
     }
-    $("#hover-info").textContent = cell ? describeRegion(regionAtCell(cell)) : "";
+    const info = cell ? describeRegion(regionAtCell(cell)) : "";
+    $("#hover-info").textContent = info;
+    $("#hover-info").title = info; // (the line is cut to one row; the tooltip has all of it)
   });
   const stop = () => { painting = false; dragPath = null; };
   canvas.addEventListener("pointerup", () => {
@@ -1267,6 +1301,7 @@ function renderLogPanel() {
       h("button", { type: "submit" }, "Add to history"),
     ], { open: false }),
   );
+  const hand = handForm();
   const ages = S.eras.length > 1 ? section("log-ages", "Ages of the world", S.eras.map((age) =>
     h("div", { className: "age" },
       h("strong", {}, `${age.name.charAt(0).toUpperCase()}${age.name.slice(1)}`),
@@ -1282,7 +1317,71 @@ function renderLogPanel() {
     ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
     more,
     addNote,
+    hand,
   );
+}
+
+const HAND_ORDERS = [
+  ["disaster", "A disaster strikes"],
+  ["war", "One people declares war"],
+  ["alliance", "Two peoples ally"],
+  ["break_alliance", "An alliance is broken"],
+  ["open_trade", "A trade route opens"],
+  ["close_trade", "A trade route closes"],
+];
+const DISASTERS = ["flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor"];
+
+/**
+ * The DM's hand: orders a disaster, war, alliance or trade change at a year. The server works out the
+ * facts from the world at that moment, pins the event and re-simulates the future from there.
+ */
+function handForm() {
+  const living = allPeoples().filter((p) => S.world?.peoples[p.id]?.alive);
+  // (what was chosen survives the panel being rebuilt, e.g. by selecting a region on the map)
+  const kept = S.hand ?? (S.hand = {});
+  const remember = (name) => (event) => { kept[name] = event.target.value; };
+  const pick = (name, label) => h("label", {}, label,
+    h("select", { name, onchange: remember(name) }, living.map((p) => h("option", { value: p.id, selected: kept[name] === p.id }, p.name))));
+  const order = h("select", { name: "order", onchange: remember("order") },
+    HAND_ORDERS.map(([value, label]) => h("option", { value, selected: kept.order === value }, label)));
+  const disasterBox = h("div", {},
+    h("label", {}, "Kind", h("select", { name: "disaster", onchange: remember("disaster") }, DISASTERS.map((d) => h("option", { value: d, selected: kept.disaster === d }, d)))),
+    h("label", {}, "Severity", h("input", { name: "severity", type: "range", min: "0.05", max: "1", step: "0.05", value: kept.severity ?? "0.5", oninput: remember("severity") })),
+    h("p", { className: "muted" }, S.selected !== null && S.selected !== undefined
+      ? `Epicentre: ${S.regions.regions[S.selected].name} (the region selected on the map).`
+      : "Select a region on the map to be its epicentre."));
+  const pairBox = h("div", {}, pick("first", "First people (the aggressor in a war)"), pick("second", "Second people"));
+  const show = () => {
+    const disaster = order.value === "disaster";
+    disasterBox.hidden = !disaster;
+    pairBox.hidden = disaster;
+  };
+  order.addEventListener("change", show);
+  show();
+  return h("form", {
+    onsubmit: async (event) => {
+      event.preventDefault();
+      const form = new FormData(event.target);
+      const disaster = form.get("order") === "disaster";
+      const json = { order: form.get("order"), time: Number(form.get("time")) };
+      if (disaster) {
+        if (S.selected === null || S.selected === undefined) { toast("Select a region on the map first.", "error"); return; }
+        Object.assign(json, { region: S.selected, disaster: form.get("disaster"), severity: Number(form.get("severity")) });
+      } else {
+        const [first, second] = [form.get("first"), form.get("second")];
+        if (!first || !second || first === second) { toast("Choose two different living peoples.", "error"); return; }
+        Object.assign(json, { actors: [first, second] });
+      }
+      if (!(await ask(`Make this happen in ${formatYear(json.time)} and re-simulate everything after it? Your pinned events stay.`, "Do it"))) return;
+      await mutate("/hand", { method: "POST", json }, "It happens. The future was re-simulated from there.");
+    },
+  }, section("log-hand", "The DM's hand", [
+    h("label", {}, "What happens", order),
+    h("label", { className: "inline" }, "Year", h("input", { name: "time", type: "number", step: "any", value: kept.time ?? Math.round(S.time), required: true, style: "width:6rem", oninput: remember("time") })),
+    disasterBox,
+    pairBox,
+    h("button", { type: "submit" }, "Make it so"),
+  ], { open: false }));
 }
 
 /** A people's name as a button that opens its Details tab. */

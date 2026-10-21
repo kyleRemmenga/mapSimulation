@@ -40,6 +40,9 @@ class Template(StrEnum):
     ISLANDS = "islands"
     MOUNTAINOUS = "mountainous"
     RIVER_VALLEY = "river_valley"
+    ARCHIPELAGO = "archipelago"
+    WASTES = "wastes"
+    TUNDRA = "tundra"
 
 
 @dataclass(frozen=True)
@@ -61,6 +64,12 @@ _PROFILES: dict[Template, _Profile] = {
     Template.ISLANDS: _Profile(0.28, 0.1, False, 0.0, 7, 0.08, 0.01, 0.03, 0.25, 0),
     Template.MOUNTAINOUS: _Profile(0.55, 0.5, True, 0.0, 4, 0.35, 0.08, 0.03, 0.20, 2),
     Template.RIVER_VALLEY: _Profile(0.6, 0.35, False, 0.6, 4, 0.12, 0.02, 0.04, 0.25, 4),
+    # a few large islands, between the one continent and a scatter of small ones
+    Template.ARCHIPELAGO: _Profile(0.38, 0.25, False, 0.0, 5, 0.12, 0.02, 0.06, 0.25, 0),
+    # dry, broken country: desert over most of it, ridges, one or two rivers
+    Template.WASTES: _Profile(0.6, 0.45, True, 0.0, 4, 0.15, 0.02, 0.5, 0.05, 1),
+    # cold land: heavy snow and mountain, thin forest, little desert
+    Template.TUNDRA: _Profile(0.5, 0.7, True, 0.0, 4, 0.3, 0.3, 0.0, 0.2, 2),
 }
 
 

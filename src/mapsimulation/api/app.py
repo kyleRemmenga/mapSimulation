@@ -49,6 +49,7 @@ from mapsimulation.edit import (
     reroll,
     warnings_in,
 )
+from mapsimulation.hand import order_event
 from mapsimulation.history import (
     era_views,
     event_regions,
@@ -189,6 +190,17 @@ class RenameBody(BaseModel):
 
 class CompareBody(BaseModel):
     variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
+
+
+class HandBody(BaseModel):
+    """An order from the DM's hand (see ``hand.order_event``)."""
+
+    order: Annotated[str, Field(max_length=40)]
+    time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
+    actors: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=2)] = []
+    region: Annotated[int, Field(ge=0, le=10**6)] | None = None
+    disaster: Annotated[str, Field(max_length=40)] = "earthquake"
+    severity: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = 0.5
 
 
 class RerollBody(BaseModel):
@@ -1058,6 +1070,25 @@ def create_app(
             }
             event = parse(Event, data)
             return insert_event(p, event, mode=mode)
+
+        return mutate(slug, change, heavy=True)
+
+    @router.post("/projects/{slug}/hand", status_code=201)
+    def hand_order(slug: Slug, body: HandBody) -> dict[str, Any]:
+        """Order a disaster, war, alliance or trade change at a moment; the future re-simulates."""
+
+        def change(p: Project) -> EditResult:
+            event = order_event(
+                p,
+                new_event_id(p),
+                body.order,
+                body.time,
+                actors=tuple(body.actors),
+                region=body.region,
+                disaster=body.disaster,
+                severity=body.severity,
+            )
+            return insert_event(p, event, mode="resimulate")
 
         return mutate(slug, change, heavy=True)
 

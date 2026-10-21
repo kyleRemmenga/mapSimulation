@@ -241,6 +241,24 @@ await page.waitForSelector("#mode-hint:not([hidden])");
 await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.4);
 await page.waitForSelector(".toast:has-text('Homeland set')");
 
+// the DM's hand: select a region, order a disaster there, and the history gains a pinned disaster
+await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.4);
+await page.click("#tab-log");
+await page.click("#panel-log summary:has-text(\"The DM's hand\")");
+await page.selectOption('#panel-log select[name="order"]', "disaster");
+await page.selectOption('#panel-log select[name="disaster"]', "earthquake");
+await page.fill('#panel-log form input[name="time"] >> nth=1', "40");
+await page.click('#panel-log button:has-text("Make it so")');
+await page.waitForSelector("#confirm-dialog[open]");
+await page.click("#confirm-ok");
+await page.waitForSelector(".toast:has-text('It happens')");
+await page.click("#tab-log");
+await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Disaster');
+await page.click('#panel-log .chip:has-text("Pinned only")');
+await page.waitForFunction(() => document.querySelectorAll("#panel-log .event").length > 0);
+await page.click('#panel-log .chip:has-text("Pinned only")'); // off again
+await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Disaster'); // off again
+
 // a people's history from the Peoples tab, narrowed by category chips
 await page.click("#tab-log");
 await page.selectOption('#panel-log select[aria-label="Filter by people"] >> nth=0', { value: "" }); // clear the earlier filter
@@ -523,6 +541,20 @@ await page.setViewportSize({ width: 1280, height: 900 });
 assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and widening the window keeps the panel width you chose");
 }
 
+// hovering never changes the toolbar's height (a wrapping hover line once pushed the map down under the cursor)
+{
+  const wideView = page.viewportSize();
+  await page.setViewportSize({ width: 520, height: wideView.height });
+  const bar = () => page.evaluate(() => document.querySelector(".map-tools").getBoundingClientRect().height);
+  const box = await page.locator("#map").boundingBox();
+  const idle = await bar();
+  for (let k = 1; k < 8; k++) {
+    await page.mouse.move(box.x + (box.width * k) / 8, box.y + (box.height * k) / 8);
+    assert.equal(await bar(), idle, "the toolbar keeps its height while hovering");
+  }
+  await page.setViewportSize(wideView);
+}
+
 // ---- zooming and panning the map ------------------------------------------------------------
 {
   const canvas = page.locator("#map");
@@ -550,6 +582,8 @@ assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and 
   assert.equal(await label(), "125%");
   assert.ok((await width()) > fit * 1.2, "the wheel zooms in");
   assert.equal(await page.evaluate(() => window.scrollY), 0, "zooming does not scroll the page");
+  // the terrain is redrawn at the displayed size, so a zoomed map is sharper than the fitted one
+  await page.waitForFunction(() => document.querySelector("#map").width > 880);
   const once = await spot();
   assert.ok(Math.abs(once.x - was.x) < 0.006 && Math.abs(once.y - was.y) < 0.006, `the pointer drifted (${JSON.stringify(was)} -> ${JSON.stringify(once)})`);
   await page.mouse.wheel(0, -120);

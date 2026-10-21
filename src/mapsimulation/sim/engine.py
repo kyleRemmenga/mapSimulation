@@ -47,6 +47,7 @@ from mapsimulation.model import (
     people_payload,
 )
 from mapsimulation.project import SimulationTooLargeError
+from mapsimulation.regions import RegionMap
 from mapsimulation.sim.setup import make_name
 from mapsimulation.sim.state import (
     MAX_POPULATION,
@@ -1093,6 +1094,14 @@ class _Engine:
                 if key not in self.pending["war_end"]:
                     self._schedule_war_end(key, time)
         elif event.kind in (EventKind.DISASTER, EventKind.WAR_ENDED):
+            if event.kind == EventKind.DISASTER:
+                # (as for a natural one: places in ruined land fall; a people that lost its
+                # capital raises another)
+                ruins = event.payload.get("ruins")
+                if isinstance(ruins, dict):
+                    self._ruin_places([int(r) for r in ruins if r.isdigit()], time, "disaster")
+                for pid in event.actors:
+                    self._reseat(pid, time)
             for pid in event.actors:
                 if self.state.is_alive(pid):
                     self._dies_out(pid, time)
@@ -2321,23 +2330,7 @@ class _Engine:
 
     def _blast_zone(self, epicentre: int, size: int) -> list[int]:
         """The ``size`` land regions nearest ``epicentre`` (spreading across shared borders)."""
-        regions = self.ctx.regions
-        cx, cy = regions.regions[epicentre].centroid
-        seen = {epicentre}
-        frontier = [epicentre]
-        while len(seen) < size and frontier:
-            layer = {n for r in frontier for n in regions.neighbors[r]} - seen
-            ordered = sorted(
-                layer,
-                key=lambda r: (
-                    (regions.regions[r].centroid[0] - cx) ** 2
-                    + (regions.regions[r].centroid[1] - cy) ** 2,
-                    r,
-                ),
-            )
-            frontier = ordered[: size - len(seen)]
-            seen.update(frontier)
-        return sorted(seen)
+        return blast_zone(self.ctx.regions, epicentre, size)
 
     def _plague(self, time: float) -> None:
         """A sickness in one people (bigger peoples catch it more often) that may spread."""
@@ -2378,6 +2371,102 @@ class _Engine:
             return False  # a pinned extinction for this people is waiting; let that one happen
         self._emit(time, EventKind.EXTINCTION, (pid,), f"The {_p(pid)} pass out of history.")
         return True
+
+
+def blast_zone(regions: RegionMap, epicentre: int, size: int) -> list[int]:
+    """The ``size`` land regions nearest ``epicentre`` (spreading across shared borders)."""
+    cx, cy = regions.regions[epicentre].centroid
+    seen = {epicentre}
+    frontier = [epicentre]
+    while len(seen) < size and frontier:
+        layer = {n for r in frontier for n in regions.neighbors[r]} - seen
+        ordered = sorted(
+            layer,
+            key=lambda r: (
+                (regions.regions[r].centroid[0] - cx) ** 2
+                + (regions.regions[r].centroid[1] - cy) ** 2,
+                r,
+            ),
+        )
+        frontier = ordered[: size - len(seen)]
+        seen.update(frontier)
+    return sorted(seen)
+
+
+@dataclass(frozen=True)
+class DisasterPlan:
+    """A disaster the DM orders, worked out from the world then (see ``plan_disaster``)."""
+
+    actors: tuple[str, ...]
+    region: int
+    text: str
+    payload: dict[str, JsonValue]
+
+
+def plan_disaster(
+    ctx: SimContext, state: WorldState, time: float, kind: str, epicentre: int, severity: float
+) -> DisasterPlan:
+    """The event fields of a disaster of ``kind`` at ``epicentre``, with no dice.
+
+    Uses the same reach, ruin threshold and loss formula as a natural one, but every roll takes
+    its mean (a natural disaster's losses are 0.6 to 1.0 of the formula, a meteor ruins the
+    nearest 60% of what it hits), and peoples sheltered by favour lose less. At most
+    ``MAX_ACTORS`` peoples are named, the most affected first.
+    """
+    meteor = kind == "meteor"
+    regions = ctx.regions
+    if kind == "plague":
+        hit: list[int] = []
+        owner = state.owner[epicentre]
+        owners = [owner] if owner is not None else []
+        casualties = {pid: min(0.6, severity * 0.55) for pid in owners}
+        ruined: list[int] = []
+    else:
+        share = _METEOR_REACH_SHARE if meteor else _REACH_SHARE
+        hit = blast_zone(regions, epicentre, 1 + int(severity * share * len(regions.regions)))
+        owners = sorted({o for r in hit if (o := state.owner[r]) is not None})
+        casualties = {}
+        for pid in owners:
+            held = state.regions_of[pid]
+            fraction = severity * (0.15 + 0.55 * len(held & set(hit)) / len(held)) * 0.8
+            casualties[pid] = min(0.97 if meteor else 0.9, fraction * (2.0 if meteor else 1.0))
+        cx, cy = regions.regions[epicentre].centroid
+        nearest = sorted(
+            hit,
+            key=lambda r: (
+                (regions.regions[r].centroid[0] - cx) ** 2
+                + (regions.regions[r].centroid[1] - cy) ** 2,
+                r,
+            ),
+        )
+        ruined = nearest[: round(len(hit) * _METEOR_RUIN_SHARE)] if meteor else []
+        if severity >= _RUIN_SEVERITY and epicentre not in ruined:
+            ruined.append(epicentre)
+    owners = sorted(owners, key=lambda pid: (-casualties.get(pid, 0.0), pid))[:MAX_ACTORS]
+    named = set(owners)
+    casualties = {
+        pid: share * (1.0 - _FAVOR_SHELTER * state.person(pid).favor)
+        for pid, share in casualties.items()
+        if pid in named
+    }
+    lost = sorted(r for r in ruined if state.owner[r] in named)
+    ruined = sorted(r for r in ruined if state.owner[r] is None or state.owner[r] in named)
+    recovers = time + ctx.params.ruin_years
+    payload: dict[str, JsonValue] = {
+        "type": kind,
+        "severity": severity,
+        "regions": list[JsonValue](hit),
+        "casualties": dict[str, JsonValue](casualties),
+        "lost_regions": list[JsonValue](lost),
+        "ruins": {str(r): recovers for r in ruined},
+    }
+    people_ids = sorted(owners)
+    return DisasterPlan(
+        tuple(people_ids),
+        epicentre,
+        _disaster_text(kind, epicentre, severity, people_ids, len(ruined)),
+        payload,
+    )
 
 
 def _disaster_text(

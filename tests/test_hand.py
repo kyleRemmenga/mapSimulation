@@ -1,0 +1,167 @@
+"""The DM's hand: orders become valid events, and the future follows from them."""
+
+import functools
+from collections.abc import Callable
+from dataclasses import replace
+
+import pytest
+
+from mapsimulation.edit import insert_event, new_event_id
+from mapsimulation.hand import order_event, world_at
+from mapsimulation.model import Event, EventKind, ProjectConfig
+from mapsimulation.project import Project, ProjectError
+from mapsimulation.sim.run import fill_peoples, simulate_project
+from test_edit import QUIET
+from test_sim_setup_run import project
+
+K = EventKind
+
+
+@functools.cache
+def world() -> Project:
+    config = ProjectConfig(
+        name="hand", seed=5, target_cells_per_region=60, sim=QUIET, end_year=600.0
+    )
+    return simulate_project(fill_peoples(project(config=config), 3))
+
+
+def order(
+    p: Project,
+    kind: str,
+    time: float = 300.0,
+    *,
+    actors: tuple[str, ...] = (),
+    region: int | None = None,
+    disaster: str = "earthquake",
+    severity: float = 0.5,
+) -> Event:
+    return order_event(
+        p,
+        new_event_id(p),
+        kind,
+        time,
+        actors=actors,
+        region=region,
+        disaster=disaster,
+        severity=severity,
+    )
+
+
+def casualties(event: Event) -> dict[str, float]:
+    found = event.payload["casualties"]
+    assert isinstance(found, dict)
+    return {k: float(v) for k, v in found.items() if isinstance(v, int | float)}
+
+
+def owned_region(p: Project, time: float) -> tuple[int, str]:
+    _, state = world_at(p, time)
+    region = next(r for r, o in enumerate(state.owner) if o is not None)
+    owner = state.owner[region]
+    assert owner is not None
+    return region, owner
+
+
+def test_a_war_order_is_an_ordinary_war() -> None:
+    p = world()
+    a, b = (x.id for x in p.peoples[:2])
+    event = order(p, "war", actors=(a, b))
+    assert event.kind is K.WAR_DECLARED
+    assert event.actors == (a, b)
+    result = insert_event(p, event)
+    assert any(e.id == event.id and e.pinned and e.source == "dm" for e in result.project.events)
+
+
+def test_a_disaster_order_hurts_the_peoples_it_reaches_and_replays() -> None:
+    p = world()
+    region, owner = owned_region(p, 300.0)
+    event = order(p, "disaster", region=region, disaster="earthquake", severity=0.9)
+    assert event.kind is K.DISASTER
+    assert owner in event.actors
+    assert event.payload["casualties"]
+    assert str(region) in event.payload["ruins"]  # pyright: ignore[reportOperatorIssue]
+    result = insert_event(p, event)
+    assert not result.warnings
+    _, after = world_at(result.project, 300.0)
+    _, before = world_at(p, 299.0)
+    assert after.population_at(owner, 300.0) < before.population_at(owner, 299.0)
+
+
+def test_a_disaster_order_is_deterministic() -> None:
+    p = world()
+    region, _ = owned_region(p, 300.0)
+    assert order(p, "disaster", region=region, severity=0.7) == order(
+        p, "disaster", region=region, severity=0.7
+    )
+
+
+def test_a_plague_hits_only_the_people_at_its_centre() -> None:
+    p = world()
+    region, owner = owned_region(p, 300.0)
+    event = order(p, "disaster", region=region, disaster="plague", severity=0.6)
+    assert event.actors == (owner,)
+    assert event.payload["regions"] == []
+
+
+def test_favour_shelters_a_people_from_an_ordered_disaster() -> None:
+    p = world()
+    region, owner = owned_region(p, 300.0)
+    plain = order(p, "disaster", region=region, severity=0.8)
+    blessed = replace(
+        p, peoples=tuple(replace(x, favor=1.0) if x.id == owner else x for x in p.peoples)
+    )
+    kept = order(blessed, "disaster", region=region, severity=0.8)
+    assert casualties(kept)[owner] < casualties(plain)[owner]
+
+
+def test_alliance_then_breaking_it() -> None:
+    p = world()
+    a, b = (x.id for x in p.peoples[:2])
+    allied = insert_event(p, order(p, "alliance", 200.0, actors=(a, b))).project
+    broken = order(allied, "break_alliance", 201.0, actors=(a, b))
+    assert broken.kind is K.TREATY_BROKEN
+    insert_event(allied, broken)
+
+
+def test_trade_orders_carry_their_action() -> None:
+    p = world()
+    a, b = (x.id for x in p.peoples[:2])
+    assert order(p, "open_trade", actors=(a, b)).payload == {"action": "open"}
+    assert order(p, "close_trade", actors=(a, b)).payload == {"action": "close"}
+
+
+def test_bad_orders_are_refused() -> None:
+    p = world()
+    bad: list[Callable[[], Event]] = [
+        lambda: order(p, "nonsense"),
+        lambda: order(p, "war", actors=("only-one",)),
+        lambda: order(p, "war", actors=("ghost", "other")),
+        lambda: order(p, "disaster"),
+        lambda: order(p, "disaster", region=10**6),
+        lambda: order(p, "disaster", region=0, disaster="tsunami"),
+        lambda: order(p, "disaster", region=0, severity=2.0),
+    ]
+    for case in bad:
+        with pytest.raises(ProjectError):
+            case()
+
+
+def test_an_ordered_disaster_ruins_the_places_in_the_region_and_reseats_the_capital() -> None:
+    p = world()
+    _, state = world_at(p, 300.0)
+    capital = next(pl for pl in state.places.values() if pl.kind == "capital" and pl.fell is None)
+    event = order(p, "disaster", region=capital.region, severity=1.0)
+    after = insert_event(p, event).project
+    falls = [
+        e
+        for e in after.events
+        if e.kind is K.PLACE and e.time == 300.0 and e.payload.get("action") == "fall"
+    ]
+    assert any(e.region == capital.region for e in falls)
+    _, then = world_at(after, 301.0)
+    assert then.places[capital.id].fell is not None
+
+
+def test_a_war_between_the_same_people_is_refused() -> None:
+    a = world().peoples[0].id
+    with pytest.raises(ProjectError):
+        order(world(), "war", actors=(a, a))

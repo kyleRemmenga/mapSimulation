@@ -31,7 +31,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 
 1. **New project…**: give it a name, then either upload a map image (PNG, JPEG, WEBP, GIF or BMP; water, plains,
    forest, mountains, desert and snow are told apart by colour, and you can correct any cell afterwards in
-   Settings) or choose **Generate one** (continent, islands, mountainous or river valley; preview and re-roll
+   Settings) or choose **Generate one** (continent, islands, mountainous, river valley, archipelago, wastes or tundra; preview and re-roll
    before you commit).
 2. Add peoples by hand, or use **Or add random peoples** to roll a set with their own temperaments.
 3. Press **Simulate history**, then drag the timeline to watch the map change.
@@ -98,6 +98,9 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 **Editing and comparing**
 - Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating
   what follows (pinned events are kept; any that can no longer happen come back as visible warnings).
+- **History > The DM's hand** makes something happen at a year you choose: a disaster (kind, severity, centred on the
+  region selected on the map), a war, an alliance or its breaking, or a trade route opening or closing. The facts are
+  worked out from the world at that moment (no dice), the event is pinned, and everything after it is re-simulated.
 - **Settings > Alternate timelines** re-rolls the whole history with other dice (a variant number) and sets it
   beside the current one without saving; **Keep the other timeline** makes it the history. (It compares
   timelines, not seeds: a new seed redraws the map.)
@@ -115,7 +118,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 ## Typical flow (HTTP)
 
 1. `POST /api/projects` (multipart: `slug`, `name`, then either a `map` image or a `template`
-   (`continent`, `islands`, `mountainous`, `river_valley`) with optional `width`, `height`,
+   (`continent`, `islands`, `mountainous`, `river_valley`, `archipelago`, `wastes`, `tundra`) with optional `width`, `height`,
    `map_seed`; optional `seed`). `POST /api/map-templates/preview` shows a template without saving;
    `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
@@ -123,6 +126,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `pinned`, `start`, `end`; `touched=true` adds per-region counts of the chosen events),
    `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
+   `POST .../hand` (`order`, `time`, plus `actors` for a war, alliance or trade order, or `region`, `disaster`, `severity` for a disaster) inserts a pinned order and re-simulates what follows.
    `GET .../eras` (named ages), `POST .../rename` (`kind`, `id`, `name`), `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
    relationships and a people's page (key events, rulers, wars with their names, causes and commanders, culture, faith, places).
    `POST .../compare` (`variant`) returns the current history and a re-rolled one side by side without saving; `GET .../export.md` and `GET .../print.html` export the chronicle.

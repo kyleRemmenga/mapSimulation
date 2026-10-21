@@ -517,6 +517,50 @@ def test_adding_a_note_and_rerolling_the_future_with_warnings(client: TestClient
     assert infinite.status_code in {400, 422}
 
 
+def test_the_dms_hand_orders_a_disaster_and_a_war(client: TestClient) -> None:
+    body = simulated(client)
+    alive = [
+        pid
+        for pid, p in client.get("/api/projects/aldoria/state?time=100").json()["peoples"].items()
+        if p["alive"]
+    ]
+    assert body["peoples"]
+    assert len(alive) >= 2
+    a, b = alive[:2]
+    war = client.post(
+        "/api/projects/aldoria/hand",
+        json={"order": "war", "time": 100.0, "actors": [a, b]},
+    )
+    assert war.status_code == 201, war.text
+    quake = client.post(
+        "/api/projects/aldoria/hand",
+        json={
+            "order": "disaster",
+            "time": 150.0,
+            "region": 0,
+            "disaster": "flood",
+            "severity": 0.9,
+        },
+    )
+    assert quake.status_code == 201, quake.text
+    events = client.get("/api/projects/aldoria/events?limit=1000").json()["events"]
+    ordered = [e for e in events if e["source"] == "dm"]
+    assert {e["kind"] for e in ordered} == {"war_declared", "disaster"}
+    assert all(e["pinned"] for e in ordered)
+    for bad in (
+        {"order": "nonsense", "time": 1.0},
+        {"order": "war", "time": 1.0, "actors": [a]},
+        {"order": "disaster", "time": 1.0},
+        {"order": "disaster", "time": 1.0, "region": 0, "severity": 5},
+        {"order": "disaster", "time": 1.0, "region": 0, "disaster": "tsunami"},
+    ):
+        assert client.post("/api/projects/aldoria/hand", json=bad).status_code in {400, 422}
+    assert (
+        client.post("/api/projects/nope/hand", json={"order": "war", "time": 1.0}).status_code
+        == 404
+    )
+
+
 def test_skipped_pinned_events_are_reported_in_the_response_and_the_log(client: TestClient) -> None:
     body = simulated(client, peoples=4)
     a = body["peoples"][0]["id"]
