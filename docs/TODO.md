@@ -20,11 +20,10 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Inbox
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
-- [ ] Review follow-up: `_river_crossings` also joins bays and lake slivers (changes histories: re-pin `GOLDEN` and
-      run the balance check).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Review follow-up: `_river_crossings` joined bays and lake slivers. Shipped as a new region layout (3, `LAYOUT_RIVERS`: only a thin line of water of at least 6 cells is a river) rather than a history change, so layouts 1 and 2 and `GOLDEN` are untouched.
 
 - [x] Wars with several fronts: `SimParams.front_strain` (default 0.5; 0 = off; schema 7 zeroes it for saved projects). A people at war can be targeted and can open up to 3 fronts, each extra war dividing its strength by 1 + strain. Balance, 12 worlds x 1000 years, 0 -> 0.5: 4 peoples wars/century 2.21 -> 2.15, extinct share 0.207 -> 0.176; 8 peoples 3.95 -> 4.34, 0.311 -> 0.313.
 - [x] Map generation: richer terrain within a template: a `coast` noise gives bays, capes and peninsulas, `lakes` drops small enclosed lakes inland (never splitting a landmass), and continent and archipelago now get rivers (`mapgen._Profile`, `_add_lakes`). New projects only.

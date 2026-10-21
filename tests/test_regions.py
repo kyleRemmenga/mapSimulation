@@ -380,3 +380,93 @@ def test_natural_layout_keeps_region_sizes_balanced(template: str) -> None:
     rm = build_regions(grid, seed=2, target_cells_per_region=60, layout=2)
     check_invariants(grid, rm, crossings=True)
     assert max(r.cell_count for r in rm.regions) <= 4 * 60
+
+
+# --- layout 3: only real rivers are crossings ---------------------------------------------------
+
+
+def river_cells(cells: NDArray[np.uint8]) -> NDArray[np.bool_]:
+    return regions_module._river_cells(cells)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_long_thin_line_of_water_is_a_river() -> None:
+    cells = np.full((12, 20), int(P), dtype=np.uint8)
+    cells[:8, 9] = int(W)
+    assert river_cells(cells)[:8, 9].all()
+    assert river_cells(cells).sum() == 8
+
+
+def test_a_short_inlet_or_a_pool_is_not_a_river() -> None:
+    cells = np.full((12, 20), int(P), dtype=np.uint8)
+    cells[:3, 4] = int(W)  # an inlet three cells long
+    cells[8, 14] = int(W)  # a one-cell pool
+    assert not river_cells(cells).any()
+
+
+def test_open_water_is_not_a_river_and_a_river_stops_where_the_sea_begins() -> None:
+    cells = np.full((16, 20), int(P), dtype=np.uint8)
+    cells[10:, :] = int(W)  # the sea along the bottom
+    cells[:10, 9] = int(W)  # a river running into it
+    found = river_cells(cells)
+    assert found[:9, 9].all()
+    assert not found[11:, :].any()  # (open water, wide)
+
+
+def test_layout_3_joins_across_a_river_but_not_a_short_cut() -> None:
+    def crossings(cells: NDArray[np.uint8], layout: int) -> int:
+        total = 0
+        for seed in range(8):
+            rm = build_regions(
+                TerrainGrid(cells), seed=seed, target_cells_per_region=40, layout=layout
+            )
+            for y in range(cells.shape[0]):
+                a, b = int(rm.labels[y, 8]), int(rm.labels[y, 10])
+                total += (
+                    a >= 0
+                    and b >= 0
+                    and a != b
+                    and b in rm.neighbors[a]
+                    and rm.barrier(a, b) == regions_module.RIVER_BARRIER
+                )
+        return total
+
+    river = np.full((8, 20), int(P), dtype=np.uint8)
+    river[:7, 9] = int(W)
+    assert crossings(river, 3) > 0
+    pool = np.full((8, 20), int(P), dtype=np.uint8)
+    pool[:5, 9] = int(W)  # a five-cell cut (one short of a river) with a ford at the bottom
+    assert crossings(pool, 2) > 0  # (layout 2 joins across it)
+    assert crossings(pool, 3) == 0
+
+
+def test_layout_3_differs_from_layout_2_only_where_crossings_do() -> None:
+    cells = np.full((12, 20), int(P), dtype=np.uint8)
+    cells[4:6, 9] = int(W)
+    two = build_regions(TerrainGrid(cells), seed=1, target_cells_per_region=40, layout=2)
+    three = build_regions(TerrainGrid(cells), seed=1, target_cells_per_region=40, layout=3)
+    assert (two.labels == three.labels).all()  # (the same regions)
+    assert two.fingerprint() == three.fingerprint()
+
+
+def test_a_sea_along_the_map_edge_is_not_a_river() -> None:
+    cells = np.full((20, 20), int(P), dtype=np.uint8)
+    cells[:2, :] = int(W)  # a two-deep sea along the top edge
+    assert not river_cells(cells).any()
+
+
+def test_switching_between_layouts_2_and_3_needs_consent_once_history_exists() -> None:
+    from dataclasses import replace
+
+    from mapsimulation.project import ProjectError
+    from test_layout import simulated
+
+    p = simulated()
+    p = p.modified(config=replace(p.config, layout_version=2), discard_history=True)
+    p = p.modified(config=replace(p.config, layout_version=2))
+    from mapsimulation.sim.run import fill_peoples, simulate_project
+
+    p = simulate_project(fill_peoples(p, 3))
+    assert p.has_region_references()
+    with pytest.raises(ProjectError):
+        p.modified(config=replace(p.config, layout_version=3))
+    assert p.modified(config=replace(p.config, layout_version=3), discard_history=True).events == ()

@@ -97,7 +97,7 @@ from mapsimulation.model import (
     scaled_sea,
 )
 from mapsimulation.project import EventNotFoundError, Project, ProjectError, short_error
-from mapsimulation.regions import LAYOUT_NATURAL
+from mapsimulation.regions import LAYOUT_RIVERS
 from mapsimulation.relations import Relation, relations
 from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
 from mapsimulation.sim.state import (
@@ -590,8 +590,8 @@ def create_app(
             fields["palette"] = parse_palette(palette)
         config = parse(ProjectConfig, fields)  # (validates the seed etc. before any real work)
         config = replace(
-            config, layout_version=LAYOUT_NATURAL
-        )  # (new projects get natural regions)
+            config, layout_version=LAYOUT_RIVERS
+        )  # (new projects get the newest regions: natural, rivers only)
         if map is not None:
             data = map.file.read(MAX_MAP_BYTES + 1)
             if len(data) > MAX_MAP_BYTES:
