@@ -196,13 +196,13 @@ await page.click('#confirm-dialog button[data-close]');
 assert.ok(!(await page.locator("#clear-history").isHidden()), "history must survive a declined discard");
 
 // the region layout: new projects follow ridges and rivers; switching it also needs consent
-assert.equal(await page.locator('#panel-settings select[name="layout_version"]').inputValue(), "2");
+assert.equal(await page.locator('#panel-settings select[name="layout_version"]').inputValue(), "3");
 await page.selectOption('#panel-settings select[name="layout_version"]', "1");
 await page.click('#panel-settings button.primary >> text=Save settings');
 await page.waitForSelector("#confirm-dialog[open]");
 await page.click('#confirm-dialog button[data-close]');
 assert.ok(!(await page.locator("#clear-history").isHidden()), "history must survive a declined layout switch");
-await page.selectOption('#panel-settings select[name="layout_version"]', "2");
+await page.selectOption('#panel-settings select[name="layout_version"]', "3");
 
 
 // ---- more of the UI -------------------------------------------------------------------------

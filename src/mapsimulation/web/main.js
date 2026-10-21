@@ -1750,6 +1750,7 @@ const SIM_LABELS = {
   sea_gap_effect: "Difficulty of crossing wide water (0 = none)",
   sea_bridge: "Extra reach to join far-off islands (cells; 0 = none)",
   barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
+  front_strain: "Strength lost to each extra war a people fights at once (0 = one war at a time)",
 };
 
 function renderSettings() {
@@ -1777,7 +1778,8 @@ function renderSettings() {
       ),
       h("label", {}, "Region layout", h("select", { name: "layout_version" },
         h("option", { value: "1", selected: layoutValue === "1" }, "Classic (even blobs)"),
-        h("option", { value: "2", selected: layoutValue === "2" }, "Follows ridges and rivers"))),
+        h("option", { value: "2", selected: layoutValue === "2" }, "Follows ridges and rivers (also joins across bays)"),
+        h("option", { value: "3", selected: layoutValue === "3" }, "Follows ridges and rivers (rivers only)"))),
       h("p", { className: "muted" }, "Changing the seed, region size or layout redraws the regions and discards existing history."),
     ]),
     pictureSection(c, draft),

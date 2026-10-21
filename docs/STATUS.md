@@ -4,7 +4,8 @@ Last updated: 2026-10-21. PRs #1-#17 are merged into `main` (#14: map dimming, t
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
 `feature/reread-map` (PR #17) is merged (re-reading a saved project's picture from Settings, suggesting a palette from a picture; below).
-Branch `feature/richer-terrain` (PR #18) is merged (richer generated maps, below). Branch `feature/fold-history` (uncommitted, no PR yet) folds the History tab's events (below).
+`feature/richer-terrain` (PR #18, merged: richer generated terrain, and the DM's hand after a split) and `fix/time-slider-follows-end` (PR #19, merged)
+followed. `feature/war-fronts` (PR #21, merged) added wars on several fronts (below). `feature/layout-3` (PR #22, merged) added region layout 3 (rivers only; Geography phase 1 below). Branch `feature/fold-history` (PR #23) folds the History tab's events (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -116,11 +117,14 @@ usage is in `README.md`.
   `panStep`, `clampSideWidth`, `tabAfterKey`) are unit tested. Also new: `docs/TODO.md` and `.claude/commands/todo.md`.
 - Geography, phase 1 (branch `feature/geography`, committed): `RegionMap.barriers` (derived border strength per
   neighbouring pair, 0 open .. 1 a wall, from the terrain either side via `regions.BARRIER`; not in the fingerprint).
-  `ProjectConfig.layout_version`: 1 classic (default, what every saved project keeps) or 2 natural (watershed growth so
+  `ProjectConfig.layout_version`: 1 classic (default, what every saved project keeps), 2 natural (also joins across bays; watershed growth so
   borders settle on ridges and river banks, seeds on passable land, regions across a single-cell river become
   neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects and sets `land_value`, `barrier_effect` and `isolation_effect` to 0 in their
-`sim` params, so re-simulating an old project keeps the rules it was made under); `POST /projects` sets 2
-  for new ones; layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
+`sim` params, so re-simulating an old project keeps the rules it was made under); `POST /projects` sets 3
+  for new ones (layout 3, branch `feature/layout-3`, uncommitted when written: draws regions exactly like 2, same labels and
+  fingerprint, but only joins regions across a real river, a thin line of water (not covered by an all-water 3x3 block)
+  of at least `MIN_RIVER_CELLS` = 6 cells, so inlets, pools and bay mouths no longer count; layouts 1 and 2 are unchanged
+  and `GOLDEN` is untouched; no schema bump, `layout_version` now allows 1..3; the Settings select has a third option); layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
   (neighbour id string -> strength). UI: Settings "Region layout" select, Region panel lists borders with a word from
   `lib.js borderWord`. Phase 3 (below) makes the rules read barriers; phase 4 adds isolation splits.
 - Geography, phase 2 (branch `feature/geography`, committed): land value. `state.region_value(region, land_value)` =
@@ -261,6 +265,16 @@ usage is in `README.md`.
   (`main.js suggestButton`, `paletteEditor.apply`); it fills the rows, which stay editable, or toasts when nothing clear is found. Tests:
   `test_a_palette_is_suggested_from_a_pictures_colours` in `tests/test_api.py`, `test_suggest_palette_names_the_terrains_a_picture_uses`
   in `tests/test_mapgrid.py`, and the e2e smoke script.
+- Wars with several fronts (`feature/war-fronts`, uncommitted): `SimParams.front_strain` (default 0.5; 0 = off). A people already at
+  war can be chosen as a war target (`engine._rival_peoples` via `_may_take_front`) and can open another front itself
+  (`_maybe_open_front`, called from `_act` while at war; no draw unless fronts are on and it holds fewer than `_MAX_FRONTS` = 3 wars; odds
+  divided by 1 + strain x fronts). `_strength` divides by 1 + strain x (open wars - 1). All exactly neutral when off; the reducer is
+  unchanged. An ally is not called into a war while it already holds `_MAX_FRONTS` wars (checked before the draw), but a principal that several allies fight can still end up with more than three. Storage schema 7 (`_migrate_6_to_7`) zeroes it for saved projects;
+  `NO_LORE_RULES` has `front_strain=0`; Settings label added (`SIM_LABELS`). `GOLDEN` re-pinned, `DECISIONS` unchanged. Two fixture tests
+  were retuned to other seeds/variants (`test_culture` `busy_run(8)`, `test_split_project` `variant=3`) because they depended on one
+  particular history. New `tests/test_sim_fronts.py`, plus a storage migration test. Balance as reported by the author (12 worlds x 1000
+  years, `front_strain` 0 -> 0.5, not re-run by me): 4 peoples wars/century 2.21 -> 2.15, extinct share 0.207 -> 0.176; 8 peoples 3.95 -> 4.34,
+  0.311 -> 0.313.
 
 - History fold (`feature/fold-history`, uncommitted): the History tab's event list, filters and Load more sit in a foldable section
   `log-events` ("Events", open by default, count = total events), so "Add your own entry" and The DM's hand are reachable without scrolling
@@ -268,7 +282,7 @@ usage is in `README.md`.
   (not run by the docs update).
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1311 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1313 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (reported by the author on `feature/reread-map`, PR #17; the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

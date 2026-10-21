@@ -377,6 +377,13 @@ class SimParams:
     # group of islands to the rest (only the shortest crossing between two groups is added), so no
     # island is out of reach for ever. Wide ones are weighed down by ``sea_gap_effect``. 0 = off.
     sea_bridge: Annotated[float, Field(ge=0.0, le=1024.0, allow_inf_nan=False)] = 100.0
+    # Fronts: a people may fight several wars at once, but each extra front divides its strength
+    # by 1 + effect (so two fronts at 0.5 cost a third of its might in both). A people already at
+    # war is a tempting target for a rival and may itself open another front (up to three, allies
+    # called in included). 0 = off: no strength is lost to extra wars, the engine itself never
+    # starts or targets a second war for a people at war (allies may still be called in), and no
+    # number changes.
+    front_strain: _Fraction = 0.5
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)
@@ -418,8 +425,9 @@ class ProjectConfig:
     max_dimension: Annotated[int, Field(ge=1, le=MAX_DIMENSION_LIMIT)] = DEFAULT_MAX_DIMENSION
     target_cells_per_region: Annotated[int, Field(ge=1, le=10**6)] = DEFAULT_TARGET_CELLS
     # How regions are drawn: 1 "classic" (every project made before layouts existed keeps it) or
-    # 2 "natural" (borders follow ridges and rivers). Changing it redraws the regions.
-    layout_version: Annotated[int, Field(ge=1, le=2)] = 1
+    # 2 "natural" (borders follow ridges and rivers) or 3 (the same, but only real rivers join the
+    # regions on their two banks). Changing it redraws the regions.
+    layout_version: Annotated[int, Field(ge=1, le=3)] = 1
     start_year: Year = 0.0
     end_year: Year = 1000.0
     sim: SimParams = Field(default_factory=SimParams)
