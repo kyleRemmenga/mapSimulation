@@ -198,3 +198,12 @@ def test_a_born_people_is_stored_without_favour_unless_it_has_some() -> None:
     kept = people_payload(replace(plain, favor=0.4))
     assert isinstance(kept, dict)
     assert kept["favor"] == 0.4
+
+
+def test_scaled_sea_follows_the_map_size() -> None:
+    from mapsimulation.model import SimParams, scaled_sea
+
+    assert scaled_sea(SimParams(), 256).sea_range == 26.0
+    assert scaled_sea(SimParams(), 1000).sea_bridge == 400.0
+    tiny = scaled_sea(SimParams(), 8)
+    assert (tiny.sea_range, tiny.sea_bridge) == (3.0, 10.0)

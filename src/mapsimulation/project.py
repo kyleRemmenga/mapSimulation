@@ -16,7 +16,12 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from mapsimulation.mapgrid import MapImageError, TerrainGrid, grid_from_image_bytes
+from mapsimulation.mapgrid import (
+    MapImageError,
+    TerrainGrid,
+    detection_palette,
+    grid_from_image_bytes,
+)
 from mapsimulation.model import (
     Event,
     EventKind,
@@ -117,7 +122,11 @@ class Project:
 
     def _build_terrain_grid(self) -> TerrainGrid:
         try:
-            grid = grid_from_image_bytes(self.map_bytes, max_dimension=self.config.max_dimension)
+            grid = grid_from_image_bytes(
+                self.map_bytes,
+                max_dimension=self.config.max_dimension,
+                palette=detection_palette(self.config.palette),
+            )
             overrides = {(o.x, o.y): o.terrain for o in self.config.terrain_overrides}
             return grid.with_overrides(overrides)
         except (MapImageError, IndexError) as exc:
@@ -379,6 +388,7 @@ def _layout_inputs_differ(a: Project, b: Project) -> bool:
             c.layout_version,
             c.max_dimension,
             c.terrain_overrides,
+            tuple(sorted(c.palette.items())),
         )
 
     return inputs(a) != inputs(b)

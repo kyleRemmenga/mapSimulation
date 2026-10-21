@@ -110,6 +110,20 @@
       <div id="source-upload">
         <label>Map image <input name="map" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" required></label>
         <p class="muted">Land and water are detected from the picture's colours; you can correct the terrain afterwards.</p>
+        <div id="upload-tools" hidden>
+          <label>Detail (cells across the longest side)
+            <input name="detail" type="number" min="16" max="1024" value="256">
+          </label>
+          <fieldset id="palette-editor">
+            <legend>Colours it looks for</legend>
+            <p class="muted">Not reading your map right? Press <em>Pick</em> for a terrain, then click that terrain on the picture.</p>
+            <div id="palette-rows"></div>
+          </fieldset>
+          <div class="upload-previews">
+            <figure><canvas id="pick-canvas" width="1" height="1" aria-label="Your picture; click a colour to pick it"></canvas><figcaption class="muted">Your picture</figcaption></figure>
+            <figure><canvas id="up-canvas" width="1" height="1" aria-label="The terrain detected from your picture"></canvas><figcaption class="muted">As the simulation will read it</figcaption></figure>
+          </div>
+        </div>
       </div>
       <div id="source-generate" hidden>
         <label>Template
