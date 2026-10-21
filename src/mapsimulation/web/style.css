@@ -65,6 +65,7 @@ button.small { padding: .1rem .45rem; font-size: .85rem; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 input[type="range"] { padding: 0; border: 0; background: none; }
 input[type="color"] { padding: 0; width: 2.2rem; height: 1.8rem; }
+label[hidden] { display: none; } /* (the rule below would otherwise win over `hidden`) */
 label { display: block; margin: .4rem 0; }
 label input:not([type="checkbox"]):not([type="range"]), label select, label textarea { display: block; width: 100%; margin-top: .15rem; }
 label.inline { display: inline-flex; gap: .4rem; align-items: center; margin: 0 .6rem 0 0; }

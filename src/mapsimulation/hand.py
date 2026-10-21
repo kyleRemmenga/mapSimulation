@@ -23,7 +23,9 @@ from mapsimulation.sim.state import (
     replay,
 )
 
-Order = Literal["disaster", "war", "alliance", "break_alliance", "open_trade", "close_trade"]
+Order = Literal[
+    "disaster", "war", "alliance", "break_alliance", "open_trade", "close_trade", "extinction"
+]
 ORDERS: tuple[str, ...] = (
     "disaster",
     "war",
@@ -31,6 +33,7 @@ ORDERS: tuple[str, ...] = (
     "break_alliance",
     "open_trade",
     "close_trade",
+    "extinction",
 )
 
 _PAIR_TEXT = {
@@ -40,6 +43,7 @@ _PAIR_TEXT = {
     "open_trade": ("trade", "The {a} and the {b} open a trade route."),
     "close_trade": ("trade", "The {a} and the {b} close their trade route."),
 }
+_ONE_PEOPLE_TEXT = "The {a} pass out of history."
 
 
 def world_at(project: Project, time: float) -> tuple[SimContext, WorldState]:
@@ -72,9 +76,10 @@ def order_event(
     """Build the event for ``order`` at ``time`` (an unpinned DM event; the caller inserts it).
 
     Pair orders (war, alliance, break_alliance, open_trade, close_trade) take the two peoples as
-    ``actors`` (for a war: aggressor first). A disaster takes a ``region`` and a ``disaster`` kind
-    (``DISASTER_TYPES``) and ``severity`` (0..1). The peoples must be known and, for orders that
-    need it, the order must be possible at that moment; otherwise ``ProjectError``.
+    ``actors`` (for a war: aggressor first); an extinction takes one.
+    A disaster takes a ``region``, a ``disaster`` kind (``DISASTER_TYPES``) and a ``severity``
+    (0..1). The peoples must be known and alive and the order possible at that moment;
+    otherwise ``ProjectError``.
     """
     if order not in ORDERS:
         msg = f"unknown order; choose one of {list(ORDERS)}"
@@ -100,13 +105,22 @@ def order_event(
             text=plan.text,
             payload=plan.payload,
         )
-    if len(actors) != 2 or actors[0] == actors[1]:
-        msg = "this order needs two different peoples"
+    wanted = 1 if order == "extinction" else 2
+    if len(actors) != wanted or len(set(actors)) != wanted:
+        msg = f"this order needs {'one people' if wanted == 1 else 'two different peoples'}"
         raise ProjectError(msg)
     for pid in actors:
         if not state.knows(pid) or not state.is_alive(pid):
             msg = "both peoples must exist and be alive at that moment"
             raise ProjectError(msg)
+    if order == "extinction":
+        return Event(
+            id=event_id,
+            time=time,
+            kind=EventKind.EXTINCTION,
+            actors=actors,
+            text=_ONE_PEOPLE_TEXT.format(a="{people:" + actors[0] + "}"),
+        )
     kind, template = _PAIR_TEXT[order]
     payload: dict[str, JsonValue] = {}
     if kind == "trade":

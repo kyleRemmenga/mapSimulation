@@ -99,7 +99,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating
   what follows (pinned events are kept; any that can no longer happen come back as visible warnings).
 - **History > The DM's hand** makes something happen at a year you choose: a disaster (kind, severity, centred on the
-  region selected on the map), a war, an alliance or its breaking, or a trade route opening or closing. The facts are
+  region selected on the map), a war, an alliance or its breaking, a trade route opening or closing, or a people dying out. The facts are
   worked out from the world at that moment (no dice), the event is pinned, and everything after it is re-simulated.
 - **Settings > Alternate timelines** re-rolls the whole history with other dice (a variant number) and sets it
   beside the current one without saving; **Keep the other timeline** makes it the history. (It compares

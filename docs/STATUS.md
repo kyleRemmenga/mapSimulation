@@ -1,8 +1,8 @@
 # Project status
 
-Last updated: 2026-10-20. PRs #1-#14 are merged into `main` (#14 was `feature/seeds-and-more`: map dimming, timelines, export,
-epithets, sea gaps and bridges, crisp markers, plot armor, README). PR #15 (`feature/seeds-and-more` again: sharper terrain, the
-hover fix) is open; the DM's hand (below) is uncommitted work on that branch.
+Last updated: 2026-10-21. PRs #1-#15 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
+`feature/small-todos` adds an `extinction` order to the hand.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -217,7 +217,7 @@ usage is in `README.md`.
     the toolbar and moves the map under the cursor; the e2e hovers at a narrow width and checks the toolbar height.
   - README rewritten (Install, Run, Your first world, feature groups). `docs/TODO.md` gained map-realism, AI-summary and
     history-Q&A ideas.
-  - The DM's hand (uncommitted): `hand.order_event(project, id, order, time, ...)` turns an order (`disaster`, `war`, `alliance`,
+  - The DM's hand (merged in #15; an `extinction` order was added after): `hand.order_event(project, id, order, time, ...)` turns an order (`disaster`, `war`, `alliance`,
     `break_alliance`, `open_trade`, `close_trade`) into an ordinary unpinned `Event` using the world replayed up to that time (`hand.world_at`);
     pair orders need two different living peoples (aggressor first), a disaster needs a region, a kind from `DISASTER_TYPES` and severity 0..1.
     Disasters use `engine.plan_disaster` (returns a `DisasterPlan`) with the same reach, ruin threshold and loss formula as a natural one but no

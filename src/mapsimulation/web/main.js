@@ -1328,6 +1328,7 @@ const HAND_ORDERS = [
   ["break_alliance", "An alliance is broken"],
   ["open_trade", "A trade route opens"],
   ["close_trade", "A trade route closes"],
+  ["extinction", "A people dies out"],
 ];
 const DISASTERS = ["flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor"];
 
@@ -1351,10 +1352,12 @@ function handForm() {
       ? `Epicentre: ${S.regions.regions[S.selected].name} (the region selected on the map).`
       : "Select a region on the map to be its epicentre."));
   const pairBox = h("div", {}, pick("first", "First people (the aggressor in a war)"), pick("second", "Second people"));
+  const second = pairBox.lastElementChild;
   const show = () => {
     const disaster = order.value === "disaster";
     disasterBox.hidden = !disaster;
     pairBox.hidden = disaster;
+    second.hidden = order.value === "extinction"; // (one people only)
   };
   order.addEventListener("change", show);
   show();
@@ -1368,9 +1371,10 @@ function handForm() {
         if (S.selected === null || S.selected === undefined) { toast("Select a region on the map first.", "error"); return; }
         Object.assign(json, { region: S.selected, disaster: form.get("disaster"), severity: Number(form.get("severity")) });
       } else {
-        const [first, second] = [form.get("first"), form.get("second")];
-        if (!first || !second || first === second) { toast("Choose two different living peoples.", "error"); return; }
-        Object.assign(json, { actors: [first, second] });
+        const [first, other] = [form.get("first"), form.get("second")];
+        const one = form.get("order") === "extinction";
+        if (!first || (!one && (!other || first === other))) { toast(one ? "Choose a living people." : "Choose two different living peoples.", "error"); return; }
+        Object.assign(json, { actors: one ? [first] : [first, other] });
       }
       if (!(await ask(`Make this happen in ${formatYear(json.time)} and re-simulate everything after it? Your pinned events stay.`, "Do it"))) return;
       await mutate("/hand", { method: "POST", json }, "It happens. The future was re-simulated from there.");

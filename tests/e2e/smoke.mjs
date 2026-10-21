@@ -252,6 +252,10 @@ await page.click('#panel-log button:has-text("Make it so")');
 await page.waitForSelector("#confirm-dialog[open]");
 await page.click("#confirm-ok");
 await page.waitForSelector(".toast:has-text('It happens')");
+// a people can be ordered out of history too (one picker only)
+await page.click("#tab-log");
+await page.selectOption('#panel-log select[name="order"]', "extinction");
+assert.equal(await page.isVisible('#panel-log select[name="second"]'), false, "an extinction names one people");
 await page.click("#tab-log");
 await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Disaster');
 await page.click('#panel-log .chip:has-text("Pinned only")');
