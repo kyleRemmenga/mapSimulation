@@ -28,7 +28,9 @@ Layouts: ``layout=1`` ("classic", the only one before layouts existed) is what e
 uses and is never changed. ``layout=2`` ("natural") spaces seeds over passable land, makes
 ridges and river banks costly to grow across so borders settle on them, and lets regions face
 each other across a single-cell river (a crossing with its own barrier) instead of not being
-neighbours at all.
+neighbours at all. ``layout=3`` is the same drawing, but only a real river counts as a crossing
+(a long, thin line of water, see ``_river_cells``): not a short inlet, a pool, or the narrow mouth
+of a bay, which layout 2 also joined.
 """
 
 from __future__ import annotations
@@ -60,7 +62,9 @@ STEP_COST: dict[Terrain, float] = {
 
 LAYOUT_CLASSIC = 1
 LAYOUT_NATURAL = 2
-LAYOUTS = (LAYOUT_CLASSIC, LAYOUT_NATURAL)
+LAYOUT_RIVERS = 3  # natural, with crossings only over real rivers
+LAYOUTS = (LAYOUT_CLASSIC, LAYOUT_NATURAL, LAYOUT_RIVERS)
+MIN_RIVER_CELLS = 6  # a thin line of water this long is a river; shorter is an inlet or a pool
 
 # The natural layout floods like a watershed: a region grows through everything it can reach
 # before crossing a ridge or a river bank, and the highest such obstacle crossed so far (the
@@ -181,7 +185,7 @@ def build_regions(
     if layout not in LAYOUTS:
         msg = f"layout must be one of {LAYOUTS}"
         raise ValueError(msg)
-    natural = layout == LAYOUT_NATURAL
+    natural = layout in (LAYOUT_NATURAL, LAYOUT_RIVERS)
     rng = np.random.default_rng(seed)
     cells = grid.cells
     landmass_of = _label_landmasses(cells)
@@ -218,7 +222,9 @@ def build_regions(
         grow_regions(cells, landmass_of, landmass, xs, ys, seeds, first_id, labels, levels=levels)
         region_landmass.extend([landmass] * k)
 
-    return _assemble(cells, labels, region_landmass, crossings=natural)
+    return _assemble(
+        cells, labels, region_landmass, crossings=natural, rivers_only=layout == LAYOUT_RIVERS
+    )
 
 
 def _basins(cells: NDArray[np.uint8], rough: NDArray[np.bool_], target: int) -> NDArray[np.int32]:
@@ -386,6 +392,7 @@ def _assemble(
     region_landmass: list[int],
     *,
     crossings: bool = False,
+    rivers_only: bool = False,
 ) -> RegionMap:
     height, width = cells.shape
     n = len(region_landmass)
@@ -421,7 +428,7 @@ def _assemble(
 
     barriers = _border_strengths(cells, labels, n)
     if crossings:  # regions facing each other across one water cell of the same landmass
-        for u, v in _river_crossings(cells, labels, region_landmass):
+        for u, v in _river_crossings(cells, labels, region_landmass, rivers_only=rivers_only):
             if v not in adjacent[u]:
                 adjacent[u].add(v)
                 adjacent[v].add(u)
@@ -471,11 +478,62 @@ def _border_strengths(
     }
 
 
-def _river_crossings(
-    cells: NDArray[np.uint8], labels: NDArray[np.int32], region_landmass: list[int]
-) -> set[tuple[int, int]]:
-    """Pairs of regions of one landmass split by exactly one water cell (a river or a strait)."""
+def _river_cells(cells: NDArray[np.uint8]) -> NDArray[np.bool_]:
+    """Water cells that belong to a river: a thin line of at least ``MIN_RIVER_CELLS`` cells.
+
+    A water cell is *wide* if some all-water 3x3 block covers it (open sea, lakes, bays) and
+    *thin* otherwise. Thin cells that touch (4-neighbours) form a line; one at least
+    ``MIN_RIVER_CELLS`` long is a river. A short inlet, a one-cell pool or the narrow mouth of a
+    bay are too short to count. Deterministic: components are found in row-major order.
+    """
     water = cells == Terrain.WATER
+    height, width = water.shape
+    # (beyond the map's edge counts as water, so a sea along the edge is wide, not a river)
+    padded = np.pad(water, 1, constant_values=True)
+    full = water.copy()
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            full &= padded[1 + dy : 1 + dy + height, 1 + dx : 1 + dx + width]
+    wide = full.copy()
+    wide[1:, :] |= full[:-1, :]
+    wide[:-1, :] |= full[1:, :]
+    wide[:, 1:] |= wide[:, :-1].copy()
+    wide[:, :-1] |= wide[:, 1:].copy()
+    thin = water & ~wide
+    rivers = np.zeros_like(water)
+    seen = np.zeros_like(water)
+    for y0, x0 in np.argwhere(thin).tolist():
+        if seen[y0, x0]:
+            continue
+        seen[y0, x0] = True
+        line = [(y0, x0)]
+        stack = [(y0, x0)]
+        while stack:
+            y, x = stack.pop()
+            for dx, dy in _NEIGHBORS:
+                ny, nx = y + dy, x + dx
+                if 0 <= ny < height and 0 <= nx < width and thin[ny, nx] and not seen[ny, nx]:
+                    seen[ny, nx] = True
+                    line.append((ny, nx))
+                    stack.append((ny, nx))
+        if len(line) >= MIN_RIVER_CELLS:
+            for y, x in line:
+                rivers[y, x] = True
+    return rivers
+
+
+def _river_crossings(
+    cells: NDArray[np.uint8],
+    labels: NDArray[np.int32],
+    region_landmass: list[int],
+    *,
+    rivers_only: bool = False,
+) -> set[tuple[int, int]]:
+    """Pairs of regions of one landmass split by exactly one water cell (a river or a strait).
+
+    With ``rivers_only`` the cell must be part of a river (``_river_cells``).
+    """
+    water = _river_cells(cells) if rivers_only else cells == Terrain.WATER
     found: set[tuple[int, int]] = set()
     for a, mid, b in (
         (labels[:, :-2], water[:, 1:-1], labels[:, 2:]),
