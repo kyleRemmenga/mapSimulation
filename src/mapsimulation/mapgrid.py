@@ -192,6 +192,17 @@ def grid_from_image_bytes(
         msg = f"max_dimension must be between 1 and {MAX_DIMENSION_LIMIT}"
         raise ValueError(msg)
     _validate_palette(palette)
+    rgb = _decode_rgb(data)
+    labels = classify_pixels(rgb, palette)
+    src_h, src_w = labels.shape
+    scale = max_dimension / max(src_w, src_h)
+    if scale < 1:
+        labels = _downscale_mode(labels, max(1, round(src_w * scale)), max(1, round(src_h * scale)))
+    return TerrainGrid(labels)
+
+
+def _decode_rgb(data: bytes) -> NDArray[np.uint8]:
+    """Decode an uploaded image to an RGB array (EXIF applied, transparency on white)."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -220,13 +231,7 @@ def grid_from_image_bytes(
         msg = "could not decode image"
         raise MapImageError(msg) from exc
 
-    rgb = np.asarray(rgb_img, dtype=np.uint8)
-    labels = classify_pixels(rgb, palette)
-    src_h, src_w = labels.shape
-    scale = max_dimension / max(src_w, src_h)
-    if scale < 1:
-        labels = _downscale_mode(labels, max(1, round(src_w * scale)), max(1, round(src_h * scale)))
-    return TerrainGrid(labels)
+    return np.asarray(rgb_img, dtype=np.uint8)
 
 
 def _to_rgb(img: Image.Image) -> Image.Image:
@@ -237,3 +242,35 @@ def _to_rgb(img: Image.Image) -> Image.Image:
     rgba = img.convert("RGBA")
     background = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
     return Image.alpha_composite(background, rgba).convert("RGB")
+
+
+_SUGGEST_SIDE = 160  # the picture is sampled down to about this many pixels across
+_SUGGEST_LEVELS = 16  # colours closer than 256 / this are counted as one
+_SUGGEST_MIN_SHARE = 0.02  # a colour must cover this much of the picture to be suggested
+
+
+def suggest_palette(data: bytes) -> dict[str, str]:
+    """Colours for the terrains a picture seems to use: ``{"water": "#rrggbb", ...}``.
+
+    Pixels are grouped into coarse colour buckets; each bucket covering at least a fiftieth of
+    the picture goes to the terrain whose default colour is nearest, and a terrain keeps its
+    largest bucket's mean colour. Terrains no bucket suggests are left out (they keep the
+    default). A starting point for the DM to edit, not a classification.
+    """
+    rgb = _decode_rgb(data)
+    step = max(1, max(rgb.shape[:2]) // _SUGGEST_SIDE)
+    pixels = rgb[::step, ::step].reshape(-1, 3).astype(np.int32)
+    width = 256 // _SUGGEST_LEVELS
+    keys = (pixels // width) @ np.array([_SUGGEST_LEVELS**2, _SUGGEST_LEVELS, 1])
+    defaults = sorted(DEFAULT_PALETTE)
+    centres = np.array([DEFAULT_PALETTE[t] for t in defaults], dtype=np.int32)
+    best: dict[Terrain, tuple[int, tuple[int, int, int]]] = {}
+    for key in np.unique(keys):
+        members = pixels[keys == key]
+        if len(members) < _SUGGEST_MIN_SHARE * len(pixels):
+            continue
+        mean = members.mean(axis=0)
+        nearest = defaults[int(((centres - mean) ** 2).sum(axis=1).argmin())]
+        if nearest not in best or len(members) > best[nearest][0]:
+            best[nearest] = (len(members), (int(mean[0]), int(mean[1]), int(mean[2])))
+    return {t.name.lower(): f"#{r:02x}{g:02x}{b:02x}" for t, (_, (r, g, b)) in sorted(best.items())}

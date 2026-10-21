@@ -43,6 +43,10 @@ await page.waitForFunction(() => document.querySelector("#up-canvas").width === 
 await page.click('#palette-rows .palette-row:has-text("water") button');
 await page.click("#pick-canvas", { position: { x: 1, y: 1 } });
 assert.equal(await page.inputValue('#palette-rows input[aria-label="water colour"]'), "#346eaa", "the picked colour is the picture's sea");
+const suggested = page.waitForResponse((r) => r.url().endsWith("/api/map-palette") && r.ok());
+await page.click('#new-form button:has-text("Suggest colours")');
+const colours = await (await suggested).json();
+assert.ok(colours.water && colours.forest, "the picture's sea and land are suggested: " + JSON.stringify(colours));
 await page.fill('#new-form input[name="detail"]', "256");
 await page.fill('#new-form input[name="target"]', "40");
 await page.click('#new-form button[type="submit"]');

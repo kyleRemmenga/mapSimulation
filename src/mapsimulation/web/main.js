@@ -2007,12 +2007,32 @@ function paletteEditor(initial, onChange) {
         onChange();
       });
     },
+    /** Takes colours such as the server's suggestion ({water: "#rrggbb", ...}); terrains it lacks keep their colour. */
+    apply(suggested) {
+      for (const [terrain, input] of Object.entries(inputs)) {
+        if (/^#[0-9a-f]{6}$/.test(suggested?.[terrain] ?? "")) { colors[terrain] = suggested[terrain]; input.value = colors[terrain]; }
+      }
+      onChange();
+    },
     reset() {
       Object.assign(colors, DETECT_COLORS);
       for (const [terrain, input] of Object.entries(inputs)) input.value = colors[terrain];
       stopPicking();
     },
   };
+}
+
+/** A button that asks the server for colours the picture seems to use (`request` returns the promise) and applies them. */
+function suggestButton(editor, request) {
+  return h("button", {
+    type: "button", className: "small",
+    title: "Guess each terrain's colour from the colours that cover most of the picture; edit them afterwards",
+    onclick: () => guard(async () => {
+      const suggested = await request();
+      if (!suggested || Object.keys(suggested).length === 0) { toast("No clear colours found in the picture."); return; }
+      editor.apply(suggested);
+    }),
+  }, "Suggest colours");
 }
 
 /** Draws a picture (a File or Blob) onto `canvas`, at most 480 px on its longest side, so colours can be picked from it. */
@@ -2050,6 +2070,12 @@ function setupUploadTools(newForm) {
   editor.watch(pickCanvas);
   $("#palette-rows").replaceWith(editor.element);
   editor.element.id = "palette-rows";
+  editor.element.before(suggestButton(editor, () => {
+    if (!newForm.elements.map.files[0]) { toast("Choose a picture first."); return null; }
+    const form = new FormData();
+    form.set("map", newForm.elements.map.files[0]);
+    return api("/map-palette", { method: "POST", form });
+  }));
   newForm.elements.detail.addEventListener("input", preview);
   newForm.elements.map.addEventListener("change", async () => {
     const file = newForm.elements.map.files[0];
@@ -2085,6 +2111,7 @@ function pictureSection(c, draft) {
   const fold = section("settings-picture", "How the picture is read", [
     h("p", { className: "muted" }, "Re-read the stored picture with a finer or coarser grid, or other colours. Changing these redraws the terrain and regions and discards existing history. A new detail also clears hand-painted terrain and region names (their cells move); a new palette keeps them."),
     h("label", {}, "Detail (cells across the longest side)", detailInput),
+    suggestButton(ed, () => api(`/projects/${slug}/map-palette`)),
     ed.element,
     h("div", { className: "upload-previews" },
       h("figure", {}, pickCanvas, h("figcaption", { className: "muted" }, "The stored picture")),

@@ -3,7 +3,7 @@
 Last updated: 2026-10-21. PRs #1-#16 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
-`feature/reread-map` (uncommitted) adds re-reading a saved project's picture from Settings (below).
+`feature/reread-map` (PR #17, open; the last piece is uncommitted) adds re-reading a saved project's picture from Settings and suggesting a palette from a picture (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -245,9 +245,19 @@ usage is in `README.md`.
   `drawPicture` draws the picture), fetched only while the fold is open; Save sends `max_dimension` and `palette`. Tests:
   `test_a_saved_picture_can_be_read_again_with_a_new_palette` and `test_a_new_detail_clears_corrections_whose_cells_moved` in
   `tests/test_api.py`, and an e2e step (not run).
+- Real maps, suggested colours (`feature/reread-map`, uncommitted; I read the code and collected the tests but did not run them):
+  `mapgrid.suggest_palette(data)` samples the picture down to about 160 px across, groups pixels into coarse colour buckets (16 levels per
+  channel), sends each bucket covering at least 2% of the picture to the terrain with the nearest default colour, and keeps each terrain's
+  largest bucket's mean as `{"water": "#rrggbb", ...}`; terrains no bucket claims are left out. `_decode_rgb` was split out of
+  `grid_from_image_bytes` to share the decoding. `POST /api/map-palette` (upload, upload-sized body limit) and
+  `GET /api/projects/{slug}/map-palette` (stored picture) return it, take the heavy slot and save nothing; an unreadable image is a 400. UI:
+  a **Suggest colours** button above the colour rows in the New project dialog and in Settings -> How the picture is read
+  (`main.js suggestButton`, `paletteEditor.apply`); it fills the rows, which stay editable, or toasts when nothing clear is found. Tests:
+  `test_a_palette_is_suggested_from_a_pictures_colours` in `tests/test_api.py`, `test_suggest_palette_names_the_terrains_a_picture_uses`
+  in `tests/test_mapgrid.py`, and the e2e smoke script (not run).
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1295 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1299 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (the geography branch, phases 1-4; not re-run for later branches by the docs update): `./scripts/check.sh` passed (1191 tests) and `scripts/e2e.sh` passed, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

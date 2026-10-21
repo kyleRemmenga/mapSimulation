@@ -79,7 +79,13 @@ from mapsimulation.mapgen import (
     generate_terrain,
     grid_to_png,
 )
-from mapsimulation.mapgrid import DEFAULT_MAX_DIMENSION, Terrain, TerrainGrid
+from mapsimulation.mapgrid import (
+    DEFAULT_MAX_DIMENSION,
+    MapImageError,
+    Terrain,
+    TerrainGrid,
+    suggest_palette,
+)
 from mapsimulation.model import (
     TRAIT_FIELDS,
     Event,
@@ -401,7 +407,11 @@ class SafetyMiddleware:
             if length is not None and chunked:
                 await refuse(400, "ambiguous request framing")
                 return
-            upload = scope["method"] == "POST" and path in {"/api/projects", "/api/map-preview"}
+            upload = scope["method"] == "POST" and path in {
+                "/api/projects",
+                "/api/map-preview",
+                "/api/map-palette",
+            }
             limit = MAX_UPLOAD_BODY if upload else MAX_JSON_BODY
             if length is not None and (not length.isdigit() or int(length) > limit):
                 await refuse(413, "request body too large")
@@ -626,6 +636,26 @@ def create_app(
         )
         with store.heavy():
             return terrain_payload(Project(config=config, map_bytes=data).terrain_grid())
+
+    @router.post("/map-palette")
+    def suggest_picture_palette(map: Annotated[UploadFile, File()]) -> dict[str, str]:
+        """Colours the terrains of an uploaded picture seem to use; nothing is saved."""
+        data = map.file.read(MAX_MAP_BYTES + 1)
+        if len(data) > MAX_MAP_BYTES:
+            return reply(413, "map image is too large")  # type: ignore[return-value]
+        return _suggested(data)
+
+    @router.get("/projects/{slug}/map-palette")
+    def suggest_stored_palette(slug: Slug) -> dict[str, str]:
+        """The same for the project's stored picture."""
+        return _suggested(store.load(slug).map_bytes)
+
+    def _suggested(data: bytes) -> dict[str, str]:
+        try:
+            with store.heavy():
+                return suggest_palette(data)
+        except MapImageError as exc:
+            raise ProjectError(str(exc)) from exc
 
     @router.post("/projects/{slug}/map-reading")
     def read_map_again(slug: Slug, body: ReadingBody) -> dict[str, Any]:

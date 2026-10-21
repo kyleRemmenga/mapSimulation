@@ -1353,3 +1353,19 @@ def test_re_reading_a_picture_with_history_needs_the_guard(client: TestClient) -
     )
     assert forced.status_code == 200, forced.text
     assert forced.json()["event_count"] == 0
+
+
+def test_a_palette_is_suggested_from_a_pictures_colours(client: TestClient) -> None:
+    files = {"map": ("m.png", _picture(), "image/png")}
+    suggested = client.post("/api/map-palette", files=files)
+    assert suggested.status_code == 200, suggested.text
+    # the teal sea is nearest the default water, the rust island nearest the mountain colour
+    assert set(suggested.json()) == {"water", "mountain"}
+    assert suggested.json()["water"] == "#008080"
+    assert suggested.json()["mountain"] == "#a0522d"
+    made = client.post("/api/projects", data={"slug": "sug", "name": "Sug"}, files=files)
+    assert made.status_code == 201
+    assert client.get("/api/projects/sug/map-palette").json() == suggested.json()
+    assert client.get("/api/projects/nope/map-palette").status_code == 404
+    junk = {"map": ("m.png", b"not a picture", "image/png")}
+    assert client.post("/api/map-palette", files=junk).status_code == 400
