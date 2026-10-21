@@ -377,6 +377,13 @@ class SimParams:
     # group of islands to the rest (only the shortest crossing between two groups is added), so no
     # island is out of reach for ever. Wide ones are weighed down by ``sea_gap_effect``. 0 = off.
     sea_bridge: Annotated[float, Field(ge=0.0, le=1024.0, allow_inf_nan=False)] = 100.0
+    # Fronts: a people may fight several wars at once, but each extra front divides its strength
+    # by 1 + effect (so two fronts at 0.5 cost a third of its might in both). A people already at
+    # war is a tempting target for a rival and may itself open another front (up to three, allies
+    # called in included). 0 = off: no strength is lost to extra wars, the engine itself never
+    # starts or targets a second war for a people at war (allies may still be called in), and no
+    # number changes.
+    front_strain: _Fraction = 0.5
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

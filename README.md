@@ -101,6 +101,8 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
   sea may secede peacefully.
 - `sea_gap_effect`: wider water is crossed less often. `sea_bridge`: extra reach that joins far-off island groups
   to the rest, so no island is out of reach for ever. Projects saved earlier keep both off.
+- `front_strain`: a people may fight several wars at once (up to three), each extra front weakening it, and a people
+  already at war is a likelier target. Projects saved earlier keep it off.
 
 **Editing and comparing**
 - Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating
