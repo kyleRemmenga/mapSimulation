@@ -282,6 +282,11 @@ usage is in `README.md`.
   years, `front_strain` 0 -> 0.5, not re-run by me): 4 peoples wars/century 2.21 -> 2.15, extinct share 0.207 -> 0.176; 8 peoples 3.95 -> 4.34,
   0.311 -> 0.313.
 
+- History fold (`feature/fold-history`, uncommitted): the History tab's event list, filters and Load more sit in a foldable section
+  `log-events` ("Events", open by default, count = total events), so "Add your own entry" and The DM's hand are reachable without scrolling
+  past them. The Details tab with no people chosen lists every people as a button (`renderDetails`). `tests/e2e/smoke.mjs` checks the fold
+  (not run by the docs update).
+
 ## How to verify
 - `./scripts/check.sh` (format, ruff, pyright strict, 1308 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (reported by the author on `feature/reread-map`, PR #17; the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered

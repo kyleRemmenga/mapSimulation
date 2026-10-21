@@ -124,7 +124,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - The side panel is sticky and scrolls on its own, with its six tabs on one row (arrow keys, Home and End move
   between them). Drag the bar between the map and the panel to resize it, or focus it and use the arrow keys (Shift
   for bigger steps), Home, End, and Enter to reset; the width is remembered. Below 62rem wide the panel stacks
-  under the map. Long panels are split into foldable sections that each remember whether you left them open.
+  under the map. Long panels are split into foldable sections that each remember whether you left them open (in the History tab the event list folds away, so adding an entry or using the DM's hand needs no scrolling).
   Unsaved edits in Settings survive the panel redrawing.
 
 ## Typical flow (HTTP)

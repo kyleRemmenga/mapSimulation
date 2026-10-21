@@ -130,6 +130,13 @@ const ageCount = await page.evaluate(async () => {
 });
 assert.equal(await page.locator('#panel-log [data-fold="log-ages"]').count(), ageCount > 1 ? 1 : 0, "the Ages section follows the eras");
 
+// the events fold away so the DM's hand is reachable without scrolling past them, and unfold again
+await page.click('#panel-log [data-fold="log-events"] > summary');
+assert.equal(await page.locator("#panel-log .event >> nth=0").isVisible(), false, "folding the events hides them");
+assert.ok(await page.locator('#panel-log [data-fold="log-hand"]').isVisible(), "the DM's hand stays in view");
+await page.click('#panel-log [data-fold="log-events"] > summary');
+assert.ok(await page.locator("#panel-log .event >> nth=0").isVisible(), "unfolding shows the events again");
+
 // the events the DM wrote or pinned are set apart, and can be listed on their own
 await page.click('#panel-log .chip:has-text("Pinned only")');
 await page.waitForFunction(() => document.querySelectorAll("#panel-log .event").length > 0
