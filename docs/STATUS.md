@@ -1,11 +1,11 @@
 # Project status
 
-Last updated: 2026-10-21. PRs #1-#17 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+Last updated: 2026-10-21. PRs #1-#26 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
 `feature/reread-map` (PR #17) is merged (re-reading a saved project's picture from Settings, suggesting a palette from a picture; below).
 `feature/richer-terrain` (PR #18, merged: richer generated terrain, and the DM's hand after a split) and `fix/time-slider-follows-end` (PR #19, merged)
-followed. `feature/war-fronts` (PR #21, merged) added wars on several fronts (below). `feature/layout-3` (PR #22, merged) added region layout 3 (rivers only; Geography phase 1 below). `feature/fold-history` (PR #23, merged), `feature/map-scale` (PR #20, merged; the map scale, below) and `fix/pause-playback` (PR #24, merged) followed, and PR #25 (TODO list) is merged. `feature/freeze-variants` (uncommitted) adds freezing a year and previewing variants (below).
+followed. `feature/war-fronts` (PR #21, merged) added wars on several fronts (below). `feature/layout-3` (PR #22, merged) added region layout 3 (rivers only; Geography phase 1 below). `feature/fold-history` (PR #23, merged), `feature/map-scale` (PR #20, merged; the map scale, below) and `fix/pause-playback` (PR #24, merged) followed, and PR #25 (TODO list) is merged. `feature/freeze-variants` (PR #26, merged) added freezing a year and previewing variants (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -27,11 +27,11 @@ usage is in `README.md`.
   and re-roll in the New project dialog; `stamps.py` shaped features (mountains, lake, river, forest,
   desert, island) previewed by `POST .../terrain-stamp` and saved as terrain corrections.
   The e2e script's generate+stamp section is covered by the e2e smoke run on PR #17's branch (below).
-  Richer terrain (`feature/richer-terrain`, uncommitted): each `_Profile` gained `coast` (amplitude of a fine fbm laid on the height field,
+  Richer terrain (`feature/richer-terrain`, PR #18, merged): each `_Profile` gained `coast` (amplitude of a fine fbm laid on the height field,
   drawn after the moisture noise, giving bays, capes and peninsulas) and `lakes` (`_add_lakes`: up to that many small lakes in the lowest
   ground well inland (never within two cells of other water), kept apart and never splitting a landmass). Continent now has 2 rivers and archipelago 1;
   wastes has coast but no lakes. Only maps generated for new projects change; saved maps are untouched. Tests in `tests/test_mapgen.py`
-  (lakes on most continents, lakes enclosed and never splitting a landmass, rugged coasts longer than smooth ones); not yet run through `check.sh` by the docs pass.
+  (lakes on most continents, lakes enclosed and never splitting a landmass, rugged coasts longer than smooth ones).
 - Personality (committed): seven independent trait axes
   (belligerence, martial, ambition, seafaring, sociability, mercantilism, honor) plus `cohesion`,
   archetype-seeded generation and a derived temperament label; schema 2 migrates old projects.
@@ -121,7 +121,7 @@ usage is in `README.md`.
   borders settle on ridges and river banks, seeds on passable land, regions across a single-cell river become
   neighbours with `RIVER_BARRIER`). Storage schema 3 (`_migrate_2_to_3` sets 1 on old projects and sets `land_value`, `barrier_effect` and `isolation_effect` to 0 in their
 `sim` params, so re-simulating an old project keeps the rules it was made under); `POST /projects` sets 3
-  for new ones (layout 3, branch `feature/layout-3`, uncommitted when written: draws regions exactly like 2, same labels and
+  for new ones (layout 3, branch `feature/layout-3`, PR #22, merged: draws regions exactly like 2, same labels and
   fingerprint, but only joins regions across a real river, a thin line of water (not covered by an all-water 3x3 block)
   of at least `MIN_RIVER_CELLS` = 6 cells, so inlets, pools and bay mouths no longer count; layouts 1 and 2 are unchanged
   and `GOLDEN` is untouched; no schema bump, `layout_version` now allows 1..3; the Settings select has a third option); layout is a layout input in `Project.modified`'s guard. `GET .../regions` rows add `barriers`
@@ -282,7 +282,7 @@ usage is in `README.md`.
   years, `front_strain` 0 -> 0.5, not re-run by me): 4 peoples wars/century 2.21 -> 2.15, extinct share 0.207 -> 0.176; 8 peoples 3.95 -> 4.34,
   0.311 -> 0.313.
 
-- Freeze and variants (`feature/freeze-variants`, uncommitted): a **Freeze here** button beside the time slider marks the year shown; the `#variants` strip then offers **+ New variant**, one button per variant tried, **Keep this variant** (posts `/reroll` with the freeze year and variant) and **Unfreeze**. `POST /variant-state {from_time, variant, time?}` re-rolls unsaved (`edit.reroll`, under the heavy-work slot), replays and returns the `/state` view (shared `world_view`) plus `variant`, `from_time`, `end_year`, `stats` (`timeline_stats`) and `warnings`; reroll results are cached in memory (LRU of 8, keyed by a digest of config/peoples/events). The map uses the variant only for times past the freeze. Tests added in `tests/test_api.py`, `tests/test_api_hardening.py`, `tests/web/lib.test.mjs` and `tests/e2e/smoke.mjs`; this docs update did not run them.
+- Freeze and variants (`feature/freeze-variants`, PR #26, merged): a **Freeze here** button beside the time slider marks the year shown; the `#variants` strip then offers **+ New variant**, one button per variant tried, **Keep this variant** (posts `/reroll` with the freeze year and variant) and **Unfreeze**. `POST /variant-state {from_time, variant, time?}` re-rolls unsaved (`edit.reroll`, under the heavy-work slot), replays and returns the `/state` view (shared `world_view`) plus `variant`, `from_time`, `end_year`, `stats` (`timeline_stats`) and `warnings`; reroll results are cached in memory (LRU of 8, keyed by a digest of config/peoples/events). The map uses the variant only for times past the freeze. Tests added in `tests/test_api.py`, `tests/test_api_hardening.py`, `tests/web/lib.test.mjs` and `tests/e2e/smoke.mjs`; PR #26's CI (`check` and `e2e`) passed, including the freeze step.
 - History fold (`feature/fold-history`, PR #23, merged): the History tab's event list, filters and Load more sit in a foldable section
   `log-events` ("Events", open by default, count = total events), so "Add your own entry" and The DM's hand are reachable without scrolling
   past them. The Details tab with no people chosen lists every people as a button (`renderDetails`). `tests/e2e/smoke.mjs` checks the fold
@@ -290,7 +290,7 @@ usage is in `README.md`.
 
 ## How to verify
 - `./scripts/check.sh` (format, ruff, pyright strict, 1333 tests collected; runs in the pre-commit hook, ~150 s).
-- Last recorded run (reported by the author on `feature/reread-map`, PR #17; the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
+- Last recorded run (older: reported by the author on `feature/reread-map`, PR #17, when the suite had fewer tests than now; nothing later is recorded and the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
   was confirmed to fail when its feature was broken.
