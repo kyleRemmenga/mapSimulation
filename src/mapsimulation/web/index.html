@@ -58,9 +58,14 @@
       <div class="timeline">
         <button id="play" type="button" aria-label="Play">▶</button>
         <label class="visually-hidden" for="time">Year</label>
-        <input id="time" type="range" min="0" max="1000" step="1" value="1000">
+        <span class="slider-wrap">
+          <input id="time" type="range" min="0" max="1000" step="1" value="1000">
+          <span id="freeze-tick" class="freeze-tick" hidden></span>
+        </span>
         <output id="time-label" for="time">Year 1000</output>
+        <button id="freeze" type="button" title="Freeze this year, then try other futures from here">Freeze here</button>
       </div>
+      <div id="variants" class="variants" hidden></div>
       <div id="legend" class="legend" aria-label="Peoples alive at this year"></div>
       <details id="place-key-wrap" class="key-fold" open>
         <summary>Key to places</summary>

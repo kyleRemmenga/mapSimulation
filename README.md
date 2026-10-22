@@ -116,6 +116,10 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - **Settings > Alternate timelines** re-rolls the whole history with other dice (a variant number) and sets it
   beside the current one without saving; **Keep the other timeline** makes it the history. (It compares
   timelines, not seeds: a new seed redraws the map.)
+- **Freeze here** (beside the time slider) marks the year shown and opens a strip of variants: **+ New variant** re-rolls
+  the future from that year with other dice and draws it on the map as you scrub past the freeze (the years before it
+  stay the real history); **Keep this variant** makes it the history, **Unfreeze** drops the preview. Nothing is saved
+  until you keep one.
 - **Export Markdown** gives the chronicle (grouped by age) plus, per people, Rulers, Wars, Culture, Faith, Places
   and Tales sections, and a Gazetteer of regions; **Print chronicle** opens the same as a page to print or save as
   PDF.
@@ -142,7 +146,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
    `POST .../hand` (`order`, `time`, plus `actors` for a war, alliance, trade or extinction order (one people), or `region`, `disaster`, `severity` for a disaster) inserts a pinned order and re-simulates what follows.
    `GET .../eras` (named ages), `POST .../rename` (`kind`, `id`, `name`), `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
    relationships and a people's page (key events, rulers, wars with their names, causes and commanders, culture, faith, places).
-   `POST .../compare` (`variant`) returns the current history and a re-rolled one side by side without saving; `GET .../export.md` and `GET .../print.html` export the chronicle.
+   `POST .../compare` (`variant`) returns the current history and a re-rolled one side by side without saving; `POST .../variant-state` (`from_time`, `variant`, optional `time`) returns the world at that time in a re-rolled future, in the shape of `GET .../state` plus `variant`, `from_time`, `end_year`, `stats` and `warnings`, also without saving; `GET .../export.md` and `GET .../print.html` export the chronicle.
    Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
    kept, and any that can no longer happen come back as visible warnings).
 

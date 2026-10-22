@@ -188,6 +188,30 @@ await page.waitForSelector('#panel-settings table.compare');
 assert.match(await page.locator("#panel-settings table.compare").innerText(), /wars/, "the table counts wars");
 assert.match(await page.locator("#panel-settings table.compare thead").innerText(), /Variant 2/);
 
+// freeze a year, preview another future from it on the map, then go back to the real history
+await page.evaluate(() => {
+  const slider = document.querySelector("#time");
+  slider.value = String(Math.round((Number(slider.min) + Number(slider.max)) / 2));
+  slider.dispatchEvent(new Event("input", { bubbles: true }));
+});
+await page.click("#freeze");
+await page.waitForSelector("#variants:not([hidden])");
+assert.equal(await page.locator("#freeze-tick").isVisible(), true, "the freeze is marked on the slider");
+await page.click('#variants button:has-text("+ New variant")');
+await page.waitForSelector('#variants button[aria-pressed="true"]:has-text("V1")');
+assert.match(await page.locator("#variants").innerText(), /Variant 1 matches the real history/, "at the freeze year the variant is still the real history");
+await page.evaluate(() => {
+  const slider = document.querySelector("#time");
+  slider.value = slider.max;
+  slider.dispatchEvent(new Event("input", { bubbles: true }));
+});
+await page.waitForFunction(() => /Preview: variant 1 from/.test(document.querySelector("#variants").innerText));
+await assertNoStrayText(page, "#variants");
+await page.click('#variants button:has-text("Original")');
+await page.waitForSelector('#variants button[aria-pressed="true"]:has-text("Original")');
+await page.click("#freeze");
+await page.waitForSelector("#variants", { state: "hidden" });
+
 // changing the seed needs consent because it discards history
 await page.fill('#panel-settings input[name="seed"]', "99");
 await page.click('#panel-settings button.primary >> text=Save settings');

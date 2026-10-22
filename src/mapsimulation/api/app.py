@@ -7,9 +7,12 @@ event), 409 (conflicts with the current state: name taken, edit contradicts hist
 changed) and 413 (too large).
 """
 
+import hashlib
 import hmac
 import json
 import math
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import replace
@@ -206,6 +209,14 @@ class CompareBody(BaseModel):
     variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
 
 
+class VariantBody(BaseModel):
+    """A future re-rolled from ``from_time`` (``variant``), viewed at ``time`` (default end)."""
+
+    from_time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
+    variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
+    time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)] | None = None
+
+
 class HandBody(BaseModel):
     """An order from the DM's hand (see ``hand.order_event``)."""
 
@@ -336,6 +347,7 @@ def rle(labels: np.ndarray) -> list[list[int]]:
 
 
 DEFAULT_HOSTS = ["localhost", "127.0.0.1", "testserver"]
+_VARIANT_CACHE_SIZE = 8  # re-rolled futures kept for scrubbing a previewed variant
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -965,12 +977,8 @@ def create_app(
             raise ProjectError(msg) from exc
         return at, chosen, state
 
-    @router.get("/projects/{slug}/state")
-    def world_state(
-        slug: Slug, time: Annotated[float | None, Query(allow_inf_nan=False)] = None
-    ) -> dict[str, Any]:
-        """The world as it stood at ``time`` (default: the end): owners, populations, relations."""
-        at, _, state = replayed_until(store.load(slug), time)
+    def world_view(state: WorldState, at: float) -> dict[str, Any]:
+        """The world at ``at`` as the browser draws it (``/state`` and ``/variant-state``)."""
         culture_names = {i: c.name for i, c in state.cultures.items()}
         faith_names = {i: f.name for i, f in state.faiths.items()}
         peoples = {
@@ -1003,6 +1011,59 @@ def create_app(
                 for r in sorted({p.region for p in state.places.values()})
             },
         }
+
+    @router.get("/projects/{slug}/state")
+    def world_state(
+        slug: Slug, time: Annotated[float | None, Query(allow_inf_nan=False)] = None
+    ) -> dict[str, Any]:
+        """The world as it stood at ``time`` (default: the end): owners, populations, relations."""
+        at, _, state = replayed_until(store.load(slug), time)
+        return world_view(state, at)
+
+    # Recent re-rolled futures, so scrubbing a previewed variant does not re-simulate on every
+    # frame. Keyed by a digest of everything the re-roll reads, so an edit can never hit a stale
+    # entry; in memory only, bounded, never saved.
+    variant_lock = threading.Lock()
+    variant_cache: OrderedDict[tuple[str, str, float, int], EditResult] = OrderedDict()
+
+    def rolled_variant(slug: str, project: Project, from_time: float, variant: int) -> EditResult:
+        fingerprint = hashlib.sha256(
+            repr((project.config, project.peoples, project.events)).encode()
+        ).hexdigest()
+        key = (slug, fingerprint, from_time, variant)
+        with variant_lock:  # (requests run on worker threads; never held across the re-roll)
+            hit = variant_cache.get(key)
+            if hit is not None:
+                variant_cache.move_to_end(key)
+                return hit
+        with store.heavy():
+            result = reroll(project, from_time, variant=variant)
+        with variant_lock:
+            variant_cache[key] = result
+            while len(variant_cache) > _VARIANT_CACHE_SIZE:
+                variant_cache.popitem(last=False)
+        return result
+
+    @router.post("/projects/{slug}/variant-state")
+    def variant_state(slug: Slug, body: VariantBody) -> dict[str, Any]:
+        """The world at ``time`` in a re-rolled future (nothing is saved).
+
+        The past before ``from_time`` is the real history; after it the dice change with
+        ``variant``. To keep the variant, post the same ``from_time`` and ``variant`` to
+        ``/reroll``.
+        """
+        project = store.load(slug)
+        other = rolled_variant(slug, project, body.from_time, body.variant)
+        at, _, state = replayed_until(other.project, body.time)
+        view = world_view(state, at)
+        view.update(
+            variant=body.variant,
+            from_time=body.from_time,
+            end_year=project.config.end_year,
+            stats=timeline_stats(other.project, state, at),
+            warnings=len(other.warnings),
+        )
+        return view
 
     @router.get("/projects/{slug}/relations")
     def peoples_relations(
