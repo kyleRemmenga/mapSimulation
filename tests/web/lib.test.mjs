@@ -25,6 +25,9 @@ import {
   clampZoom,
   scaleBar,
   nextPlayTime,
+  nextVariant,
+  usesVariant,
+  freezeFraction,
   timeAfterChange,
   savedZoom,
   pinchZoom,
@@ -501,4 +504,26 @@ test("nextPlayTime steps on and stops at the end", () => {
   assert.equal(nextPlayTime(998, 5, 1000), 1000);
   assert.equal(nextPlayTime(1000, 5, 1000), 1000);
   assert.equal(nextPlayTime(10, 0, 1000), 11); // a zero step still moves
+});
+
+test("nextVariant is one past the highest tried", () => {
+  assert.equal(nextVariant([]), 1);
+  assert.equal(nextVariant([1, 2, 5]), 6);
+  assert.equal(nextVariant([3, 1]), 4);
+});
+
+test("usesVariant needs a freeze and a variant and a time past the freeze", () => {
+  assert.equal(usesVariant(100, 2, 150), true);
+  assert.equal(usesVariant(100, 2, 100), false, "at the freeze the variant is the real history");
+  assert.equal(usesVariant(100, 2, 50), false);
+  assert.equal(usesVariant(null, 2, 150), false);
+  assert.equal(usesVariant(100, null, 150), false);
+});
+
+test("freezeFraction places the mark along the slider", () => {
+  assert.equal(freezeFraction(50, 0, 100), 0.5);
+  assert.equal(freezeFraction(-5, 0, 100), 0);
+  assert.equal(freezeFraction(500, 0, 100), 1);
+  assert.equal(freezeFraction(null, 0, 100), null);
+  assert.equal(freezeFraction(5, 10, 10), null);
 });

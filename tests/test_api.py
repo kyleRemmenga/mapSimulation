@@ -1141,6 +1141,62 @@ def test_compare_shows_the_current_history_beside_a_re_rolled_one_and_saves_noth
     assert client.post("/api/projects/nope/compare", json={"variant": 1}).status_code == 404
 
 
+def test_a_variant_keeps_the_past_changes_the_future_and_saves_nothing(
+    client: TestClient,
+) -> None:
+    simulated(client)
+    base = "/api/projects/aldoria"
+    before = client.get(f"{base}/events?limit=1000").json()
+    config = client.get(base).json()["config"]
+    start, end = config["start_year"], config["end_year"]
+    cut = start + (end - start) / 2
+
+    def variant(n: int, time: float | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {"from_time": cut, "variant": n}
+        if time is not None:
+            body["time"] = time
+        response = client.post(f"{base}/variant-state", json=body)
+        assert response.status_code == 200, response.text
+        result: dict[str, Any] = response.json()
+        return result
+
+    early = variant(3, cut - 1)
+    real_early = client.get(f"{base}/state", params={"time": cut - 1}).json()
+    assert early["owners"] == real_early["owners"], "the past before the freeze is the real one"
+    assert early["variant"] == 3
+    assert early["from_time"] == cut
+    assert early["end_year"] == end
+    assert early["stats"]["events"] > 0
+    assert set(early) >= set(real_early)
+
+    finals = [variant(n)["owners"] for n in range(1, 6)]
+    real_end = client.get(f"{base}/state").json()["owners"]
+    assert any(owners != real_end for owners in finals), "some variant differs after the freeze"
+    assert variant(2) == variant(2), "the same variant is the same future (and cache is neutral)"
+    assert client.get(f"{base}/events?limit=1000").json() == before, "previews save nothing"
+
+    chosen = variant(4)
+    kept = client.post(f"{base}/reroll", json={"from_time": cut, "variant": 4})
+    assert kept.status_code == 200, kept.text
+    assert client.get(f"{base}/state").json()["owners"] == chosen["owners"], (
+        "Keep saves the preview"
+    )
+    # the saved history changed, so an old cache entry cannot be served for the new one
+    assert variant(4)["stats"]["events"] > 0
+
+    assert client.post(f"{base}/variant-state", json={"variant": 1}).status_code == 422
+    assert (
+        client.post(f"{base}/variant-state", json={"from_time": 1e13, "variant": 1}).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/projects/nope/variant-state", json={"from_time": 0, "variant": 1}
+        ).status_code
+        == 404
+    )
+
+
 def test_the_export_groups_the_chronicle_by_age_and_ends_with_a_gazetteer(
     client: TestClient,
 ) -> None:

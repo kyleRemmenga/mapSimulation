@@ -273,6 +273,7 @@ ROUTES = [
     ("PATCH", "/api/projects/aldoria/events/{e}"),
     ("POST", "/api/projects/aldoria/events"),
     ("POST", "/api/projects/aldoria/reroll"),
+    ("POST", "/api/projects/aldoria/variant-state"),
 ]
 
 

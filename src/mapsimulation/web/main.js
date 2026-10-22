@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -107,6 +107,7 @@ const S = {
   paint: new Map(), brush: "water", radius: 0,
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
+  freeze: null, variants: [], variant: null, // a frozen year, the variant numbers tried from it, and the one on the map (null = the real history)
   compare: null, // the last "Alternate timelines" result (POST /compare), dropped on any change
   eras: [], // the history's named ages (GET /eras), loaded with the log
   log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null, touched: null },
@@ -187,6 +188,7 @@ async function loadProject(slug) {
   S.log.region = null;
   S.log.touched = null;
   S.compare = null;
+  clearFreeze();
   S.story = null;
   setZoom(1, null, { save: false }); // (fitted until the map is drawn; the project's own zoom comes back below)
   S.relations = null;
@@ -234,8 +236,11 @@ async function loadRegions() {
 
 async function loadWorld() {
   const { generation, time } = { generation: S.generation, time: S.time };
-  const world = await api(`/projects/${S.slug}/state?time=${time}`);
-  if (generation !== S.generation || time !== S.time) return false; // superseded in flight: keep the newer world
+  const { freeze, variant } = { freeze: S.freeze, variant: S.variant };
+  const world = usesVariant(freeze, variant, time)
+    ? await api(`/projects/${S.slug}/variant-state`, { method: "POST", json: { from_time: freeze, variant, time } })
+    : await api(`/projects/${S.slug}/state?time=${time}`);
+  if (generation !== S.generation || time !== S.time || freeze !== S.freeze || variant !== S.variant) return false; // superseded in flight: keep the newer world
   S.world = world;
   // (the open tab's own data follows the timeline; its failure must not break the world refresh)
   if (!$("#panel-relations").hidden) guard(loadRelations);
@@ -281,6 +286,7 @@ async function applyChange(summary, { regions = true, log = true } = {}) {
   const oldEnd = S.summary?.config.end_year;
   S.summary = summary;
   S.compare = null; // (a comparison describes the history as it was)
+  clearFreeze(); // (so does a preview of other futures)
   S.time = timeAfterChange(S.time, oldEnd, summary.config.start_year, summary.config.end_year);
   configureTimeline();
   S.story = null;
@@ -824,7 +830,7 @@ function setupMapEvents() {
 // ---- timeline -------------------------------------------------------------------------------------------------
 
 const scrub = debounce(async () => {
-  await guard(async () => { await loadWorld(); drawMap(); renderLegend(); renderPeoples(); renderRegion(); });
+  await guard(async () => { await loadWorld(); drawMap(); renderLegend(); renderPeoples(); renderRegion(); renderVariants(); });
 }, 50);
 
 // Playback is one frame at a time: wait for the map to be drawn, then pause, then step. A timer would
@@ -849,7 +855,7 @@ async function playFrom(token, step) {
       updateTimeLabel();
       const drawn = await guard(async () => {
         if (!(await loadWorld())) return false;
-        drawMap(); renderLegend(); renderPeoples();
+        drawMap(); renderLegend(); renderPeoples(); renderVariants();
         return true;
       });
       if (!drawn || S.time >= end) return; // a failed frame ends playback rather than toasting every 140 ms
@@ -859,7 +865,84 @@ async function playFrom(token, step) {
   }
 }
 
+// ---- freezing a year and trying other futures from it ----------------------------------------------------------
+
+function clearFreeze() {
+  S.freeze = null;
+  S.variants = [];
+  S.variant = null;
+}
+
+/** Show the variant strip and the freeze mark for the current freeze (hidden when nothing is frozen). */
+function renderVariants() {
+  const strip = $("#variants");
+  const tick = $("#freeze-tick");
+  const button = $("#freeze");
+  const frozen = S.freeze !== null;
+  const fraction = frozen ? freezeFraction(S.freeze, S.summary.config.start_year, S.summary.config.end_year) : null;
+  tick.hidden = fraction === null;
+  if (fraction !== null) tick.style.left = `calc(${fraction * 100}% + ${(0.5 - fraction) * 16}px)`;
+  button.textContent = frozen ? "Unfreeze" : "Freeze here";
+  strip.hidden = !frozen;
+  if (!frozen) return;
+  const choice = (label, value) => {
+    const b = h("button", { type: "button" }, label);
+    b.setAttribute("aria-pressed", String(S.variant === value));
+    b.addEventListener("click", () => chooseVariant(value));
+    return b;
+  };
+  const onVariant = usesVariant(S.freeze, S.variant, S.time);
+  const stats = onVariant && S.world?.stats ? S.world.stats : null;
+  const note = S.variant === null
+    ? `Frozen at ${formatYear(S.freeze)}. Add a variant to try another future from here.`
+    : onVariant
+      ? `Preview: variant ${S.variant} from ${formatYear(S.freeze)}${stats ? `, ${stats.alive} peoples alive, ${stats.counts.wars} wars so far` : ""}. The log and other tabs still show the real history.`
+      : `Variant ${S.variant} matches the real history up to ${formatYear(S.freeze)}; move the slider past it to see the difference.`;
+  const keep = h("button", { type: "button" }, "Keep this variant");
+  keep.hidden = S.variant === null;
+  keep.addEventListener("click", keepVariant);
+  setChildren(strip,
+    choice("Original", null),
+    ...S.variants.map((v) => choice(`V${v}`, v)),
+    (() => { const add = h("button", { type: "button" }, "+ New variant"); add.addEventListener("click", () => chooseVariant(nextVariant(S.variants))); return add; })(),
+    keep,
+    h("span", { className: "muted variant-note" }, note),
+  );
+}
+
+async function chooseVariant(variant) {
+  if (variant !== null && !S.variants.includes(variant)) S.variants.push(variant);
+  S.variant = variant;
+  await guard(async () => {
+    S.generation += 1;
+    try {
+      await loadWorld();
+      drawMap(); renderLegend(); renderPeoples(); renderRegion();
+    } finally {
+      renderVariants();
+    }
+  });
+}
+
+async function keepVariant() {
+  if (S.variant === null) return;
+  const { freeze, variant } = S;
+  if (!window.confirm(`Keep variant ${variant} as the real history from ${formatYear(freeze)}? The current future is replaced.`)) return;
+  await mutate("/reroll", { method: "POST", json: { from_time: freeze, variant } }, `Kept variant ${variant}`);
+}
+
 function setupTimeline() {
+  $("#freeze").addEventListener("click", () => {
+    stopPlaying();
+    if (S.freeze !== null) {
+      clearFreeze();
+      renderVariants();
+      chooseVariant(null);
+    } else {
+      S.freeze = S.time;
+      renderVariants();
+    }
+  });
   $("#time").addEventListener("input", (event) => {
     stopPlaying(); // dragging the slider takes over from playback
     S.time = Number(event.target.value);
@@ -1010,6 +1093,7 @@ function setupLayout() {
 // ---- rendering the panels -----------------------------------------------------------------------------------------
 
 function renderAll() {
+  renderVariants();
   renderHeader();
   renderWarnings();
   drawMap();

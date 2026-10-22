@@ -515,6 +515,22 @@ export function nextPlayTime(time, step, end) {
   return Math.min(end, time + Math.max(1, step));
 }
 
+/** The next variant number to try: one past the highest in `variants` (1 when there are none). */
+export function nextVariant(variants) {
+  return variants.reduce((high, v) => Math.max(high, v), 0) + 1;
+}
+
+/** Whether the map at `time` must come from the re-rolled future: a variant chosen and `time` past the freeze. */
+export function usesVariant(freeze, variant, time) {
+  return Number.isFinite(freeze) && Number.isFinite(variant) && time > freeze;
+}
+
+/** Where the freeze mark sits along the slider, 0..1 (`null` when nothing is frozen or the span is empty). */
+export function freezeFraction(freeze, start, end) {
+  if (!Number.isFinite(freeze) || !(end > start)) return null;
+  return Math.min(1, Math.max(0, (freeze - start) / (end - start)));
+}
+
 /** `zoom` kept within [`ZOOM_MIN`, `ZOOM_MAX`]; anything that is not a finite number gives the minimum. */
 export function clampZoom(zoom) {
   const value = Number(zoom);

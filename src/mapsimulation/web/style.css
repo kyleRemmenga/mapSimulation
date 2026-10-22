@@ -99,7 +99,12 @@ main {
 #backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 #overlay { position: absolute; pointer-events: none; }
 .timeline { display: flex; align-items: center; gap: .6rem; margin-top: .6rem; }
+.timeline .slider-wrap { flex: 1; position: relative; display: flex; }
 .timeline input { flex: 1; }
+.freeze-tick { position: absolute; top: -.2rem; bottom: -.2rem; width: 2px; background: var(--accent, #c9892b); pointer-events: none; }
+.variants { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .4rem; }
+.variants .variant-note { flex-basis: 100%; }
+.variants button[aria-pressed="true"] { outline: 2px solid var(--accent, #c9892b); }
 .timeline output { min-width: 6.5rem; text-align: right; font-variant-numeric: tabular-nums; }
 .legend { display: flex; flex-wrap: wrap; gap: .25rem .9rem; margin-top: .6rem; font-size: .88rem; }
 .legend-item { display: inline-flex; align-items: center; gap: .35rem; }
