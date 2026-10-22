@@ -15,6 +15,7 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Simulation and tuning
 - [ ] Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
+- [ ] Vassalization: a defeated people can become a vassal of the victor (tribute, called to its wars, may break free) instead of losing land or being left alone.
 
 ## Tooling
 
