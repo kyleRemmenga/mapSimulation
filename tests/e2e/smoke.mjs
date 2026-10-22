@@ -199,13 +199,13 @@ await page.waitForSelector("#variants:not([hidden])");
 assert.equal(await page.locator("#freeze-tick").isVisible(), true, "the freeze is marked on the slider");
 await page.click('#variants button:has-text("+ New variant")');
 await page.waitForSelector('#variants button[aria-pressed="true"]:has-text("V1")');
-assert.match(await page.locator("#variants").innerText(), /Variant 1 from/, "the strip names the previewed variant");
+assert.match(await page.locator("#variants").innerText(), /Variant 1 matches the real history/, "at the freeze year the variant is still the real history");
 await page.evaluate(() => {
   const slider = document.querySelector("#time");
   slider.value = slider.max;
   slider.dispatchEvent(new Event("input", { bubbles: true }));
 });
-await page.waitForFunction(() => /Variant 1 from/.test(document.querySelector("#variants").innerText));
+await page.waitForFunction(() => /Preview: variant 1 from/.test(document.querySelector("#variants").innerText));
 await assertNoStrayText(page, "#variants");
 await page.click('#variants button:has-text("Original")');
 await page.waitForSelector('#variants button[aria-pressed="true"]:has-text("Original")');
