@@ -102,6 +102,7 @@ main {
 .timeline .slider-wrap { flex: 1; position: relative; display: flex; }
 .timeline input { flex: 1; }
 .freeze-tick { position: absolute; top: -.2rem; bottom: -.2rem; width: 2px; background: var(--accent, #c9892b); pointer-events: none; }
+.variants[hidden] { display: none; } /* (the flex rule below would otherwise win over `hidden`) */
 .variants { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .4rem; }
 .variants .variant-note { flex-basis: 100%; }
 .variants button[aria-pressed="true"] { outline: 2px solid var(--accent, #c9892b); }
