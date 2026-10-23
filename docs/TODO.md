@@ -21,6 +21,7 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Disasters change the geography: a volcano, flood or meteor reshapes the terrain itself (new mountains, lakes, coast), not just ruins a region for a while. Needs a decision on how it stays event-sourced and derived (terrain changes recorded in the event payload, applied on read) and on its effect on region layout and the history guard.
 
 ## Tooling
+- [ ] Rename the project to Cartulary: the Python package (`mapsimulation`), the repo and folder, the README and docs, the web UI title and header. Needs a decision on whether saved projects and existing imports keep working (a package rename touches every import and the `python -m mapsimulation.api` command).
 
 ## Inbox
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
