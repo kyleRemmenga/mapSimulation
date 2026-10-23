@@ -1,11 +1,11 @@
 # Project status
 
-Last updated: 2026-10-21. PRs #1-#26 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+Last updated: 2026-10-23. PRs #1-#26 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
 `feature/reread-map` (PR #17) is merged (re-reading a saved project's picture from Settings, suggesting a palette from a picture; below).
 `feature/richer-terrain` (PR #18, merged: richer generated terrain, and the DM's hand after a split) and `fix/time-slider-follows-end` (PR #19, merged)
-followed. `feature/war-fronts` (PR #21, merged) added wars on several fronts (below). `feature/layout-3` (PR #22, merged) added region layout 3 (rivers only; Geography phase 1 below). `feature/fold-history` (PR #23, merged), `feature/map-scale` (PR #20, merged; the map scale, below) and `fix/pause-playback` (PR #24, merged) followed, and PR #25 (TODO list) is merged. `feature/freeze-variants` (PR #26, merged) added freezing a year and previewing variants (below).
+followed. `feature/war-fronts` (PR #21, merged) added wars on several fronts (below). `feature/layout-3` (PR #22, merged) added region layout 3 (rivers only; Geography phase 1 below). `feature/fold-history` (PR #23, merged), `feature/map-scale` (PR #20, merged; the map scale, below) and `fix/pause-playback` (PR #24, merged) followed, and PR #25 (TODO list) is merged. `feature/freeze-variants` (PR #26, merged) added freezing a year and previewing variants (below). PR #27 (STATUS update) is open. Branch `feature/vassalization` (uncommitted, no PR yet) adds vassalage (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -14,7 +14,7 @@ usage is in `README.md`.
 
 - Map ingest -> regions (with DM-editable, deterministic names) -> project folders (`project.json` + map).
 - Event-sourced, seeded simulation: expansion (incl. sea crossings), wars, alliances, trade,
-  disasters, extinction. `WorldState.apply` is pure; the engine only decides.
+  disasters, vassalage, extinction. `WorldState.apply` is pure; the engine only decides.
 - Editing: `record` (rewrite text) or `resimulate` (pinned facts kept; impossible ones become visible
   warnings and are retried next time).
 - HTTP API (`/api`) with safety rules (size/time/step budgets, host/origin/optional token checks,
@@ -282,6 +282,8 @@ usage is in `README.md`.
   years, `front_strain` 0 -> 0.5, not re-run by me): 4 peoples wars/century 2.21 -> 2.15, extinct share 0.207 -> 0.176; 8 peoples 3.95 -> 4.34,
   0.311 -> 0.313.
 
+- Vassalization (`feature/vassalization`, uncommitted, not yet reviewed or merged): a `vassal` event kind (actors `(suzerain, vassal)`, `payload.action` `submit`/`release`, `reason` `conquest`/`revolt`/`war`/`freed`). Reducer: `WorldState.vassals` (vassal -> (suzerain, since)), `vassals_of/suzerain_of/bound/can_submit`; a vassal has one suzerain and no vassals of its own, a suzerain is no vassal and holds at most `MAX_VASSALS` (3); war or alliance between the pair is refused until release; an extinction or collapse ends the tie without an event. `capacity_of` takes `SimParams.tribute_share` from a vassal and gives it to the suzerain. Engine: on a decisive win below `_OVERWHELMING` the victor may bind the loser instead of taking land (`_may_vassalize`, `_submit`; roll only when `vassal_chance` > 0 and a vassalage is possible); `_try_revolt` (odds from `revolt_chance`, relative strength, doubled while the suzerain is at war elsewhere; opens a war with lore cause `rebellion`), `_vassal_lapse` frees it after about `vassal_years`; a war between the pair frees the vassal first. Vassals answer a suzerain's call (`_VASSAL_CALL` 0.85) and suzerains defend vassals through `_call_allies`; a vassal picks no wars of its own. Also: relations `suzerain`/`vassalages` (API `/relations`), `/state` `vassals`, vassal submissions and revolts count as key events, UI (Diplomacy log category, relation text, Settings labels). Storage schema 8 (`_migrate_7_to_8`) zeroes `vassal_chance` for saved projects; `NO_LORE_RULES` has `vassal_chance=0`; `make_ctx(vassals=True)` turns it on in tests; `GOLDEN` re-pinned, `DECISIONS` unchanged. New `tests/test_sim_vassals.py`. Balance as reported by the author (36 worlds x 1000 years, continent 120x80, `vassal_chance` 0 -> 0.35, not re-run by me): 4 peoples wars/century 1.01 -> 1.01, extinct share 0.157 -> 0.130, 3.6 vassalages and 1.0 revolts per world; 8 peoples 1.84 -> 1.69, 0.295 -> 0.233, 7.1 and 1.8. I did not run `check.sh` or the e2e script.
+
 - Freeze and variants (`feature/freeze-variants`, PR #26, merged): a **Freeze here** button beside the time slider marks the year shown; the `#variants` strip then offers **+ New variant**, one button per variant tried, **Keep this variant** (posts `/reroll` with the freeze year and variant) and **Unfreeze**. `POST /variant-state {from_time, variant, time?}` re-rolls unsaved (`edit.reroll`, under the heavy-work slot), replays and returns the `/state` view (shared `world_view`) plus `variant`, `from_time`, `end_year`, `stats` (`timeline_stats`) and `warnings`; reroll results are cached in memory (LRU of 8, keyed by a digest of config/peoples/events). The map uses the variant only for times past the freeze. Tests added in `tests/test_api.py`, `tests/test_api_hardening.py`, `tests/web/lib.test.mjs` and `tests/e2e/smoke.mjs`; PR #26's CI (`check` and `e2e`) passed, including the freeze step.
 - History fold (`feature/fold-history`, PR #23, merged): the History tab's event list, filters and Load more sit in a foldable section
   `log-events` ("Events", open by default, count = total events), so "Add your own entry" and The DM's hand are reachable without scrolling
@@ -289,7 +291,7 @@ usage is in `README.md`.
   (not run by the docs update).
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1333 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1366 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (older: reported by the author on `feature/reread-map`, PR #17, when the suite had fewer tests than now; nothing later is recorded and the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check

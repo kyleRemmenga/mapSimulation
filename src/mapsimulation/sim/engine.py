@@ -180,6 +180,9 @@ _CIVIL_WAR_BASE = 0.25  # base chance a split is a civil war rather than a peace
 _CIVIL_WAR_BELLIGERENCE = 0.5  # ...plus this times the parent's belligerence
 _CHILD_TRAIT_DRIFT = 0.15  # spread of a new people's traits around its parent's
 _OVERWHELMING = 0.99  # win probability above which a victor may annihilate a people's last land
+_VASSAL_CALL = 0.85  # chance a vassal answers its suzerain's call to war (no honor roll)
+_REVOLT_STRENGTH = (0.25, 3.0)  # a revolt grows with vassal/suzerain strength, within these bounds
+_REVOLT_BUSY = 2.0  # ...and doubles while the suzerain is at war elsewhere
 _WAR_LOSER_CASUALTIES = (0.2, 0.5)
 _WAR_WINNER_CASUALTIES = (0.05, 0.25)
 _STALEMATE_CASUALTIES = (0.05, 0.2)
@@ -189,9 +192,9 @@ _STALEMATE_CASUALTIES = (0.05, 0.2)
 class _Scheduled:
     time: float
     seq: int
-    kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced", "reign"] = field(
-        compare=False
-    )
+    kind: Literal[
+        "act", "resolve", "lapse", "trade_lapse", "vassal_lapse", "disaster", "forced", "reign"
+    ] = field(compare=False)
     people: str = field(compare=False, default="")
     war: frozenset[str] = field(compare=False, default=frozenset())
     war_started: float = field(compare=False, default=0.0)
@@ -305,6 +308,8 @@ class _Engine:
             "war_end": set(),
             "alliance_end": set(),
             "trade_end": set(),
+            "vassal": set(),
+            "vassal_end": set(),
         }
 
     def _next_id(self) -> str:
@@ -379,6 +384,10 @@ class _Engine:
             if key not in self.pending["trade_end"]:
                 span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.trade_duration))
                 self._push(from_time + span, "trade_lapse", war=key, war_started=state.trade[key])
+        for vassal in sorted(state.vassals):
+            suzerain, since = state.vassals[vassal]
+            if pair_key(suzerain, vassal) not in self.pending["vassal_end"]:
+                self._schedule_vassal_lapse(suzerain, vassal, since, from_time)
         for pid in sorted(state.living()):  # (a project from before cultures, or a DM-added people)
             if pid not in state.culture_of:
                 self._new_culture(pid, from_time, "founding")
@@ -432,6 +441,8 @@ class _Engine:
                 self._lapse(item)
             elif item.kind == "trade_lapse":
                 self._trade_lapse(item)
+            elif item.kind == "vassal_lapse":
+                self._vassal_lapse(item)
             elif item.kind == "disaster":
                 self._natural_disaster(item.time)
             elif item.kind == "reign":
@@ -464,6 +475,10 @@ class _Engine:
             bucket = self.pending["alliance_end"]
         elif event.kind == EventKind.TRADE and event.payload.get("action") == "close":
             bucket = self.pending["trade_end"]
+        elif event.kind == EventKind.VASSAL:
+            bucket = self.pending[
+                "vassal" if event.payload.get("action") == "submit" else "vassal_end"
+            ]
         if bucket is not None:
             (bucket.add if add else bucket.discard)(key)
 
@@ -1000,6 +1015,9 @@ class _Engine:
             key = pair_key(*event.actors)
             probe.alliances.pop(key, None)
             probe.trade.pop(key, None)
+            if probe.bound(*event.actors):
+                for pid in event.actors:
+                    probe.vassals.pop(pid, None)
         try:
             probe.apply(event)
         except InvalidEventError as exc:
@@ -1021,6 +1039,10 @@ class _Engine:
         key = pair_key(a, b)
         if key in self.state.trade:
             self._close_route(key, event.time, "war")
+        if self.state.bound(a, b):
+            vassal = a if self.state.suzerain_of(a) == b else b
+            suzerain = b if vassal == a else a
+            self._free_vassal(suzerain, vassal, event.time, "war")
         if key in self.state.alliances:
             self._emit(
                 event.time,
@@ -1067,6 +1089,10 @@ class _Engine:
                 self._push(
                     time + span, "trade_lapse", war=pair_key(*event.actors), war_started=time
                 )
+        elif event.kind == EventKind.VASSAL and event.payload.get("action") == "submit":
+            suzerain, vassal = event.actors
+            if pair_key(suzerain, vassal) not in self.pending["vassal_end"]:
+                self._schedule_vassal_lapse(suzerain, vassal, time, time)
         elif event.kind in (EventKind.SPLIT, EventKind.COLLAPSE):
             for child in event.actors[1:]:
                 self._schedule_action(child, time)
@@ -1120,6 +1146,14 @@ class _Engine:
             wait = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.alliance_duration))
             self._push(time + wait, "lapse", war=key, war_started=self.state.alliances[key])
         elif (
+            event.kind == EventKind.VASSAL
+            and event.payload.get("action") == "release"
+            and event.actors[1] in self.state.vassals
+        ):
+            suzerain, vassal = event.actors
+            since = self.state.vassals[vassal][1]
+            self._schedule_vassal_lapse(suzerain, vassal, since, time)
+        elif (
             event.kind == EventKind.TRADE
             and event.payload.get("action") == "close"
             and key in self.state.trade
@@ -1156,7 +1190,9 @@ class _Engine:
     def _push(
         self,
         time: float,
-        kind: Literal["act", "resolve", "lapse", "trade_lapse", "disaster", "forced", "reign"],
+        kind: Literal[
+            "act", "resolve", "lapse", "trade_lapse", "vassal_lapse", "disaster", "forced", "reign"
+        ],
         *,
         people: str = "",
         war: frozenset[str] = frozenset(),
@@ -1265,7 +1301,8 @@ class _Engine:
             return
 
         if (
-            self._try_alliance(pid, time)
+            self._try_revolt(pid, time)
+            or self._try_alliance(pid, time)
             or self._try_trade(pid, time)
             or self._try_betrayal(pid, time, crowded, bool(free))
         ):
@@ -1817,9 +1854,15 @@ class _Engine:
         truce = self.ctx.params.truce_years
         by_land, by_sea = self._contacts(pid)
         rivals: dict[str, bool] = {}
+        if pid in self.state.vassals:
+            return rivals  # a vassal picks no wars of its own (it may revolt, which is its own act)
         for other in sorted(by_land | by_sea):
             key = pair_key(pid, other)
-            if key in self.state.wars or key in self.state.alliances:
+            if (
+                key in self.state.wars
+                or key in self.state.alliances
+                or self.state.bound(pid, other)
+            ):
                 continue
             if self.state.at_war(other) and not self._may_take_front(other):
                 continue
@@ -1851,6 +1894,8 @@ class _Engine:
             recent = last_break is not None and time - last_break < params.truce_years
             if key in self.state.alliances or key in self.state.wars or recent:
                 continue
+            if self.state.bound(pid, other):
+                continue  # a suzerain and its vassal do not ally
             if key in self.pending["alliance"]:
                 continue  # a pinned alliance for this pair is waiting to happen
             if len(self.state.allies_of(other)) >= _MAX_ALLIES:
@@ -1989,6 +2034,7 @@ class _Engine:
                 if (
                     key in self.state.wars
                     or key in self.state.alliances  # allied to both sides: stays neutral
+                    or self.state.bound(ally, enemy)  # (a vassal never fights its suzerain's ally)
                 ):
                     continue
                 if self.ctx.params.front_strain > 0.0 and self._fronts(ally) >= _MAX_FRONTS:
@@ -2006,6 +2052,35 @@ class _Engine:
                         text=f"The {_p(ally)} join the {name or 'war'} against the {_p(enemy)}.",
                         call_allies=False,
                     )
+            for backer in self._bound_to(principal):
+                if self.state.bound(backer, enemy) or pair_key(backer, enemy) in self.state.wars:
+                    continue
+                if pair_key(backer, enemy) in self.state.alliances:
+                    continue  # allied to the enemy: stays neutral
+                if self.ctx.params.front_strain > 0.0 and self._fronts(backer) >= _MAX_FRONTS:
+                    continue
+                # a vassal answers its suzerain's call; a suzerain defends its vassal like an ally
+                if backer in self.state.vassals:
+                    odds = _VASSAL_CALL
+                else:
+                    odds = chance * (0.5 + self.state.person(backer).honor)
+                if self.rng.random() < min(1.0, odds):
+                    call = {"intervention": True, "on_behalf_of": principal}
+                    if name:
+                        call.update({"war_name": name, "cause": "ally_call"})
+                    self._declare(
+                        backer,
+                        enemy,
+                        time,
+                        call,
+                        text=f"The {_p(backer)} join the {name or 'war'} against the {_p(enemy)}.",
+                        call_allies=False,
+                    )
+
+    def _bound_to(self, pid: str) -> list[str]:
+        """The vassals of ``pid`` and its suzerain, if any: those tied to it by vassalage."""
+        suzerain = self.state.suzerain_of(pid)
+        return [*self.state.vassals_of(pid), *([suzerain] if suzerain is not None else [])]
 
     def _fronts(self, pid: str) -> int:
         """How many wars ``pid`` is fighting right now."""
@@ -2121,6 +2196,7 @@ class _Engine:
 
         winner: str | None = None
         loser: str | None = None
+        vassalize = False
         taken: list[int] = []
         battle: dict[str, JsonValue] | None = None
         commander: dict[str, JsonValue] | None = None
@@ -2138,12 +2214,22 @@ class _Engine:
             outcome = "attacker_victory" if attacker_wins else "defender_victory"
             winner, loser = (a, d) if attacker_wins else (d, a)
             p_win = p_attacker if attacker_wins else 1.0 - p_attacker
-            taken = self._take_regions(winner, loser, p_win)
+            # (the roll is only taken when a vassalage is possible at all; an overwhelming rout
+            # may still end a people, so it never turns to vassalage)
+            vassalize = (
+                self.ctx.params.vassal_chance > 0.0
+                and p_win < _OVERWHELMING
+                and self._may_vassalize(winner, loser)
+                and self.rng.random() < self.ctx.params.vassal_chance
+            )
+            taken = [] if vassalize else self._take_regions(winner, loser, p_win)
             casualties = {
                 loser: self.rng.uniform(*_WAR_LOSER_CASUALTIES),
                 winner: self.rng.uniform(*_WAR_WINNER_CASUALTIES),
             }
-            land = _taking(taken) or " but take no land"
+            land = (
+                " and bind them as vassals" if vassalize else _taking(taken) or " but take no land"
+            )
             battle = self._battle(winner, loser, taken)
             where = f" at {battle['name']}" if battle else ""
             commander = self._commander(winner)
@@ -2191,6 +2277,112 @@ class _Engine:
         for pid in (a, d):
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
+        if (
+            vassalize
+            and winner is not None
+            and loser is not None
+            and self.state.is_alive(winner)
+            and self.state.is_alive(loser)
+        ):
+            self._submit(winner, loser, time, war.name)
+
+    # ---- vassals -----------------------------------------------------------------------
+
+    def _may_vassalize(self, suzerain: str, vassal: str) -> bool:
+        """Could ``vassal`` bow to ``suzerain`` once this war ends? (Their own war is still open
+        here, so it is judged as if that were over.)"""
+        key = pair_key(suzerain, vassal)
+        if key in self.pending["vassal"] or key in self.pending["war_end"]:
+            return False  # a pinned fact for this pair is waiting; leave the moment to it
+        if any(vassal in pinned for pinned in (*self.pending["alliance"], *self.pending["vassal"])):
+            return False  # ...or a pinned alliance or submission that names the loser
+        return self.state.can_submit(suzerain, vassal, war_over=True)
+
+    def _submit(self, suzerain: str, vassal: str, time: float, war_name: str | None) -> None:
+        """``vassal`` bows to ``suzerain``, and a lapse is scheduled for the day it is freed."""
+        payload: dict[str, JsonValue] = {"action": "submit", "reason": "conquest"}
+        if war_name:
+            payload["war_name"] = war_name
+        self._emit(
+            time,
+            EventKind.VASSAL,
+            (suzerain, vassal),
+            f"The {_p(vassal)} bow to the {_p(suzerain)} and pay tribute.",
+            payload=payload,
+        )
+        if pair_key(suzerain, vassal) not in self.pending["vassal_end"]:
+            self._schedule_vassal_lapse(suzerain, vassal, time, time)
+
+    def _free_vassal(self, suzerain: str, vassal: str, time: float, reason: str) -> None:
+        text = {
+            "revolt": f"The {_p(vassal)} cast off the {_p(suzerain)}'s rule.",
+            "war": f"The {_p(vassal)} are released from vassalage to the {_p(suzerain)} as war "
+            "breaks out.",
+        }.get(reason, f"The {_p(suzerain)} release the {_p(vassal)} from vassalage.")
+        self._emit(
+            time,
+            EventKind.VASSAL,
+            (suzerain, vassal),
+            text,
+            payload={"action": "release", "reason": reason},
+        )
+
+    def _schedule_vassal_lapse(self, suzerain: str, vassal: str, since: float, now: float) -> None:
+        span = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.vassal_years))
+        self._push(
+            now + span,
+            "vassal_lapse",
+            people=vassal,
+            war=pair_key(suzerain, vassal),
+            war_started=since,
+        )
+
+    def _vassal_lapse(self, item: _Scheduled) -> None:
+        entry = self.state.vassals.get(item.people)
+        if (
+            entry is None
+            or entry[1] != item.war_started
+            or pair_key(entry[0], item.people) != item.war
+        ):
+            return  # already freed (revolt, war, or a death), or bound afresh since
+        if item.war in self.pending["vassal_end"]:
+            return  # a pinned release is waiting for this pair
+        self._free_vassal(entry[0], item.people, item.time, "freed")
+
+    def _try_revolt(self, pid: str, time: float) -> bool:
+        """A vassal may rise against its suzerain: free itself, then fight the war it starts.
+
+        Odds grow with how strong the vassal is beside its suzerain and double while the
+        suzerain fights elsewhere; a belligerent people rises more readily. No draw is taken
+        unless the people is a vassal (so none without vassals, or with ``revolt_chance`` 0).
+        """
+        entry = self.state.vassals.get(pid)
+        chance = self.ctx.params.revolt_chance
+        if entry is None or chance <= 0.0 or pair_key(entry[0], pid) in self.pending["vassal_end"]:
+            return False  # (not a vassal, revolts off, or a pinned release is waiting)
+        suzerain = entry[0]
+        low, high = _REVOLT_STRENGTH
+        ratio = self._strength(pid, time, defending=False) / self._strength(
+            suzerain, time, defending=True
+        )
+        busy = _REVOLT_BUSY if self.state.at_war(suzerain) else 1.0
+        belligerence = self.state.person(pid).belligerence
+        odds = chance * _WAR_SCALE * (0.5 + belligerence) * min(high, max(low, ratio)) * busy
+        if self.rng.random() >= min(1.0, odds):
+            return False
+        self._free_vassal(suzerain, pid, time, "revolt")
+        name = lore.war_name(self.lrng, "rebellion", self.war_names)
+        self._declare(
+            pid,
+            suzerain,
+            time,
+            {"war_name": name, "cause": "rebellion"},
+            text=(
+                f"In the {name}, the {_p(pid)} rise against the {_p(suzerain)}, "
+                f"{lore.CAUSE_PHRASES['rebellion']}."
+            ),
+        )
+        return True
 
     def _sheltered(self, casualties: dict[str, float]) -> dict[str, float]:
         """Casualty shares lightened by each people's favour (unchanged at 0; no draw)."""

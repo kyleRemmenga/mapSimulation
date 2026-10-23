@@ -876,6 +876,8 @@ def create_app(
             "war_cause": CAUSE_PHRASES.get(r.war_cause or ""),
             "allied": r.allied,
             "trading": r.trading,
+            "suzerain": r.suzerain,
+            "vassalages": r.vassalages,
             "wars": r.wars,
             "wins": r.wins,
             "stalemates": r.stalemates,
@@ -1005,6 +1007,10 @@ def create_app(
             ],
             "alliances": pairs(state.alliances),
             "trade": pairs(state.trade),
+            "vassals": [
+                {"vassal": v, "suzerain": s, "since": since}
+                for v, (s, since) in sorted(state.vassals.items())
+            ],
             "ruined": {str(r): y for r, y in sorted(state.ruined_until.items()) if y > at},
             "places": {
                 str(r): [place_view(p) for p in state.places_in(r)]
