@@ -138,7 +138,7 @@ export function hexOf(r, g, b) {
 export const EVENT_CATEGORIES = [
   { id: "expansion", label: "Expansion", kinds: ["founding", "expansion"] },
   { id: "military", label: "Military", kinds: ["war_declared", "war_ended"] },
-  { id: "diplomacy", label: "Diplomacy", kinds: ["alliance", "treaty_broken", "trade"] },
+  { id: "diplomacy", label: "Diplomacy", kinds: ["alliance", "treaty_broken", "trade", "vassal"] },
   { id: "politics", label: "Upheaval", kinds: ["split", "collapse"] },
   { id: "rulers", label: "Rulers", kinds: ["succession"] },
   { id: "culture", label: "Culture", kinds: ["culture"] },
@@ -245,7 +245,8 @@ export function readTraits(data) {
  * `nameOf` maps a people id to its display name.
  */
 export function describeRelation(rel, nameOf) {
-  const status = rel.at_war ? "At war" : rel.allied && rel.trading ? "Allied, trading" : rel.allied ? "Allied" : rel.trading ? "Trading" : "No standing ties";
+  const vassal = rel.suzerain ? (rel.suzerain === rel.a ? rel.b : rel.a) : null;
+  const status = rel.at_war ? "At war" : vassal ? `${nameOf(vassal)} is ${nameOf(rel.suzerain)}'s vassal${rel.trading ? ", trading" : ""}` : rel.allied && rel.trading ? "Allied, trading" : rel.allied ? "Allied" : rel.trading ? "Trading" : "No standing ties";
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const history = [];
   if (rel.wars) {
@@ -254,6 +255,7 @@ export function describeRelation(rel, nameOf) {
     history.push(`${plural(rel.wars, "war")}${won.length ? ` (${won.join(", ")})` : ""}`);
   }
   if (rel.alliances) history.push(plural(rel.alliances, "alliance"));
+  if (rel.vassalages) history.push(plural(rel.vassalages, "vassalage"));
   for (const [id, n] of Object.entries(rel.betrayals)) history.push(`${nameOf(id)} betrayed the treaty${n > 1 ? ` ${n} times` : ""}`);
   if (rel.routes) history.push(plural(rel.routes, "trade route"));
   // the war now open, as the events name it ("War of the Broken Oath, to punish a broken oath")

@@ -128,6 +128,35 @@ def test_filter_by_people_and_unrelated_events_are_ignored() -> None:
     assert relations([], state) == []
 
 
+def test_a_vassalage_is_tallied_and_names_the_suzerain_while_it_lasts() -> None:
+    events, state = run(
+        *founded(),
+        make_event(K.VASSAL, ("a", "b"), time=5, action="submit", reason="conquest"),
+    )
+    (rel,) = relations(events, state)
+    assert (rel.vassalages, rel.suzerain) == (1, "a")
+    events, state = run(*events, make_event(K.VASSAL, ("a", "b"), time=9, action="release"))
+    (rel,) = relations(events, state)
+    assert (rel.vassalages, rel.suzerain) == (1, None)  # (a past vassalage is still a dealing)
+    reversed_, state = run(
+        *founded(), make_event(K.VASSAL, ("b", "a"), time=5, action="submit", reason="conquest")
+    )
+    (rel,) = relations(reversed_, state)
+    assert rel.suzerain == "b"  # (whichever sorts first, the suzerain is named, not the pair order)
+
+
+def test_a_people_bowing_or_rising_is_a_highlight_but_a_release_is_not() -> None:
+    events, _ = run(
+        *founded(),
+        make_event(K.VASSAL, ("a", "b"), time=2, action="submit"),
+        make_event(K.VASSAL, ("a", "b"), time=3, action="release", reason="freed"),
+        make_event(K.VASSAL, ("a", "c"), time=4, action="submit"),
+        make_event(K.VASSAL, ("a", "c"), time=5, action="release", reason="revolt"),
+    )
+    shown = [(e.kind, e.time) for e in key_events(tuple(events), "a")]
+    assert shown == [(K.FOUNDING, 0.0), (K.VASSAL, 2), (K.VASSAL, 4), (K.VASSAL, 5)]
+
+
 def test_key_events_keep_turning_points_and_drop_routine_ones() -> None:
     events, _ = run(
         *founded(),

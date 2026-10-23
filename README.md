@@ -65,7 +65,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
   map on and off, and **Colour by** People, Culture or Faith recolours the regions.
 
 **History and the world**
-- Expansion (including sea crossings), wars, alliances, trade, disasters and cataclysms, all logged per people.
+- Expansion (including sea crossings), wars, alliances, trade, vassalage, disasters and cataclysms, all logged per people.
   Wars end under named treaties, and the History tab lists the named ages of the world with their legends.
 - Click a region for its history and how hard each border is to cross (open, rough going, over a river, over
   hills, across mountains); press **History** on a people to see theirs. Narrow either by Expansion, Military,
@@ -106,6 +106,10 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
   to the rest, so no island is out of reach for ever. Projects saved earlier keep both off.
 - `front_strain`: a people may fight several wars at once (up to three), each extra front weakening it, and a people
   already at war is a likelier target. Projects saved earlier keep it off.
+- `vassal_chance`: after a decisive (not overwhelming) win, the victor may bind the loser as a vassal instead of taking
+  land. A vassal keeps its land but pays the suzerain a share of its capacity (`tribute_share`), answers the
+  suzerain's calls to war, and may revolt (`revolt_chance`) or be freed after about `vassal_years`. Projects saved
+  earlier keep it off.
 
 **Editing and comparing**
 - Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating

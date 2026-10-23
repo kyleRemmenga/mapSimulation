@@ -19,8 +19,9 @@ from typing import cast
 
 from mapsimulation.model import Event, EventKind, People
 
-# Why a war began, from most to least specific. ``ally_call`` and ``secession`` are never chosen by
-# ``war_cause``: the engine sets them where an ally answers a call or rebels rise.
+# Why a war began, from most to least specific. ``ally_call``, ``secession`` and ``rebellion`` are
+# never chosen by ``war_cause``: the engine sets them where an ally answers a call, rebels rise or
+# a vassal rises against its suzerain.
 CAUSES: tuple[str, ...] = (
     "betrayal",
     "grudge",
@@ -32,6 +33,7 @@ CAUSES: tuple[str, ...] = (
     "border",
     "ally_call",
     "secession",
+    "rebellion",
 )
 
 # Plain-text reasons (no placeholders, so they stay true after a rename), shown with a declaration.
@@ -46,6 +48,7 @@ CAUSE_PHRASES: dict[str, str] = {
     "border": "over a disputed border",
     "ally_call": "in answer to the call of an ally",
     "secession": "to hold the realm together",
+    "rebellion": "to throw off the yoke of tribute",
 }
 
 MAX_NAME = (
@@ -126,6 +129,13 @@ _WAR_NAMES: dict[str, tuple[str, ...]] = {
         "Revolt of the Provinces",
         "War of the Broken Crown",
         "Sundering War",
+    ),
+    "rebellion": (
+        "War of the Broken Yoke",
+        "Tribute War",
+        "Uprising of the Bowed",
+        "War of the Cast-off Chains",
+        "Vassals' Revolt",
     ),
 }
 

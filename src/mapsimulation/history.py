@@ -55,6 +55,8 @@ def is_key_event(event: Event) -> bool:
         return True
     if event.kind == EventKind.TREATY_BROKEN:
         return event.payload.get("reason") == "betrayal"
+    if event.kind == EventKind.VASSAL:  # a people bowing, or rising up (a lapse is routine)
+        return event.payload.get("action") == "submit" or event.payload.get("reason") == "revolt"
     if event.kind == EventKind.SUCCESSION:
         return event.payload.get("reason") == "usurpation"  # (the others have their own section)
     if event.kind == EventKind.CULTURE:

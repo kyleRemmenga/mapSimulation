@@ -117,6 +117,9 @@ class EventKind(StrEnum):
     ALLIANCE = "alliance"
     TREATY_BROKEN = "treaty_broken"
     TRADE = "trade"
+    VASSAL = (
+        "vassal"  # a defeated people bows to a victor (tribute, called to its wars), or is freed
+    )
     DISASTER = "disaster"
     COLLAPSE = "collapse"  # a great people shatters into successor peoples
     SPLIT = "split"  # a province breaks away (secession, or a rebel faction in a civil war)
@@ -384,6 +387,15 @@ class SimParams:
     # starts or targets a second war for a people at war (allies may still be called in), and no
     # number changes.
     front_strain: _Fraction = 0.5
+    # Vassals: a decisive victor may, instead of taking land, make the loser its vassal with chance
+    # ``vassal_chance`` (0 = off: no vassals, no draw). A vassal keeps its land but pays the
+    # suzerain ``tribute_share`` of its capacity, answers the suzerain's calls to war, and may
+    # revolt (``revolt_chance`` per decision, raised when the suzerain is weaker or busy) or be
+    # released after about ``vassal_years``.
+    vassal_chance: _Fraction = 0.35
+    tribute_share: _Fraction = 0.15
+    revolt_chance: _Fraction = 0.15
+    vassal_years: _Positive = 120.0
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

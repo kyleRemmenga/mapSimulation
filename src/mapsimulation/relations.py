@@ -23,10 +23,12 @@ class Relation:
     at_war: bool = False
     allied: bool = False
     trading: bool = False
+    suzerain: str | None = None  # whichever of the two now rules the other as its vassal
     wars: int = 0
     wins: dict[str, int] = field(default_factory=lambda: {})
     stalemates: int = 0
     alliances: int = 0
+    vassalages: int = 0  # times one of them bowed to the other
     betrayals: dict[str, int] = field(default_factory=lambda: {})  # betrayer -> times
     routes: int = 0
     war_name: str | None = None  # of the war now open between them, when its events name it
@@ -58,6 +60,7 @@ def relations(
         EventKind.ALLIANCE,
         EventKind.TREATY_BROKEN,
         EventKind.TRADE,
+        EventKind.VASSAL,
     )
 
     for event in events:
@@ -92,6 +95,8 @@ def relations(
             rel.betrayals[betrayer] = rel.betrayals.get(betrayer, 0) + 1
         elif kind == EventKind.TRADE and payload.get("action") == "open":
             rel.routes += 1
+        elif kind == EventKind.VASSAL and payload.get("action") == "submit":
+            rel.vassalages += 1
         rel.touch(event)  # (an ended treaty or closed route is still contact)
 
     for key, rel in found.items():
@@ -102,5 +107,9 @@ def relations(
             rel.war_name = rel.war_cause = None  # (an extinction can end a war without an event)
         rel.allied = key in state.alliances
         rel.trading = key in state.trade
+        if state.suzerain_of(rel.b) == rel.a:
+            rel.suzerain = rel.a
+        elif state.suzerain_of(rel.a) == rel.b:
+            rel.suzerain = rel.b
     chosen = [r for r in found.values() if people is None or people in (r.a, r.b)]
     return sorted(chosen, key=lambda r: (r.a, r.b))

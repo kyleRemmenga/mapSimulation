@@ -1613,7 +1613,7 @@ function renderDetails() {
     const other = rel.a === people.id ? rel.b : rel.a;
     return { rel, other, ...describeRelation(rel, nameOf) };
   });
-  const current = described.filter((d) => d.rel.at_war || d.rel.allied || d.rel.trading);
+  const current = described.filter((d) => d.rel.at_war || d.rel.allied || d.rel.trading || d.rel.suzerain);
   const past = described.filter((d) => !current.includes(d));
   const row = (d) => h("div", { className: "relation" },
     h("strong", {}, nameButton({ id: d.other, name: nameOf(d.other) })),
@@ -1877,6 +1877,9 @@ const SIM_LABELS = {
   sea_bridge: "Extra reach to join far-off islands (cells; 0 = none)",
   barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
   front_strain: "Strength lost to each extra war a people fights at once (0 = one war at a time)",
+  vassal_chance: "Chance a decisive victor binds the loser as a vassal instead of taking land (0 = never)",
+  tribute_share: "Share of a vassal's capacity paid to its suzerain", revolt_chance: "Vassal revolt chance",
+  vassal_years: "Vassalage length (years)",
 };
 
 function renderSettings() {

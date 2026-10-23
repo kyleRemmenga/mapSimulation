@@ -65,6 +65,12 @@ place      event.region (a region on the map) and payload.action (one of lore.PL
 succession actors=(people,), alive; payload.figure {id, name, number?, epithet?} (the new ruler)
            and payload.reason (one of lore.SUCCESSION_REASONS). Replaces the people's ruler;
            the rules never read it (rulers are lore), and an extinction clears it.
+vassal     actors=(suzerain, vassal), payload.action "submit" (both alive, not at war or allied; the
+           vassal has no suzerain and no vassals, the suzerain is no vassal and has fewer than
+           MAX_VASSALS) or "release" (the vassal must serve that suzerain); optional payload.reason
+           and payload.war_name (text). A vassal pays the suzerain ``SimParams.tribute_share``
+           of its capacity (see ``capacity_of``); war and alliance between the pair are rejected
+           until released. An extinction or collapse of either ends the tie without an event.
 note       ignored
 ========== ============================================================================
 
@@ -132,6 +138,7 @@ PLACE_WEIGHT: dict[str, float] = {
     "battlefield": 0.0,
 }
 TRADE_ROUTE_CAP = 3  # routes beyond this add no further capacity (and the engine opens none)
+MAX_VASSALS = 3  # vassals one suzerain holds (the engine takes no more; the reducer refuses more)
 MAX_POPULATION = 1e12
 DISASTER_TYPES = (
     "flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor",
@@ -269,6 +276,7 @@ class WorldState:
         self.last_war_end: dict[frozenset[str], float] = {}
         self.alliances: dict[frozenset[str], float] = {}  # pair -> when sworn
         self.trade: dict[frozenset[str], float] = {}  # pair -> when the route opened
+        self.vassals: dict[str, tuple[str, float]] = {}  # vassal -> (its suzerain, when it bowed)
         self.last_treaty_end: dict[frozenset[str], float] = {}
         self.ruined_until: dict[int, float] = {}  # region -> year it recovers from a disaster
         self.extra_peoples: dict[str, People] = {}  # peoples born in the history (splits)
@@ -310,11 +318,31 @@ class WorldState:
         boost = self.place_boost.get(region, 0.0)
         return self.ctx.capacity[region] * (1.0 + self.ctx.params.place_effect * boost)
 
-    def capacity_of(self, people_id: str) -> float:
+    def _own_capacity(self, people_id: str) -> float:
         """Land capacity (more where a place stands), plus ``trade_bonus`` per open trade route."""
         land = sum(self.region_capacity(r) for r in self.regions_of.get(people_id, ()))
         routes = min(len(self.trade_partners(people_id)), TRADE_ROUTE_CAP)
         return land * (1.0 + self.ctx.params.trade_bonus * routes)
+
+    def capacity_of(self, people_id: str) -> float:
+        """What a people's land supports: its own capacity, less the tribute a vassal pays its
+        suzerain and plus the tribute a suzerain receives from each vassal."""
+        capacity = self._own_capacity(people_id)
+        if not self.vassals:  # (the common case, and exactly the old number)
+            return capacity
+        share = self.ctx.params.tribute_share
+        if people_id in self.vassals:
+            capacity *= 1.0 - share
+        for vassal in self.vassals_of(people_id):
+            capacity += share * self._own_capacity(vassal)
+        return capacity
+
+    def vassals_of(self, people_id: str) -> list[str]:
+        return sorted(v for v, (suzerain, _) in self.vassals.items() if suzerain == people_id)
+
+    def suzerain_of(self, people_id: str) -> str | None:
+        entry = self.vassals.get(people_id)
+        return None if entry is None else entry[0]
 
     def population_at(self, people_id: str, time: float) -> float:
         """Logistic growth from the last committed population toward current capacity."""
@@ -347,6 +375,7 @@ class WorldState:
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_war_end.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.alliances.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.trade.items())),
+            tuple(sorted(self.vassals.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_treaty_end.items())),
             tuple(sorted(self.ruined_until.items())),
             tuple(sorted(self.extra_peoples.items(), key=lambda item: item[0])),
@@ -370,6 +399,7 @@ class WorldState:
         clone.last_war_end = dict(self.last_war_end)
         clone.alliances = dict(self.alliances)
         clone.trade = dict(self.trade)
+        clone.vassals = dict(self.vassals)
         clone.last_treaty_end = dict(self.last_treaty_end)
         clone.ruined_until = dict(self.ruined_until)
         clone.extra_peoples = dict(self.extra_peoples)
@@ -396,6 +426,7 @@ class WorldState:
             EventKind.ALLIANCE: self._alliance,
             EventKind.TREATY_BROKEN: self._treaty_broken,
             EventKind.TRADE: self._trade,
+            EventKind.VASSAL: self._vassal,
             EventKind.DISASTER: self._disaster,
             EventKind.EXTINCTION: self._extinction,
             EventKind.SPLIT: self._split,
@@ -470,6 +501,9 @@ class WorldState:
         if key in self.trade:
             msg = f"event {e.id}: {a} and {d} trade; close the route first"
             raise InvalidEventError(msg)
+        if self.bound(a, d):
+            msg = f"event {e.id}: {a} and {d} are suzerain and vassal; release the vassal first"
+            raise InvalidEventError(msg)
         intervention = e.payload.get("intervention", False)
         if not isinstance(intervention, bool):
             msg = f"event {e.id}: intervention must be true or false"
@@ -490,6 +524,9 @@ class WorldState:
             raise InvalidEventError(msg)
         if key in self.alliances:
             msg = f"event {e.id}: {a} and {b} are already allied"
+            raise InvalidEventError(msg)
+        if self.bound(a, b):
+            msg = f"event {e.id}: {a} and {b} are suzerain and vassal and cannot ally"
             raise InvalidEventError(msg)
         self.alliances[key] = e.time
 
@@ -523,8 +560,8 @@ class WorldState:
             if key in self.trade:
                 msg = f"event {e.id}: {a} and {b} already trade"
                 raise InvalidEventError(msg)
-            self._commit(a, e.time)  # growth up to now happens at the old capacity
-            self._commit(b, e.time)
+            self._commit_line(a, e.time)  # growth up to now happens at the old capacity
+            self._commit_line(b, e.time)
             self.trade[key] = e.time
         elif action == "close":
             if key not in self.trade:
@@ -532,11 +569,67 @@ class WorldState:
                 raise InvalidEventError(msg)
             for pid in (a, b):
                 if self.is_alive(pid):
-                    self._commit(pid, e.time)
+                    self._commit_line(pid, e.time)
             del self.trade[key]
         else:
             msg = f"event {e.id}: action must be 'open' or 'close'"
             raise InvalidEventError(msg)
+
+    def bound(self, a: str, b: str) -> bool:
+        """Is one of the two the other's vassal?"""
+        return self.suzerain_of(a) == b or self.suzerain_of(b) == a
+
+    def _vassal(self, e: Event) -> None:
+        suzerain, vassal = self._actors(e, 2)
+        reason = e.payload.get("reason", "")
+        if not isinstance(reason, str):
+            msg = f"event {e.id}: reason must be text"
+            raise InvalidEventError(msg)
+        action = e.payload.get("action")
+        if action == "submit":
+            self._require_alive(suzerain, e)
+            self._require_alive(vassal, e)
+            problem = self._cannot_submit(suzerain, vassal)
+            if problem:
+                msg = f"event {e.id}: {problem}"
+                raise InvalidEventError(msg)
+            self._commit_line(suzerain, e.time)  # growth up to now happens at the old capacity
+            self._commit_line(vassal, e.time)
+            self.vassals[vassal] = (suzerain, e.time)
+        elif action == "release":
+            if self.suzerain_of(vassal) != suzerain:
+                msg = f"event {e.id}: {vassal} is not a vassal of {suzerain}"
+                raise InvalidEventError(msg)
+            self._commit_line(suzerain, e.time)
+            self._commit_line(vassal, e.time)
+            del self.vassals[vassal]
+        else:
+            msg = f"event {e.id}: action must be 'submit' or 'release'"
+            raise InvalidEventError(msg)
+
+    def can_submit(self, suzerain: str, vassal: str, *, war_over: bool = False) -> bool:
+        """Could ``vassal`` bow to ``suzerain`` now (the rules a ``submit`` event is held to)?
+
+        ``war_over`` judges it as if their own war had just ended (the engine asks this while
+        resolving that war).
+        """
+        return self._cannot_submit(suzerain, vassal, war_over=war_over) is None
+
+    def _cannot_submit(self, suzerain: str, vassal: str, *, war_over: bool = False) -> str | None:
+        key = pair_key(suzerain, vassal)
+        if vassal in self.vassals:
+            return f"{vassal} already serves a suzerain"
+        if self.vassals_of(vassal):
+            return f"{vassal} holds vassals of its own"
+        if suzerain in self.vassals:
+            return f"{suzerain} is itself a vassal"
+        if len(self.vassals_of(suzerain)) >= MAX_VASSALS:
+            return f"{suzerain} already holds {MAX_VASSALS} vassals"
+        if key in self.wars and not war_over:
+            return f"{suzerain} and {vassal} are at war"
+        if key in self.alliances:
+            return f"{suzerain} and {vassal} are allied; break the treaty first"
+        return None
 
     def _disaster(self, e: Event) -> None:
         for pid in e.actors:
@@ -807,7 +900,7 @@ class WorldState:
         """
         owner = self.owner[region]
         if owner is not None and self.ctx.params.place_effect > 0.0:
-            self._commit(owner, time)
+            self._commit_line(owner, time)
 
     def _refresh_boost(self, region: int) -> None:
         weights = [PLACE_WEIGHT.get(p.kind, 0.0) for p in self.standing_in(region)]
@@ -925,8 +1018,12 @@ class WorldState:
             del self.alliances[key]
         for key in [k for k in self.trade if pid in k]:
             (partner,) = key - {pid}
-            self._commit(partner, time)  # their growth so far used the route's capacity
+            self._commit_line(partner, time)  # their growth so far used the route's capacity
             del self.trade[key]
+        for vassal in self.vassals_of(pid):  # its vassals are free (they paid it tribute so far)
+            self._commit(vassal, time)
+            del self.vassals[vassal]
+        self.vassals.pop(pid, None)  # (its suzerain was committed as the land was released)
 
     def _split(self, e: Event) -> None:
         parent, child_id = self._actors(e, 2)
@@ -1093,18 +1190,25 @@ class WorldState:
         state.population = self.population_at(pid, time)
         state.as_of = time
 
+    def _commit_line(self, pid: str, time: float) -> None:
+        """``_commit`` for a people and for its suzerain, whose tribute follows its capacity."""
+        self._commit(pid, time)
+        suzerain = self.suzerain_of(pid)
+        if suzerain is not None:
+            self._commit(suzerain, time)
+
     # Ownership changes always go through these two, which commit growth *first* so that
     # growth up to ``time`` is computed at the old capacity. New event kinds cannot forget.
 
     def _assign(self, region: int, pid: str, time: float) -> None:
-        self._commit(pid, time)
+        self._commit_line(pid, time)
         self.owner[region] = pid
         self.regions_of.setdefault(pid, set()).add(region)
 
     def _release(self, region: int, time: float) -> None:
         pid = self.owner[region]
         assert pid is not None  # noqa: S101
-        self._commit(pid, time)
+        self._commit_line(pid, time)
         self.owner[region] = None
         self.regions_of[pid].discard(region)
 

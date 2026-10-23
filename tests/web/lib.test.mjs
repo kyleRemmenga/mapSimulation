@@ -126,7 +126,7 @@ test("describeWarning mentions the year, the kind and the reason", () => {
 test("kindsFor expands chosen categories and ignores unknown ones", () => {
   assert.deepEqual(kindsFor([]), []);
   assert.deepEqual(kindsFor(["military"]), ["war_declared", "war_ended"]);
-  assert.deepEqual(kindsFor(new Set(["diplomacy", "nope"])), ["alliance", "treaty_broken", "trade"]);
+  assert.deepEqual(kindsFor(new Set(["diplomacy", "nope"])), ["alliance", "treaty_broken", "trade", "vassal"]);
   assert.deepEqual(kindsFor(["notes", "expansion"]), ["founding", "expansion", "note"]);
 });
 
@@ -193,6 +193,15 @@ test("describeRelation ranks war over treaties over trade and tallies the histor
   assert.deepEqual(describeRelation(base, name).history, []);
   const full = describeRelation({ ...base, wars: 3, wins: { a: 2 }, stalemates: 1, alliances: 1, betrayals: { b: 2 }, routes: 1 }, name);
   assert.deepEqual(full.history, ["3 wars (A won 2, 1 stalemate)", "1 alliance", "B betrayed the treaty 2 times", "1 trade route"]);
+});
+
+test("describeRelation names a vassal and its suzerain, below war but above treaties", () => {
+  const name = (id) => id.toUpperCase();
+  const base = { a: "a", b: "b", at_war: false, allied: false, trading: true, wars: 0, wins: {}, stalemates: 0, alliances: 0, betrayals: {}, routes: 0 };
+  assert.equal(describeRelation({ ...base, suzerain: "a", vassalages: 2 }, name).status, "B is A's vassal, trading");
+  assert.equal(describeRelation({ ...base, suzerain: "b" }, name).status, "A is B's vassal, trading");
+  assert.equal(describeRelation({ ...base, suzerain: "a", at_war: true }, name).status, "At war");
+  assert.deepEqual(describeRelation({ ...base, vassalages: 2 }, name).history, ["2 vassalages"]);
 });
 
 test("describeRelation names the war now open and its cause", () => {

@@ -48,7 +48,14 @@ def reference_run(params: SimParams | None = None) -> SimResult:
         make_people(f"p{i}", belligerence=0.3 + 0.1 * i, martial=0.3 + 0.1 * i) for i in range(5)
     )
     ctx = make_ctx(
-        width=40, height=30, target=40, peoples=peoples, disasters=True, splits=True, params=params
+        width=40,
+        height=30,
+        target=40,
+        peoples=peoples,
+        disasters=True,
+        splits=True,
+        vassals=True,
+        params=params,
     )
     homes = assign_homes(peoples, ctx, random.Random(11))
     return simulate(ctx, homes, rng=random.Random(11), start=0.0, end=1000.0)
@@ -59,7 +66,7 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 # (The reference run holds no isolation split either; tests/test_isolation.py covers that rule.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "32a7c3b2e0cc29d0ab630cdf911e224d03782f68ac93f6510c608cc2a536e8a8"
+GOLDEN = "f0166d54655fc2266815933a90fcdd1822ca9cca0089a12fdd4e7d9584de64bf"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander", "treaty"})
@@ -76,6 +83,7 @@ NO_LORE_RULES = SimParams(
     sea_gap_effect=0.0,
     sea_bridge=0.0,
     front_strain=0.0,
+    vassal_chance=0.0,
 )
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never

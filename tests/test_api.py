@@ -667,6 +667,13 @@ def test_relations_summarise_dealings_and_agree_with_the_world_state(client: Tes
     assert {frozenset((r["a"], r["b"])) for r in body["relations"] if r["at_war"]} == wars
     allied = {frozenset(pair) for pair in state["alliances"]}
     assert {frozenset((r["a"], r["b"])) for r in body["relations"] if r["allied"]} == allied
+    bound = {(v["suzerain"], v["vassal"]) for v in state["vassals"]}
+    ruled = {
+        (r["suzerain"], r["b"] if r["suzerain"] == r["a"] else r["a"])
+        for r in body["relations"]
+        if r["suzerain"]
+    }
+    assert ruled == bound
     some = body["relations"][0]["a"]
     mine = client.get(f"/api/projects/aldoria/relations?people={some}").json()["relations"]
     assert mine

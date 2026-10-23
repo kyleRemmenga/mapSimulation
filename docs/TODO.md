@@ -7,6 +7,8 @@ Add one with `/todo <idea>` or by editing this file.
 ## Interface
 - [ ] Real maps, next steps: rivers and roads drawn on the picture as water/land features.
 
+- [ ] Planet mode, a separate feature entirely: simulate on a planet, shown on a sphere as well as projected onto a 2D map. Needs a decision on the grid (the current flat grid has edges and equal-area cells; a sphere needs wrapping and distortion-aware distances, adjacency and sea ranges) and on how it stays compatible with the layout versions and the history guard.
+
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
 - [ ] Ask questions across the whole history: index the events (RAG over the chronicle, lore and state) so the DM can prompt about details anywhere in the sim and get answers that cite events. Shares the open model/key question with the AI summaries above.
@@ -15,7 +17,9 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Simulation and tuning
 - [ ] Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
-- [ ] Vassalization: a defeated people can become a vassal of the victor (tribute, called to its wars, may break free) instead of losing land or being left alone.
+- [ ] Vassalage follow-ups: DM-hand orders to bind or release a vassal, vassal borders drawn on the map, and a vassalage count in the timeline comparison.
+
+- [ ] Disasters change the geography: a volcano, flood or meteor reshapes the terrain itself (new mountains, lakes, coast), not just ruins a region for a while. Needs a decision on how it stays event-sourced and derived (terrain changes recorded in the event payload, applied on read) and on its effect on region layout and the history guard.
 
 ## Tooling
 
@@ -24,6 +28,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Vassalization: on a decisive win (not a rout) the victor may bind the loser as a vassal instead of taking land (`SimParams.vassal_chance`, default 0.35; 0 = off; schema 8 zeroes it for saved projects). A `vassal` event kind (submit/release); a vassal pays `tribute_share` (0.15) of its capacity to its suzerain, answers its calls to war, picks no wars of its own, and may revolt (`revolt_chance`, a war with cause `rebellion`) or be released after about `vassal_years` (120). Balance, 36 worlds x 1000 years, `vassal_chance` 0 -> 0.35: 4 peoples wars/century 1.01 -> 1.01, extinct share 0.157 -> 0.130, 3.6 vassalages and 1.0 revolts per world; 8 peoples 1.84 -> 1.69, 0.295 -> 0.233, 7.1 and 1.8.
 - [x] Review follow-up: `_river_crossings` joined bays and lake slivers. Shipped as a new region layout (3, `LAYOUT_RIVERS`: only a thin line of water of at least 6 cells is a river) rather than a history change, so layouts 1 and 2 and `GOLDEN` are untouched.
 
 - [x] Wars with several fronts: `SimParams.front_strain` (default 0.5; 0 = off; schema 7 zeroes it for saved projects). A people at war can be targeted and can open up to 3 fronts, each extra war dividing its strength by 1 + strain. Balance, 12 worlds x 1000 years, 0 -> 0.5: 4 peoples wars/century 2.21 -> 2.15, extinct share 0.207 -> 0.176; 8 peoples 3.95 -> 4.34, 0.311 -> 0.313.

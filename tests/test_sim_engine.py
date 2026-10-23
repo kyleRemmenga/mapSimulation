@@ -9,7 +9,7 @@ from mapsimulation.mapgrid import Terrain
 from mapsimulation.model import TRAIT_FIELDS, Event, EventKind, People, SimParams
 from mapsimulation.sim.engine import SimResult, simulate
 from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import SimContext, pair_key
+from mapsimulation.sim.state import MAX_VASSALS, SimContext, pair_key
 from sim_helpers import make_ctx, make_people, replay
 
 K = EventKind
@@ -59,6 +59,13 @@ def check_history(ctx: SimContext, result: SimResult, start: float, end: float) 
     for key in state.trade:
         assert all(state.is_alive(p) for p in key)
         assert key not in state.wars  # trading partners never fight each other
+    for vassal, (suzerain, _) in state.vassals.items():
+        assert state.is_alive(vassal)
+        assert state.is_alive(suzerain)
+        assert suzerain not in state.vassals  # no chains: a suzerain is no one's vassal
+        assert pair_key(vassal, suzerain) not in state.wars  # a vassal and its suzerain never fight
+        assert pair_key(vassal, suzerain) not in state.alliances
+    assert all(len(state.vassals_of(pid)) <= MAX_VASSALS for pid in state.peoples)
     declared = {pair_key(*e.actors) for e in kinds(events, K.WAR_DECLARED)}
     declared |= {  # a civil war begins with the split that creates the rebels
         pair_key(*e.actors) for e in kinds(events, K.SPLIT) if e.payload.get("cause") == "civil_war"
