@@ -470,3 +470,21 @@ def test_switching_between_layouts_2_and_3_needs_consent_once_history_exists() -
     with pytest.raises(ProjectError):
         p.modified(config=replace(p.config, layout_version=3))
     assert p.modified(config=replace(p.config, layout_version=3), discard_history=True).events == ()
+
+
+def test_a_river_kept_from_a_picture_is_a_river_to_layout_3() -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    from mapsimulation.mapgrid import DEFAULT_PALETTE, grid_from_image_bytes
+
+    img = Image.new("RGB", (200, 160), DEFAULT_PALETTE[Terrain.PLAINS])
+    for y in range(110):  # (it stops short of the edge, so the land is one landmass either side)
+        img.putpixel((101, y), DEFAULT_PALETTE[Terrain.WATER])
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    grid = grid_from_image_bytes(buf.getvalue(), max_dimension=50, keep_rivers=True)
+    assert river_cells(grid.cells).sum() >= 25  # the whole line, not a few stray cells
+    rm = build_regions(grid, seed=1, target_cells_per_region=40, layout=3)
+    assert any(rm.barrier(a, b) > 0 for a in range(len(rm.regions)) for b in rm.neighbors[a])

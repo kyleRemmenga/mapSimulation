@@ -455,6 +455,10 @@ class ProjectConfig:
     palette: Annotated[dict[str, HexColor], Field(max_length=len(TERRAIN_NAMES))] = Field(
         default_factory=dict[str, HexColor]
     )
+    # Keep the thin water lines of an uploaded picture (rivers) when it is shrunk to
+    # ``max_dimension``; otherwise the land around them outvotes them. Changing it redetects the
+    # terrain. Off for every project made before it existed.
+    keep_rivers: bool = False
 
     @model_validator(mode="after")
     def _palette_names(self) -> Self:

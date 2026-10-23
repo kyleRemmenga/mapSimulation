@@ -1432,3 +1432,51 @@ def test_a_palette_is_suggested_from_a_pictures_colours(client: TestClient) -> N
     assert client.get("/api/projects/nope/map-palette").status_code == 404
     junk = {"map": ("m.png", b"not a picture", "image/png")}
     assert client.post("/api/map-palette", files=junk).status_code == 400
+
+
+def _river_picture() -> bytes:
+    """A 160 x 120 plains picture with a 1 px river down column 81 (lost when it is shrunk)."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from mapsimulation.mapgrid import DEFAULT_PALETTE, Terrain
+
+    img = Image.new("RGB", (160, 120), DEFAULT_PALETTE[Terrain.PLAINS])
+    for y in range(120):
+        img.putpixel((81, y), DEFAULT_PALETTE[Terrain.WATER])
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_thin_rivers_can_be_kept_when_a_picture_is_shrunk(client: TestClient) -> None:
+    files = {"map": ("r.png", _river_picture(), "image/png")}
+
+    def watery(terrain: dict[str, Any]) -> bool:
+        water = next(ch for ch, name in terrain["legend"].items() if name == "water")
+        return any(water in row for row in terrain["rows"])
+
+    lost = client.post("/api/map-preview", data={"detail": "40"}, files=files).json()
+    kept = client.post(
+        "/api/map-preview", data={"detail": "40", "keep_rivers": "true"}, files=files
+    ).json()
+    assert not watery(lost)
+    assert watery(kept)
+    made = client.post(
+        "/api/projects",
+        data={"slug": "river", "name": "R", "detail": "40", "keep_rivers": "true"},
+        files=files,
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["config"]["keep_rivers"] is True
+    assert watery(client.get("/api/projects/river/terrain").json())
+    plain = client.post(
+        "/api/projects", data={"slug": "dry", "name": "D", "detail": "40"}, files=files
+    )
+    assert plain.json()["config"]["keep_rivers"] is False  # (off unless asked for)
+    again = client.post(
+        "/api/projects/dry/map-reading", json={"detail": 40, "keep_rivers": True}
+    ).json()
+    assert watery(again)
+    assert not watery(client.get("/api/projects/dry/terrain").json())  # nothing saved

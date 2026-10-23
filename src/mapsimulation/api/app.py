@@ -174,6 +174,7 @@ class ReadingBody(BaseModel):
 
     detail: Annotated[int, Field(ge=16, le=1024)]
     palette: dict[str, str] = {}
+    keep_rivers: bool = False
 
 
 class FillBody(BaseModel):
@@ -584,6 +585,7 @@ def create_app(
         target_cells_per_region: Annotated[int, Form()] = 64,
         detail: Annotated[int | None, Form()] = None,
         palette: Annotated[str, Form(max_length=1000)] = "",
+        keep_rivers: Annotated[bool, Form()] = False,
     ) -> dict[str, Any]:
         if (map is None) == (template is None):
             msg = "give either a map image or a template, not both and not neither"
@@ -600,6 +602,7 @@ def create_app(
             if detail is not None:
                 fields["max_dimension"] = detail
             fields["palette"] = parse_palette(palette)
+            fields["keep_rivers"] = keep_rivers
         config = parse(ProjectConfig, fields)  # (validates the seed etc. before any real work)
         config = replace(
             config, layout_version=LAYOUT_RIVERS
@@ -637,6 +640,7 @@ def create_app(
         map: Annotated[UploadFile, File()],
         detail: Annotated[int, Form()] = DEFAULT_MAX_DIMENSION,
         palette: Annotated[str, Form(max_length=1000)] = "",
+        keep_rivers: Annotated[bool, Form()] = False,
     ) -> dict[str, Any]:
         """The terrain a picture would be read as with this detail and palette; nothing is saved."""
         data = map.file.read(MAX_MAP_BYTES + 1)
@@ -644,7 +648,12 @@ def create_app(
             return reply(413, "map image is too large")  # type: ignore[return-value]
         config = parse(
             ProjectConfig,
-            {"name": "preview", "max_dimension": detail, "palette": parse_palette(palette)},
+            {
+                "name": "preview",
+                "max_dimension": detail,
+                "palette": parse_palette(palette),
+                "keep_rivers": keep_rivers,
+            },
         )
         with store.heavy():
             return terrain_payload(Project(config=config, map_bytes=data).terrain_grid())
@@ -679,7 +688,12 @@ def create_app(
         project = store.load(slug)
         config = parse(
             ProjectConfig,
-            {"name": "preview", "max_dimension": body.detail, "palette": body.palette},
+            {
+                "name": "preview",
+                "max_dimension": body.detail,
+                "palette": body.palette,
+                "keep_rivers": body.keep_rivers,
+            },
         )
         with store.heavy():
             return terrain_payload(

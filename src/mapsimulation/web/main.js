@@ -1895,7 +1895,7 @@ function renderSettings() {
     h("label", {}, SIM_LABELS[key] ?? key, num(`sim.${key}`, value)));
   const form = h("form", {
     onsubmit: (event) => { event.preventDefault(); saveConfig(new FormData(event.target)); },
-    oninput: (event) => { if (event.target.name) draft[event.target.name] = event.target.value; },
+    oninput: (event) => { if (event.target.name) draft[event.target.name] = event.target.type === "checkbox" ? event.target.checked : event.target.value; },
   },
     section("settings-world", "World", [
       h("label", {}, "Name", h("input", { name: "name", value: draft.name ?? c.name, required: true, maxlength: 100 })),
@@ -2019,7 +2019,7 @@ async function saveConfig(form) {
     target_cells_per_region: Number(form.get("target_cells_per_region")),
     km_per_cell: Number(form.get("km_per_cell") || 0),
     layout_version: Number(form.get("layout_version")), sim,
-    max_dimension: Number(form.get("max_dimension")), palette: paletteFor(JSON.parse(S.settingsDraft?.values.palette ?? JSON.stringify(c.palette ?? {}))),
+    max_dimension: Number(form.get("max_dimension")), keep_rivers: form.get("keep_rivers") === "on", palette: paletteFor(JSON.parse(S.settingsDraft?.values.palette ?? JSON.stringify(c.palette ?? {}))),
   };
   await guard(async () => {
     const summary = await withDiscardRetry((discard) =>
@@ -2197,6 +2197,7 @@ function setupUploadTools(newForm) {
     form.set("map", file);
     form.set("detail", String(detail));
     form.set("palette", JSON.stringify(paletteFor(editor.colors)));
+    form.set("keep_rivers", String(newForm.elements.keep_rivers.checked));
     await guard(async () => {
       const terrain = await api("/map-preview", { method: "POST", form });
       if (mine === token && $("#new-dialog").open) paintTerrain($("#up-canvas"), terrain);
@@ -2213,6 +2214,7 @@ function setupUploadTools(newForm) {
     return api("/map-palette", { method: "POST", form });
   }));
   newForm.elements.detail.addEventListener("input", preview);
+  newForm.elements.keep_rivers.addEventListener("change", preview);
   newForm.elements.map.addEventListener("change", async () => {
     const file = newForm.elements.map.files[0];
     $("#upload-tools").hidden = !file;
@@ -2227,7 +2229,10 @@ function setupUploadTools(newForm) {
       editor.reset();
       $("#upload-tools").hidden = true;
     },
-    fields: () => ({ detail: String(newForm.elements.detail.value || 256), palette: JSON.stringify(paletteFor(editor.colors)) }),
+    fields: () => ({
+      detail: String(newForm.elements.detail.value || 256), palette: JSON.stringify(paletteFor(editor.colors)),
+      keep_rivers: String(newForm.elements.keep_rivers.checked),
+    }),
   };
 }
 
@@ -2241,12 +2246,14 @@ function pictureSection(c, draft) {
   const detailInput = h("input", { name: "max_dimension", type: "number", min: 16, max: 1024, step: 1, required: true, value: draft.max_dimension ?? c.max_dimension });
   const pickCanvas = h("canvas", { width: 1, height: 1, "aria-label": "The stored picture; click a colour to pick it" });
   const readCanvas = h("canvas", { width: 1, height: 1, "aria-label": "The terrain it would be read as" });
+  const riversInput = h("input", { name: "keep_rivers", type: "checkbox", checked: draft.keep_rivers ?? c.keep_rivers ?? false });
   const palette = JSON.parse(draft.palette ?? JSON.stringify(c.palette ?? {}));
   const ed = paletteEditor(palette, () => { draft.palette = JSON.stringify(paletteFor(ed.colors)); show(); });
   ed.watch(pickCanvas);
   const fold = section("settings-picture", "How the picture is read", [
     h("p", { className: "muted" }, "Re-read the stored picture with a finer or coarser grid, or other colours. Changing these redraws the terrain and regions and discards existing history. A new detail also clears hand-painted terrain and region names (their cells move); a new palette keeps them."),
     h("label", {}, "Detail (cells across the longest side)", detailInput),
+    h("label", { className: "inline" }, riversInput, " Keep thin river lines when the picture is shrunk"),
     suggestButton(ed, () => api(`/projects/${slug}/map-palette`)),
     ed.element,
     h("div", { className: "upload-previews" },
@@ -2260,7 +2267,7 @@ function pictureSection(c, draft) {
     if (!live() || !Number.isInteger(detail) || detail < 16 || detail > 1024) return;
     const mine = ++token;
     await guard(async () => {
-      const terrain = await api(`/projects/${slug}/map-reading`, { method: "POST", json: { detail, palette: paletteFor(ed.colors) } });
+      const terrain = await api(`/projects/${slug}/map-reading`, { method: "POST", json: { detail, palette: paletteFor(ed.colors), keep_rivers: riversInput.checked } });
       if (mine === token && live()) paintTerrain(readCanvas, terrain);
     });
   }, 250);
@@ -2277,6 +2284,7 @@ function pictureSection(c, draft) {
     show();
   };
   detailInput.addEventListener("input", show);
+  riversInput.addEventListener("change", show);
   fold.addEventListener("toggle", load);
   load();
   return fold;
