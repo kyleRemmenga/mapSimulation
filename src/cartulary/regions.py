@@ -38,7 +38,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -96,7 +96,8 @@ class Region:
     id: int
     landmass: int
     cell_count: int
-    centroid: tuple[float, float]  # (x, y) in cell units
+    # (x, y) in cell units on a flat map; a unit vector (x, y, z) on a planet (``cartulary.planet``)
+    centroid: tuple[float, ...]
     terrain_counts: tuple[int, ...]  # indexed by Terrain value
     coastal: bool
 
@@ -108,6 +109,39 @@ class Region:
         """Most common terrain; ties resolve to the lowest terrain value."""
         counts = np.array(self.terrain_counts)
         return Terrain(int(counts.argmax()))
+
+
+def centroid_distance_sq(a: tuple[float, ...], b: tuple[float, ...]) -> float:
+    """Squared distance between two centroids: Euclidean in cell units on a flat map, the squared
+    chord between two unit vectors on a planet (monotonic in the great-circle distance, so
+    orderings agree). Written as a plain sum so a flat map's numbers are what they always were."""
+    return sum((p - q) ** 2 for p, q in zip(a, b, strict=True))
+
+
+class RegionGraph(Protocol):
+    """What the simulation reads of a map: regions, who borders whom, and how far apart they are.
+
+    ``RegionMap`` (a flat grid) and ``cartulary.planet.PlanetMap`` (a sphere) both provide it, so
+    the engine never needs to know which geometry it runs on.
+    """
+
+    @property
+    def regions(self) -> tuple[Region, ...]: ...
+
+    @property
+    def neighbors(self) -> tuple[frozenset[int], ...]: ...
+
+    def neighbors_of(self, region_id: int) -> frozenset[int]: ...
+
+    def barrier(self, a: int, b: int) -> float: ...
+
+    def regions_on_landmass(self, landmass: int) -> tuple[Region, ...]: ...
+
+    def sea_gaps(
+        self, max_distance: float, bridge_distance: float = 0.0
+    ) -> dict[tuple[int, int], int]:
+        """Boat distance of every sea link, keyed by the region pair ``(low, high)``."""
+        ...
 
 
 @dataclass(frozen=True, eq=False)
@@ -162,6 +196,13 @@ class RegionMap:
     def barrier(self, a: int, b: int) -> float:
         """How hard the border between neighbouring regions ``a`` and ``b`` is to cross (0 to 1)."""
         return self.barriers.get((min(a, b), max(a, b)), 0.0)
+
+    def sea_gaps(
+        self, max_distance: float, bridge_distance: float = 0.0
+    ) -> dict[tuple[int, int], int]:
+        from cartulary.sea import compute_sea_gaps  # (sea imports this module)
+
+        return compute_sea_gaps(self, max_distance, bridge_distance)
 
     def regions_on_landmass(self, landmass: int) -> tuple[Region, ...]:
         return tuple(r for r in self.regions if r.landmass == landmass)

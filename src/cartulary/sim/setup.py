@@ -40,8 +40,7 @@ def assign_homes(
         msg = "not enough habitable regions to place every people"
         raise ProjectError(msg)
 
-    xs = np.array([r.centroid[0] for r in regions])
-    ys = np.array([r.centroid[1] for r in regions])
+    points = np.array([r.centroid for r in regions])  # (regions, dimensions): flat or on a sphere
     landmass = np.array([r.landmass for r in regions], dtype=np.intp)
     free = np.ones(len(regions), dtype=bool)
     nearest = np.full(len(regions), np.inf)  # squared distance to the closest homeland so far
@@ -51,7 +50,7 @@ def assign_homes(
     def place(region: int) -> None:
         free[region] = False
         per_landmass[landmass[region]] += 1
-        np.minimum(nearest, (xs - xs[region]) ** 2 + (ys - ys[region]) ** 2, out=nearest)
+        np.minimum(nearest, ((points - points[region]) ** 2).sum(axis=1), out=nearest)
 
     for region in homes.values():
         place(region)

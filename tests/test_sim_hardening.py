@@ -18,7 +18,6 @@ from pydantic import TypeAdapter
 from cartulary.mapgrid import Terrain
 from cartulary.model import Event, EventKind, ProjectConfig, SimParams
 from cartulary.project import ProjectError
-from cartulary.regions import RegionMap
 from cartulary.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
 from cartulary.sim.run import MAX_SPAN_YEARS, fill_peoples, simulate_project
 from cartulary.sim.setup import assign_homes
@@ -431,8 +430,7 @@ def test_invariants_on_worlds_with_water(w: int, h: int, map_seed: int, seed: in
         make_people(f"p{i}", belligerence=0.5 + 0.1 * i, martial=0.5 + 0.1 * i) for i in range(n)
     )
     ctx = make_ctx(cells, target=5, peoples=peoples, splits=True)
-    regions: RegionMap = ctx.regions
-    assume(len(regions.regions) >= n)
+    assume(len(ctx.regions.regions) >= n)
     homes = assign_homes(peoples, ctx, random.Random(seed))
     result = simulate(ctx, homes, rng=random.Random(seed), start=0.0, end=300.0)
     check_history(ctx, result, 0.0, 300.0)

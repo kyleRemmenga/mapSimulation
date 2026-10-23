@@ -7,7 +7,7 @@ Add one with `/todo <idea>` or by editing this file.
 ## Interface
 - [ ] Real maps, next steps: rivers and roads drawn on the picture as water/land features.
 
-- [ ] Planet mode, a separate feature entirely: simulate on a planet, shown on a sphere as well as projected onto a 2D map. Needs a decision on the grid (the current flat grid has edges and equal-area cells; a sphere needs wrapping and distortion-aware distances, adjacency and sea ranges) and on how it stays compatible with the layout versions and the history guard.
+- [ ] Planet mode (in progress, separate from the flat map): simulate on a sphere shown as a rotatable globe and a flat projection side by side, live while it plays. Decided: equal-area sphere cells (a subdivided icosahedron), 3-D-noise terrain, regions on the cell graph. Built so far (`cartulary.planet`): sphere tiling, terrain, regions, sea gaps, and the engine runs on a `PlanetMap` unchanged through `RegionGraph`. Next: the browser workspace (globe + projection from one cell raster, driven by the timeline), a `geometry` project setting and storage, then painting/stamps, picture-to-planet import, rivers and area-weighted capacity.
 
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.

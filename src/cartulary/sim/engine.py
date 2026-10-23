@@ -47,7 +47,7 @@ from cartulary.model import (
     people_payload,
 )
 from cartulary.project import SimulationTooLargeError
-from cartulary.regions import RegionMap
+from cartulary.regions import RegionGraph, centroid_distance_sq
 from cartulary.sim.setup import make_name
 from cartulary.sim.state import (
     MAX_POPULATION,
@@ -1550,18 +1550,16 @@ class _Engine:
     def _breakaway(self, owned: list[int], count: int) -> list[int]:
         """A connected set of up to ``count`` regions around a remote one (far from the centre)."""
         centroids = {r: self.ctx.regions.regions[r].centroid for r in owned}
-        cx = sum(c[0] for c in centroids.values()) / len(owned)
-        cy = sum(c[1] for c in centroids.values()) / len(owned)
+        centre = _mean_point(list(centroids.values()))
 
         def far(r: int) -> tuple[float, int]:
-            return (-math.hypot(centroids[r][0] - cx, centroids[r][1] - cy), r)
+            return (-math.dist(centroids[r], centre), r)
 
         remote = sorted(owned, key=far)[: max(1, len(owned) // 4)]
         seed = self.rng.choice(remote)
 
         def near_seed(r: int) -> tuple[float, int]:
-            x, y = centroids[r]
-            return (math.hypot(x - centroids[seed][0], y - centroids[seed][1]), r)
+            return (math.dist(centroids[r], centroids[seed]), r)
 
         # Grow outward over land borders, nearest first, so the breakaway is one connected piece;
         # if the seed's piece of the realm is smaller than ``count`` the province is just that.
@@ -1585,15 +1583,8 @@ class _Engine:
         if len(owned) < parts + 1:
             return None
         centroids = {r: self.ctx.regions.regions[r].centroid for r in owned}
-        cx = sum(c[0] for c in centroids.values()) / len(owned)
-        cy = sum(c[1] for c in centroids.values()) / len(owned)
-        core = min(
-            owned,
-            key=lambda r: (
-                math.hypot(*(a - b for a, b in zip(centroids[r], (cx, cy), strict=True))),
-                r,
-            ),
-        )
+        centre = _mean_point(list(centroids.values()))
+        core = min(owned, key=lambda r: (math.dist(centroids[r], centre), r))
         seeds = [core]
         while len(seeds) < parts:  # farthest-point sampling keeps the groups spread out
             seeds.append(
@@ -2596,20 +2587,20 @@ class _Engine:
         return True
 
 
-def blast_zone(regions: RegionMap, epicentre: int, size: int) -> list[int]:
+def _mean_point(points: list[tuple[float, ...]]) -> tuple[float, ...]:
+    """The average of some centroids, coordinate by coordinate (any number of dimensions)."""
+    return tuple(sum(p[i] for p in points) / len(points) for i in range(len(points[0])))
+
+
+def blast_zone(regions: RegionGraph, epicentre: int, size: int) -> list[int]:
     """The ``size`` land regions nearest ``epicentre`` (spreading across shared borders)."""
-    cx, cy = regions.regions[epicentre].centroid
+    centre = regions.regions[epicentre].centroid
     seen = {epicentre}
     frontier = [epicentre]
     while len(seen) < size and frontier:
         layer = {n for r in frontier for n in regions.neighbors[r]} - seen
         ordered = sorted(
-            layer,
-            key=lambda r: (
-                (regions.regions[r].centroid[0] - cx) ** 2
-                + (regions.regions[r].centroid[1] - cy) ** 2,
-                r,
-            ),
+            layer, key=lambda r: (centroid_distance_sq(regions.regions[r].centroid, centre), r)
         )
         frontier = ordered[: size - len(seen)]
         seen.update(frontier)
@@ -2653,14 +2644,9 @@ def plan_disaster(
             held = state.regions_of[pid]
             fraction = severity * (0.15 + 0.55 * len(held & set(hit)) / len(held)) * 0.8
             casualties[pid] = min(0.97 if meteor else 0.9, fraction * (2.0 if meteor else 1.0))
-        cx, cy = regions.regions[epicentre].centroid
+        centre = regions.regions[epicentre].centroid
         nearest = sorted(
-            hit,
-            key=lambda r: (
-                (regions.regions[r].centroid[0] - cx) ** 2
-                + (regions.regions[r].centroid[1] - cy) ** 2,
-                r,
-            ),
+            hit, key=lambda r: (centroid_distance_sq(regions.regions[r].centroid, centre), r)
         )
         ruined = nearest[: round(len(hit) * _METEOR_RUIN_SHARE)] if meteor else []
         if severity >= _RUIN_SEVERITY and epicentre not in ruined:

@@ -105,8 +105,8 @@ from cartulary.lore import (
 )
 from cartulary.mapgrid import Terrain
 from cartulary.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
-from cartulary.regions import Region, RegionMap
-from cartulary.sea import compute_sea_gaps, links_from_gaps
+from cartulary.regions import Region, RegionGraph
+from cartulary.sea import links_from_gaps
 
 # How much each resource adds to a region's value at ``land_value`` 1 (see ``region_value``).
 _WATER_RICHNESS = 0.5
@@ -176,7 +176,7 @@ def region_value(region: Region, land_value: float) -> float:
 class SimContext:
     """Immutable inputs shared by every state/engine instance of one simulation."""
 
-    regions: RegionMap
+    regions: RegionGraph
     peoples: dict[str, People]
     params: SimParams
     capacity: tuple[float, ...] = field(init=False)
@@ -197,7 +197,7 @@ class SimContext:
             "value",
             tuple(region_value(r, self.params.land_value) for r in self.regions.regions),
         )
-        gaps = compute_sea_gaps(self.regions, self.params.sea_range, self.params.sea_bridge)
+        gaps = self.regions.sea_gaps(self.params.sea_range, self.params.sea_bridge)
         object.__setattr__(self, "sea_gap", gaps)
         sea = links_from_gaps(len(self.regions.regions), gaps)
         object.__setattr__(self, "sea", sea)
