@@ -32,8 +32,8 @@ from pydantic import (
 )
 from pydantic.dataclasses import dataclass
 
-from mapsimulation.mapgrid import DEFAULT_MAX_DIMENSION, MAX_DIMENSION_LIMIT, Terrain
-from mapsimulation.regions import DEFAULT_TARGET_CELLS
+from cartulary.mapgrid import DEFAULT_MAX_DIMENSION, MAX_DIMENSION_LIMIT, Terrain
+from cartulary.regions import DEFAULT_TARGET_CELLS
 
 MAX_ACTORS = 64
 MAX_PAYLOAD_CHARS = 200_000  # an event payload; real ones (a conquest's regions) are far smaller

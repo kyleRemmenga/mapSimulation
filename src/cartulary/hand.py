@@ -12,10 +12,10 @@ from typing import Literal
 
 from pydantic import JsonValue
 
-from mapsimulation.model import Event, EventKind
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.sim.engine import plan_disaster
-from mapsimulation.sim.state import (
+from cartulary.model import Event, EventKind
+from cartulary.project import Project, ProjectError
+from cartulary.sim.engine import plan_disaster
+from cartulary.sim.state import (
     DISASTER_TYPES,
     InvalidEventError,
     SimContext,

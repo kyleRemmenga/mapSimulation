@@ -1,4 +1,4 @@
-# mapSimulation
+# Cartulary
 
 Upload (or generate) a map, add peoples, and simulate history on it: expansion, wars, alliances, trade,
 disasters and cataclysms, all logged per people. Every part of the history is editable.
@@ -9,15 +9,15 @@ You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/getting-started
 dependencies into a local `.venv`). Nothing else: the browser UI is plain HTML/JS with no build step.
 
 ```
-git clone <this repository> mapSimulation
-cd mapSimulation
+git clone <this repository> Cartulary
+cd Cartulary
 uv sync
 ```
 
 ## Run
 
 ```
-uv run python -m mapsimulation.api --root worlds
+uv run python -m cartulary.api --root worlds
 ```
 
 Then open <http://127.0.0.1:8000/> for the browser UI (the API is at `/api`, its docs at `/api/docs`).

@@ -6,11 +6,11 @@ from collections import Counter
 import numpy as np
 import pytest
 
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import EventKind as K
-from mapsimulation.model import SimParams
-from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.state import SimContext
+from cartulary.mapgrid import Terrain
+from cartulary.model import EventKind as K
+from cartulary.model import SimParams
+from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.state import SimContext
 from sim_helpers import make_ctx, make_event, make_people
 
 P, M, F, W = Terrain.PLAINS, Terrain.MOUNTAIN, Terrain.FOREST, Terrain.WATER

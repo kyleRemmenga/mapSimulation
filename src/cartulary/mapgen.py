@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PIL import Image
 
-from mapsimulation.mapgrid import DEFAULT_PALETTE, Terrain, TerrainGrid
+from cartulary.mapgrid import DEFAULT_PALETTE, Terrain, TerrainGrid
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

@@ -7,9 +7,9 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from mapsimulation.mapgen import Template, generate_terrain
-from mapsimulation.mapgrid import Terrain, TerrainGrid
-from mapsimulation.stamps import (
+from cartulary.mapgen import Template, generate_terrain
+from cartulary.mapgrid import Terrain, TerrainGrid
+from cartulary.stamps import (
     MAX_POINTS,
     MAX_SIZE,
     StampError,

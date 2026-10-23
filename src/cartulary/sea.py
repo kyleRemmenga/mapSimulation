@@ -27,7 +27,7 @@ from collections.abc import Iterator
 import numpy as np
 from numpy.typing import NDArray
 
-from mapsimulation.regions import RegionMap
+from cartulary.regions import RegionMap
 
 _STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 

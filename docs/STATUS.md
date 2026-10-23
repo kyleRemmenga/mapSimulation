@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-10-23. PRs #1-#26 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+Last updated: 2026-10-23. The project was renamed Cartulary (branch `chore/rename-cartulary`): the package is `cartulary`, and every older mention of `mapsimulation` below is that package under its former name. PRs #1-#26 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
 `feature/reread-map` (PR #17) is merged (re-reading a saved project's picture from Settings, suggesting a palette from a picture; below).
@@ -298,7 +298,7 @@ usage is in `README.md`.
   was confirmed to fail when its feature was broken.
 - `PLAYWRIGHT_FROM=<dir containing node_modules/playwright> ./scripts/e2e.sh` drives the real UI
   (not part of `check.sh`; needs Playwright installed outside the repo).
-- Run: `uv run python -m mapsimulation.api --root worlds`, then open http://127.0.0.1:8000/.
+- Run: `uv run python -m cartulary.api --root worlds`, then open http://127.0.0.1:8000/.
 
 ## Known gaps
 - `scripts/e2e.sh` passes locally (Playwright in `~/tools/pw`); it is not part of `check.sh`. The new CI `e2e` job

@@ -1,4 +1,4 @@
-"""Run the API: ``python -m mapsimulation.api [--root worlds] [--host 127.0.0.1] [--port 8000]``.
+"""Run the API: ``python -m cartulary.api [--root worlds] [--host 127.0.0.1] [--port 8000]``.
 
 The server has no user accounts. It listens on this machine only by default and answers only
 requests addressed to localhost. To serve other machines, pass ``--host`` plus ``--allow-host``
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import uvicorn
 
-from mapsimulation.api.app import DEFAULT_HOSTS, create_app
+from cartulary.api.app import DEFAULT_HOSTS, create_app
 
 
 def is_loopback(host: str) -> bool:
@@ -27,7 +27,7 @@ def is_loopback(host: str) -> bool:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="mapSimulation API server")
+    parser = argparse.ArgumentParser(description="Cartulary API server")
     parser.add_argument("--root", type=Path, default=Path("worlds"), help="folder for projects")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)

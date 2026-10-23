@@ -5,11 +5,11 @@ from itertools import pairwise
 
 from pydantic import JsonValue
 
-from mapsimulation import lore
-from mapsimulation.model import Event, EventKind, People, SimParams
-from mapsimulation.sim.engine import SimResult, simulate
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import WorldState
+from cartulary import lore
+from cartulary.model import Event, EventKind, People, SimParams
+from cartulary.sim.engine import SimResult, simulate
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import WorldState
 from sim_helpers import make_ctx, make_event, make_event_with, make_people
 from test_sim_hardening import decisions_digest, digest
 
@@ -339,7 +339,7 @@ def test_a_war_ends_when_either_combatant_dies_out() -> None:
 
 
 def test_a_resumed_run_remembers_the_names_and_the_past_it_continues() -> None:
-    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+    from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 
     ctx = make_ctx(width=30, height=10, target=40, peoples=(people("a"), people("b")))
     engine = _Engine(ctx, random.Random(1), 0.0, 10.0)
@@ -559,7 +559,7 @@ def test_victorious_commanders_are_named_and_rulers_match_the_throne() -> None:
 
 
 def test_a_resumed_run_does_not_reuse_figure_ids_or_regnal_numbers() -> None:
-    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+    from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 
     ctx = make_ctx(width=30, height=10, target=40, peoples=(people("a"), people("b")))
     engine = _Engine(ctx, random.Random(1), 0.0, 10.0)
@@ -593,7 +593,7 @@ def test_a_death_the_events_do_not_show_still_ends_reigns_and_wars() -> None:
 
 
 def test_a_resumed_run_reserves_pinned_rulers_before_they_take_the_throne() -> None:
-    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+    from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 
     ctx = make_ctx(width=30, height=10, target=40, peoples=(people("a"), people("b")))
     engine = _Engine(ctx, random.Random(1), 0.0, 1.0)
@@ -609,7 +609,7 @@ def test_a_resumed_run_reserves_pinned_rulers_before_they_take_the_throne() -> N
 
 
 def test_a_resumed_run_crowns_living_peoples_that_have_no_ruler() -> None:
-    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+    from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 
     ctx = make_ctx(width=30, height=10, target=40, peoples=(people("a"), people("b")))
     state = WorldState(ctx, 0.0)

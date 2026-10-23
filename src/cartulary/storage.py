@@ -34,9 +34,9 @@ from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter, Validati
 from pydantic.dataclasses import dataclass
 from pydantic_core import from_json
 
-from mapsimulation.mapgrid import ALLOWED_FORMATS
-from mapsimulation.model import Event, People, ProjectConfig
-from mapsimulation.project import Project, ProjectError
+from cartulary.mapgrid import ALLOWED_FORMATS
+from cartulary.model import Event, People, ProjectConfig
+from cartulary.project import Project, ProjectError
 
 SCHEMA_VERSION = 8
 PROJECT_FILE = "project.json"

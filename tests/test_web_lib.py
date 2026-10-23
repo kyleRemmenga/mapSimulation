@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mapsimulation.model import EventKind
+from cartulary.model import EventKind
 
 NODE = shutil.which("node")
 TESTS = sorted(Path(__file__).parent.glob("web/*.test.mjs"))
@@ -25,7 +25,7 @@ def test_front_end_helpers_pass_their_own_tests() -> None:
 
 def test_every_event_kind_belongs_to_a_history_filter_category() -> None:
     """The History panel filters by category; a kind in none would be unreachable by filter."""
-    lib = (Path(__file__).parents[1] / "src/mapsimulation/web/lib.js").read_text()
+    lib = (Path(__file__).parents[1] / "src/cartulary/web/lib.js").read_text()
     block = lib[lib.index("EVENT_CATEGORIES") :]
     block = block[: block.index("];")]
     listed = set(re.findall(r'"([a-z_]+)"', " ".join(re.findall(r"kinds: \[(.*?)\]", block))))
@@ -34,9 +34,9 @@ def test_every_event_kind_belongs_to_a_history_filter_category() -> None:
 
 def test_ui_trait_keys_match_the_model() -> None:
     """The sliders in lib.js must cover exactly the axes the server knows."""
-    from mapsimulation.model import TRAIT_FIELDS
+    from cartulary.model import TRAIT_FIELDS
 
-    lib = (Path(__file__).parents[1] / "src/mapsimulation/web/lib.js").read_text()
+    lib = (Path(__file__).parents[1] / "src/cartulary/web/lib.js").read_text()
     block = lib[lib.index("TRAIT_GROUPS") :]
     block = block[: block.index("export const TRAIT_KEYS")]
     assert sorted(re.findall(r'key: "(\w+)"', block)) == sorted(TRAIT_FIELDS)
@@ -44,9 +44,9 @@ def test_ui_trait_keys_match_the_model() -> None:
 
 def test_the_place_key_and_marker_drawing_cover_every_kind_of_place() -> None:
     """The map key lists PLACE_LABELS and the markers are drawn per kind: none may be missing."""
-    from mapsimulation.lore import PLACE_KINDS
+    from cartulary.lore import PLACE_KINDS
 
-    web = Path(__file__).parents[1] / "src/mapsimulation/web"
+    web = Path(__file__).parents[1] / "src/cartulary/web"
     lib = (web / "lib.js").read_text()
     block = lib[lib.index("export const PLACE_LABELS") :]
     block = block[: block.index("};")]

@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from mapsimulation.api.app import create_app
-from mapsimulation.mapgen import MAX_DIMENSION, Template
+from cartulary.api.app import create_app
+from cartulary.mapgen import MAX_DIMENSION, Template
 from test_sim_setup_run import map_png
 
 

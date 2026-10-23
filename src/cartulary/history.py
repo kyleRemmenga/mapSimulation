@@ -13,7 +13,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import cast
 
-from mapsimulation.lore import (
+from cartulary.lore import (
     culture_history,
     epithet_of,
     eras_of,
@@ -23,9 +23,9 @@ from mapsimulation.lore import (
     rulers_of,
     wars_of,
 )
-from mapsimulation.model import Event, EventKind
-from mapsimulation.project import Project
-from mapsimulation.sim.state import WorldState
+from cartulary.model import Event, EventKind
+from cartulary.project import Project
+from cartulary.sim.state import WorldState
 
 
 def people_log(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:

@@ -3,9 +3,9 @@
 from collections import Counter
 from typing import Any
 
-from mapsimulation.model import EventKind
-from mapsimulation.project import Project
-from mapsimulation.sim.state import WorldState
+from cartulary.model import EventKind
+from cartulary.project import Project
+from cartulary.sim.state import WorldState
 
 # the event kinds worth counting, as (label, kind): what a DM compares two histories by
 _COUNTED: tuple[tuple[str, EventKind], ...] = (

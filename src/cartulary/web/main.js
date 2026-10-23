@@ -1,4 +1,4 @@
-// mapSimulation front end: no build step, no dependencies. All user-supplied text is inserted
+// Cartulary front end: no build step, no dependencies. All user-supplied text is inserted
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,

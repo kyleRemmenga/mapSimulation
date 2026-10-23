@@ -76,11 +76,11 @@ note       ignored
 
 Lore (never read by the rules, always optional): ``payload.war_name`` / ``cause`` on war_declared
 and on a civil-war split name the war and say why it began (kept as ``War.name``); war_ended may
-repeat ``war_name`` and carry ``battle`` {name, region}. See ``mapsimulation.lore``.
+repeat ``war_name`` and carry ``battle`` {name, region}. See ``cartulary.lore``.
 
 Other kinds raise ``InvalidEventError`` until the simulation supports them. A child people
 exists only in its event's payload: the state keeps its definition in ``extra_peoples``.
-Coordinates and regions come from ``mapsimulation.regions``.
+Coordinates and regions come from ``cartulary.regions``.
 """
 
 import math
@@ -90,7 +90,7 @@ from dataclasses import dataclass, field, replace
 
 from pydantic import JsonValue
 
-from mapsimulation.lore import (
+from cartulary.lore import (
     CULTURE_REASONS,
     FAITH_ACTIONS,
     FAITH_VIAS,
@@ -103,10 +103,10 @@ from mapsimulation.lore import (
     SUCCESSION_REASONS,
     clean_name,
 )
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
-from mapsimulation.regions import Region, RegionMap
-from mapsimulation.sea import compute_sea_gaps, links_from_gaps
+from cartulary.mapgrid import Terrain
+from cartulary.model import MAX_SUCCESSORS, Event, EventKind, People, SimParams, parse_child
+from cartulary.regions import Region, RegionMap
+from cartulary.sea import compute_sea_gaps, links_from_gaps
 
 # How much each resource adds to a region's value at ``land_value`` 1 (see ``region_value``).
 _WATER_RICHNESS = 0.5

@@ -1,5 +1,5 @@
-import mapsimulation
+import cartulary
 
 
 def test_version() -> None:
-    assert mapsimulation.__version__
+    assert cartulary.__version__

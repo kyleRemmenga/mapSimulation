@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import islice
 from typing import cast
 
-from mapsimulation.model import Event, EventKind, People
+from cartulary.model import Event, EventKind, People
 
 # Why a war began, from most to least specific. ``ally_call``, ``secession`` and ``rebellion`` are
 # never chosen by ``war_cause``: the engine sets them where an ally answers a call, rebels rise or

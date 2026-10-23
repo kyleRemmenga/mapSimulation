@@ -9,9 +9,9 @@ an event of their own, so only the reducer knows).
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from mapsimulation.lore import lore_of
-from mapsimulation.model import Event, EventKind
-from mapsimulation.sim.state import WorldState, pair_key
+from cartulary.lore import lore_of
+from cartulary.model import Event, EventKind
+from cartulary.sim.state import WorldState, pair_key
 
 
 @dataclass

@@ -2,10 +2,10 @@
 
 import random
 
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.sim.engine import simulate
-from mapsimulation.sim.setup import assign_homes, generate_peoples
-from mapsimulation.sim.state import SimContext
+from cartulary.project import Project, ProjectError
+from cartulary.sim.engine import simulate
+from cartulary.sim.setup import assign_homes, generate_peoples
+from cartulary.sim.state import SimContext
 
 MAX_SPAN_YEARS = 100_000
 MAX_PEOPLES = 1_000

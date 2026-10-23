@@ -12,9 +12,9 @@ from collections.abc import Iterable
 
 import numpy as np
 
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import RegionName
-from mapsimulation.regions import Region, RegionMap
+from cartulary.mapgrid import Terrain
+from cartulary.model import RegionName
+from cartulary.regions import Region, RegionMap
 
 _STEMS_A = (
     "Kar", "Vel", "Dun", "Mor", "Eld", "Ash", "Thorn", "Wyn", "Bran", "Sol", "Ire", "Oak",

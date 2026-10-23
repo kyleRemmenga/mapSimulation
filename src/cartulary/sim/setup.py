@@ -6,10 +6,10 @@ from dataclasses import replace
 
 import numpy as np
 
-from mapsimulation.model import People
-from mapsimulation.project import ProjectError
-from mapsimulation.sim.state import SimContext
-from mapsimulation.traits import roll_traits
+from cartulary.model import People
+from cartulary.project import ProjectError
+from cartulary.sim.state import SimContext
+from cartulary.traits import roll_traits
 
 _ONSET = ("Ka", "Ve", "Tor", "Mi", "Sa", "Dro", "El", "Ba", "Hu", "Ny", "Or", "Ze", "Al", "Gru")
 _MIDDLE = ("ra", "li", "mo", "ven", "du", "sha", "ki", "ro", "tha", "ne")

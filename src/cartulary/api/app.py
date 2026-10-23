@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mapsimulation.api.store import (
+from cartulary.api.store import (
     SLUG_PATTERN,
     BusyError,
     ExistsError,
@@ -39,8 +39,8 @@ from mapsimulation.api.store import (
     OverloadedError,
     ProjectStore,
 )
-from mapsimulation.compare import timeline_stats
-from mapsimulation.edit import (
+from cartulary.compare import timeline_stats
+from cartulary.edit import (
     EditConflictError,
     EditResult,
     delete_event,
@@ -52,8 +52,8 @@ from mapsimulation.edit import (
     reroll,
     warnings_in,
 )
-from mapsimulation.hand import order_event
-from mapsimulation.history import (
+from cartulary.hand import order_event
+from cartulary.history import (
     era_views,
     event_regions,
     export_markdown,
@@ -64,7 +64,7 @@ from mapsimulation.history import (
     render_text,
     touches_region,
 )
-from mapsimulation.lore import (
+from cartulary.lore import (
     CAUSE_PHRASES,
     culture_history,
     epithet_of,
@@ -74,7 +74,7 @@ from mapsimulation.lore import (
     rulers_of,
     wars_of,
 )
-from mapsimulation.mapgen import (
+from cartulary.mapgen import (
     DEFAULT_DIMENSION,
     MAX_DIMENSION,
     MIN_DIMENSION,
@@ -82,14 +82,14 @@ from mapsimulation.mapgen import (
     generate_terrain,
     grid_to_png,
 )
-from mapsimulation.mapgrid import (
+from cartulary.mapgrid import (
     DEFAULT_MAX_DIMENSION,
     MapImageError,
     Terrain,
     TerrainGrid,
     suggest_palette,
 )
-from mapsimulation.model import (
+from cartulary.model import (
     TRAIT_FIELDS,
     Event,
     EventKind,
@@ -99,11 +99,11 @@ from mapsimulation.model import (
     TerrainOverride,
     scaled_sea,
 )
-from mapsimulation.project import EventNotFoundError, Project, ProjectError, short_error
-from mapsimulation.regions import LAYOUT_RIVERS
-from mapsimulation.relations import Relation, relations
-from mapsimulation.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
-from mapsimulation.sim.state import (
+from cartulary.project import EventNotFoundError, Project, ProjectError, short_error
+from cartulary.regions import LAYOUT_RIVERS
+from cartulary.relations import Relation, relations
+from cartulary.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
+from cartulary.sim.state import (
     InvalidEventError,
     Place,
     SimContext,
@@ -111,9 +111,9 @@ from mapsimulation.sim.state import (
     region_value,
     replay,
 )
-from mapsimulation.stamps import MAX_POINTS, MAX_SIZE, MIN_SIZE, StampError, StampKind, stamp_cells
-from mapsimulation.storage import MAX_MAP_BYTES
-from mapsimulation.traits import temperament
+from cartulary.stamps import MAX_POINTS, MAX_SIZE, MIN_SIZE, StampError, StampKind, stamp_cells
+from cartulary.storage import MAX_MAP_BYTES
+from cartulary.traits import temperament
 
 Slug = Annotated[str, PathParam(pattern=SLUG_PATTERN)]
 Mode = Literal["record", "resimulate"]
@@ -475,7 +475,7 @@ def create_app(
     ``allowed_hosts`` widens the host check when serving beyond this machine.
     """
     store = ProjectStore(root)
-    app = FastAPI(title="mapSimulation", docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app = FastAPI(title="Cartulary", docs_url="/api/docs", openapi_url="/api/openapi.json")
     router = APIRouter(prefix="/api")
 
     app.add_middleware(SafetyMiddleware, token=token)

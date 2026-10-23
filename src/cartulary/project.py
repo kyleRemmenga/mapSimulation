@@ -16,13 +16,13 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from mapsimulation.mapgrid import (
+from cartulary.mapgrid import (
     MapImageError,
     TerrainGrid,
     detection_palette,
     grid_from_image_bytes,
 )
-from mapsimulation.model import (
+from cartulary.model import (
     Event,
     EventKind,
     People,
@@ -30,8 +30,8 @@ from mapsimulation.model import (
     RegionName,
     born_in,
 )
-from mapsimulation.names import anchor_for, orphaned, resolve_names, resolve_region
-from mapsimulation.regions import RegionMap, build_regions
+from cartulary.names import anchor_for, orphaned, resolve_names, resolve_region
+from cartulary.regions import RegionMap, build_regions
 
 LayoutStatus = Literal["not-applicable", "unverified", "ok", "changed"]
 

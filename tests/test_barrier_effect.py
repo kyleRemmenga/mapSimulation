@@ -4,7 +4,7 @@ from collections import Counter
 
 import pytest
 
-from mapsimulation.model import EventKind as K
+from cartulary.model import EventKind as K
 from sim_helpers import make_event, make_people
 from test_land_value import engine_with, strip_world
 
@@ -111,12 +111,12 @@ def test_with_the_effect_off_barriers_change_nothing() -> None:
     import random
     from dataclasses import replace
 
-    from mapsimulation.mapgen import Template, generate_terrain
-    from mapsimulation.model import SimParams
-    from mapsimulation.regions import build_regions
-    from mapsimulation.sim.engine import simulate
-    from mapsimulation.sim.setup import assign_homes
-    from mapsimulation.sim.state import SimContext
+    from cartulary.mapgen import Template, generate_terrain
+    from cartulary.model import SimParams
+    from cartulary.regions import build_regions
+    from cartulary.sim.engine import simulate
+    from cartulary.sim.setup import assign_homes
+    from cartulary.sim.state import SimContext
 
     regions = build_regions(
         generate_terrain(Template.MOUNTAINOUS, 60, 40, 3),
@@ -145,7 +145,7 @@ def test_with_the_effect_off_barriers_change_nothing() -> None:
 
 
 def test_a_sea_crossing_is_harder_than_open_ground_but_easier_than_a_wall() -> None:
-    from mapsimulation.model import SimParams
+    from cartulary.model import SimParams
     from test_sim_sea import two_islands
 
     ctx = two_islands(

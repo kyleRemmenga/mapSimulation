@@ -41,11 +41,11 @@ from typing import Any, Literal, cast
 
 from pydantic import TypeAdapter, ValidationError
 
-from mapsimulation.lore import MAX_NAME
-from mapsimulation.model import Event, EventKind, People, children_of, people_payload
-from mapsimulation.project import EventNotFoundError, Project, ProjectError
-from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, replay
+from cartulary.lore import MAX_NAME
+from cartulary.model import Event, EventKind, People, children_of, people_payload
+from cartulary.project import EventNotFoundError, Project, ProjectError
+from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.state import InvalidEventError, SimContext, WorldState, replay
 
 Mode = Literal["record", "resimulate"]
 

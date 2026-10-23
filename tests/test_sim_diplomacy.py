@@ -5,11 +5,11 @@ import random
 import numpy as np
 import pytest
 
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import TRAIT_FIELDS, Event, EventKind, SimParams
-from mapsimulation.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, pair_key
+from cartulary.mapgrid import Terrain
+from cartulary.model import TRAIT_FIELDS, Event, EventKind, SimParams
+from cartulary.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import InvalidEventError, SimContext, WorldState, pair_key
 from sim_helpers import make_ctx, make_event, make_event_with, make_people
 from test_sim_engine import check_history
 

@@ -7,12 +7,12 @@ import numpy as np
 import pytest
 from pydantic import JsonValue
 
-from mapsimulation import lore
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import Event, EventKind, SimParams
-from mapsimulation.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import InvalidEventError, WorldState
+from cartulary import lore
+from cartulary.mapgrid import Terrain
+from cartulary.model import Event, EventKind, SimParams
+from cartulary.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import InvalidEventError, WorldState
 from sim_helpers import make_ctx, make_event, make_event_with, make_people
 
 K = EventKind
@@ -532,7 +532,7 @@ def test_a_monument_is_named_for_the_ruler_and_only_a_repeat_gets_an_ordinal() -
 def test_a_ruler_with_a_very_long_name_can_raise_monuments_without_breaking_the_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import mapsimulation.sim.engine as engine_module
+    import cartulary.sim.engine as engine_module
 
     monkeypatch.setattr(engine_module, "_MONUMENT", 1.0)
     ctx = make_ctx(width=30, height=10, target=40, peoples=(make_people("a"),))

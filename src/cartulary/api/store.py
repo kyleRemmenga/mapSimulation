@@ -22,8 +22,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.storage import PROJECT_FILE, is_ours, load_project, peek_name, save_project
+from cartulary.project import Project, ProjectError
+from cartulary.storage import PROJECT_FILE, is_ours, load_project, peek_name, save_project
 
 SLUG_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,63}$"
 _SLUG = re.compile(SLUG_PATTERN)

@@ -9,7 +9,7 @@ port="${E2E_PORT:-8792}"
 work="$(mktemp -d)"
 PYTHONPATH=tests uv run python -c \
   "from test_sim_setup_run import map_png; open('$work/map.png', 'wb').write(map_png(80, 56))"
-uv run python -m mapsimulation.api --root "$work/worlds" --port "$port" >"$work/server.log" 2>&1 &
+uv run python -m cartulary.api --root "$work/worlds" --port "$port" >"$work/server.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 for _ in $(seq 1 50); do

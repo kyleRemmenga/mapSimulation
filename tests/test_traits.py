@@ -4,9 +4,9 @@ import random
 
 import pytest
 
-from mapsimulation.model import TRAIT_FIELDS, People
-from mapsimulation.sim.setup import generate_peoples
-from mapsimulation.traits import ARCHETYPES, TRAIT_JITTER, roll_traits, temperament
+from cartulary.model import TRAIT_FIELDS, People
+from cartulary.sim.setup import generate_peoples
+from cartulary.traits import ARCHETYPES, TRAIT_JITTER, roll_traits, temperament
 
 
 def traits_of(people: People) -> dict[str, float]:

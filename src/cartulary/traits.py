@@ -10,7 +10,7 @@ import math
 import random
 from collections.abc import Mapping
 
-from mapsimulation.model import TRAIT_FIELDS
+from cartulary.model import TRAIT_FIELDS
 
 # belligerence, martial, ambition, seafaring, sociability, mercantilism, honor, cohesion
 ARCHETYPES: dict[str, tuple[float, ...]] = {

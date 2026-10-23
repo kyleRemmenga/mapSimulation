@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from mapsimulation.api.app import create_app
-from mapsimulation.edit import (
+from cartulary.api.app import create_app
+from cartulary.edit import (
     EditConflictError,
     delete_event,
     edit_born_people,
@@ -19,8 +19,8 @@ from mapsimulation.edit import (
     new_event_id,
     reroll,
 )
-from mapsimulation.history import export_markdown, people_log, touches_region
-from mapsimulation.model import (
+from cartulary.history import export_markdown, people_log, touches_region
+from cartulary.model import (
     Event,
     EventKind,
     ProjectConfig,
@@ -28,9 +28,9 @@ from mapsimulation.model import (
     children_of,
     derived_peoples,
 )
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.sim.run import fill_peoples, simulate_project
-from mapsimulation.sim.state import SimContext, replay
+from cartulary.project import Project, ProjectError
+from cartulary.sim.run import fill_peoples, simulate_project
+from cartulary.sim.state import SimContext, replay
 from sim_helpers import make_event_with
 from test_api import make
 from test_sim_setup_run import project
@@ -455,7 +455,7 @@ def test_the_api_refuses_a_born_people_edit_that_clashes_or_is_invalid(client: T
 
 def test_the_dms_hand_works_after_a_people_was_born() -> None:
     """`world_at` must not register born peoples twice (once as known, once from their event)."""
-    from mapsimulation.hand import order_event, world_at
+    from cartulary.hand import order_event, world_at
 
     p = splitting()
     born = next(e for e in p.ordered_events() if e.kind in (K.SPLIT, K.COLLAPSE))

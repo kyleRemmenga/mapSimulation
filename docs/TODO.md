@@ -28,6 +28,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Renamed the project to Cartulary: the Python package is now `cartulary` (`python -m cartulary.api`), with the display name, UI title, docs and CI updated. Saved projects hold no package name, so they are unaffected. The GitHub repository and the local folder are still called `mapSimulation` (renaming those is the owner's step).
 - [x] Vassalization: on a decisive win (not a rout) the victor may bind the loser as a vassal instead of taking land (`SimParams.vassal_chance`, default 0.35; 0 = off; schema 8 zeroes it for saved projects). A `vassal` event kind (submit/release); a vassal pays `tribute_share` (0.15) of its capacity to its suzerain, answers its calls to war, picks no wars of its own, and may revolt (`revolt_chance`, a war with cause `rebellion`) or be released after about `vassal_years` (120). Balance, 36 worlds x 1000 years, `vassal_chance` 0 -> 0.35: 4 peoples wars/century 1.01 -> 1.01, extinct share 0.157 -> 0.130, 3.6 vassalages and 1.0 revolts per world; 8 peoples 1.84 -> 1.69, 0.295 -> 0.233, 7.1 and 1.8.
 - [x] Review follow-up: `_river_crossings` joined bays and lake slivers. Shipped as a new region layout (3, `LAYOUT_RIVERS`: only a thin line of water of at least 6 cells is a river) rather than a history change, so layouts 1 and 2 and `GOLDEN` are untouched.
 

@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from mapsimulation.mapgrid import Terrain, TerrainGrid
+from cartulary.mapgrid import Terrain, TerrainGrid
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

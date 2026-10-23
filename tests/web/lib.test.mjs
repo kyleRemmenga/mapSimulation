@@ -56,7 +56,7 @@ import {
   simplifyPoints,
   slugify,
   undoStamp,
-} from "../../src/mapsimulation/web/lib.js";
+} from "../../src/cartulary/web/lib.js";
 
 test("decodeRle expands runs and checks the total", () => {
   assert.deepEqual([...decodeRle([[-1, 2], [3, 3], [0, 1]], 6)], [-1, -1, 3, 3, 3, 0]);

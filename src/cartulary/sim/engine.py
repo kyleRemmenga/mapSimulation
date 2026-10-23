@@ -34,10 +34,10 @@ from typing import Literal
 
 from pydantic import JsonValue, TypeAdapter
 
-from mapsimulation import lore
-from mapsimulation.history import homelands
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import (
+from cartulary import lore
+from cartulary.history import homelands
+from cartulary.mapgrid import Terrain
+from cartulary.model import (
     MAX_ACTORS,
     TRAIT_FIELDS,
     Event,
@@ -46,10 +46,10 @@ from mapsimulation.model import (
     children_of,
     people_payload,
 )
-from mapsimulation.project import SimulationTooLargeError
-from mapsimulation.regions import RegionMap
-from mapsimulation.sim.setup import make_name
-from mapsimulation.sim.state import (
+from cartulary.project import SimulationTooLargeError
+from cartulary.regions import RegionMap
+from cartulary.sim.setup import make_name
+from cartulary.sim.state import (
     MAX_POPULATION,
     MAX_TOTAL_PEOPLES,
     TRADE_ROUTE_CAP,

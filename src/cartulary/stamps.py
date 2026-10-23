@@ -16,15 +16,15 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from mapsimulation.mapgen import fbm
-from mapsimulation.mapgrid import Terrain
+from cartulary.mapgen import fbm
+from cartulary.mapgrid import Terrain
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from numpy.typing import NDArray
 
-    from mapsimulation.mapgrid import TerrainGrid
+    from cartulary.mapgrid import TerrainGrid
 
 MAX_POINTS = 200
 MIN_SIZE = 1
