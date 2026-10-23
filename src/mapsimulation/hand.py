@@ -24,7 +24,15 @@ from mapsimulation.sim.state import (
 )
 
 Order = Literal[
-    "disaster", "war", "alliance", "break_alliance", "open_trade", "close_trade", "extinction"
+    "disaster",
+    "war",
+    "alliance",
+    "break_alliance",
+    "open_trade",
+    "close_trade",
+    "vassalize",
+    "release_vassal",
+    "extinction",
 ]
 ORDERS: tuple[str, ...] = (
     "disaster",
@@ -33,6 +41,8 @@ ORDERS: tuple[str, ...] = (
     "break_alliance",
     "open_trade",
     "close_trade",
+    "vassalize",
+    "release_vassal",
     "extinction",
 )
 
@@ -42,6 +52,8 @@ _PAIR_TEXT = {
     "break_alliance": ("treaty_broken", "The {a} break their alliance with the {b}."),
     "open_trade": ("trade", "The {a} and the {b} open a trade route."),
     "close_trade": ("trade", "The {a} and the {b} close their trade route."),
+    "vassalize": ("vassal", "The {b} bow to the {a} and pay tribute."),
+    "release_vassal": ("vassal", "The {a} release the {b} from vassalage."),
 }
 _ONE_PEOPLE_TEXT = "The {a} pass out of history."
 
@@ -75,8 +87,9 @@ def order_event(
 ) -> Event:
     """Build the event for ``order`` at ``time`` (an unpinned DM event; the caller inserts it).
 
-    Pair orders (war, alliance, break_alliance, open_trade, close_trade) take the two peoples as
-    ``actors`` (for a war: aggressor first); an extinction takes one.
+    Pair orders (war, alliance, break_alliance, open_trade, close_trade, vassalize,
+    release_vassal) take the two peoples as ``actors`` (for a war: aggressor first; for a
+    vassalage: suzerain first); an extinction takes one.
     A disaster takes a ``region``, a ``disaster`` kind (``DISASTER_TYPES``) and a ``severity``
     (0..1). The peoples must be known and alive and the order possible at that moment;
     otherwise ``ProjectError``.
@@ -126,6 +139,16 @@ def order_event(
     if kind == "trade":
         payload["action"] = "open" if order == "open_trade" else "close"
     a, b = actors
+    if kind == "vassal":
+        payload["action"] = "submit" if order == "vassalize" else "release"
+        payload["reason"] = "dm" if order == "vassalize" else "freed"
+        if order == "vassalize":
+            refusal = state.submit_refusal(a, b)
+            if refusal:
+                raise ProjectError(refusal)
+        elif state.suzerain_of(b) != a:
+            msg = "that people is not a vassal of the first one at that moment"
+            raise ProjectError(msg)
     return Event(
         id=event_id,
         time=time,

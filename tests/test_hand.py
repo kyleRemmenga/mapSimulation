@@ -129,6 +129,35 @@ def test_trade_orders_carry_their_action() -> None:
     assert order(p, "close_trade", actors=(a, b)).payload == {"action": "close"}
 
 
+def test_a_vassalage_can_be_ordered_and_ended() -> None:
+    p = world()
+    a, b = (x.id for x in p.peoples[:2])
+    bow = order(p, "vassalize", 200.0, actors=(a, b))
+    assert (bow.kind, bow.actors, bow.payload["action"]) == (K.VASSAL, (a, b), "submit")
+    bound = insert_event(p, bow).project
+    # (a vassalage lapses of itself after a year or more, so the checks stay close to the order)
+    assert world_at(bound, 200.5)[1].suzerain_of(b) == a
+    freed = order(bound, "release_vassal", 200.5, actors=(a, b))
+    assert freed.payload["action"] == "release"
+    after = insert_event(bound, freed).project
+    assert world_at(after, 200.6)[1].suzerain_of(b) is None
+
+
+def test_vassalage_orders_that_cannot_happen_are_refused() -> None:
+    p = world()
+    a, b = (x.id for x in p.peoples[:2])
+    with pytest.raises(ProjectError, match="not a vassal"):
+        order(p, "release_vassal", 200.0, actors=(a, b))
+    allied = insert_event(p, order(p, "alliance", 200.0, actors=(a, b))).project
+    with pytest.raises(ProjectError, match="allied"):
+        order(allied, "vassalize", 201.0, actors=(a, b))
+    bound = insert_event(p, order(p, "vassalize", 200.0, actors=(a, b))).project
+    with pytest.raises(ProjectError, match="already serves"):
+        order(bound, "vassalize", 200.5, actors=(a, b))
+    with pytest.raises(ProjectError, match="not a vassal"):
+        order(bound, "release_vassal", 200.5, actors=(b, a))  # (the wrong way round)
+
+
 def test_bad_orders_are_refused() -> None:
     p = world()
     bad: list[Callable[[], Event]] = [

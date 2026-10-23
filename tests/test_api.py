@@ -517,6 +517,34 @@ def test_adding_a_note_and_rerolling_the_future_with_warnings(client: TestClient
     assert infinite.status_code in {400, 422}
 
 
+def test_the_dms_hand_binds_and_frees_a_vassal(client: TestClient) -> None:
+    simulated(client)
+    state = client.get("/api/projects/aldoria/state?time=100").json()
+    alive = [pid for pid, p in state["peoples"].items() if p["alive"]]
+    url = "/api/projects/aldoria/hand"
+    # (the history may already tie some pair: take the first pair the world at that year allows)
+    bound: tuple[str, str] | None = None
+    for suzerain in alive:
+        for vassal in alive:
+            if suzerain == vassal:
+                continue
+            order = {"order": "vassalize", "time": 100.0, "actors": [suzerain, vassal]}
+            if client.post(url, json=order).status_code == 201:
+                bound = (suzerain, vassal)
+                break
+        if bound:
+            break
+    assert bound is not None
+    events = client.get("/api/projects/aldoria/events?limit=1000").json()["events"]
+    ordered = [e for e in events if e["source"] == "dm"]
+    assert [(e["kind"], e["actors"]) for e in ordered] == [("vassal", list(bound))]
+    assert ordered[0]["pinned"]
+    just_after = client.get(f"/api/projects/aldoria/state?time={ordered[0]['time']}").json()
+    assert {"vassal": bound[1], "suzerain": bound[0]}.items() <= just_after["vassals"][0].items()
+    nonsense = {"order": "release_vassal", "time": 100.0, "actors": [bound[1], bound[0]]}
+    assert client.post(url, json=nonsense).status_code == 400  # (the wrong way round)
+
+
 def test_the_dms_hand_orders_a_disaster_and_a_war(client: TestClient) -> None:
     body = simulated(client)
     alive = [
@@ -1131,7 +1159,7 @@ def test_compare_shows_the_current_history_beside_a_re_rolled_one_and_saves_noth
     for side in ("current", "alternate"):
         stats = body[side]
         assert stats["events"] > 0
-        assert set(stats["counts"]) >= {"wars", "alliances", "peoples lost"}
+        assert set(stats["counts"]) >= {"wars", "alliances", "peoples lost", "vassalages"}
         assert stats["alive"] == sum(1 for p in stats["peoples"] if p["alive"])
         assert all(0.0 <= p["share"] <= 1.0 for p in stats["peoples"])
     assert [p["id"] for p in body["current"]["peoples"]][:8] == [
