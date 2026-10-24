@@ -79,6 +79,31 @@ export function borderMasks(labels, width, height) {
   return { right, below };
 }
 
+/**
+ * Like `borderMasks`, but only where neighbouring cells belong to a suzerain and its vassal.
+ * `owners` maps a region id to its people (or null); `vassals` is `GET /state` `vassals`
+ * ({vassal, suzerain}). Unowned land and cells outside any region (label < 0) never mark.
+ */
+export function vassalEdges(labels, owners, vassals, width, height) {
+  const right = new Uint8Array(width * height);
+  const below = new Uint8Array(width * height);
+  const tied = new Set(vassals.flatMap((v) => [`${v.suzerain}|${v.vassal}`, `${v.vassal}|${v.suzerain}`]));
+  if (!tied.size) return { right, below };
+  const bound = (a, b) => {
+    if (a < 0 || b < 0 || a === b) return false;
+    const [p, q] = [owners[a], owners[b]];
+    return p !== null && p !== undefined && q !== null && q !== undefined && tied.has(`${p}|${q}`);
+  };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (x + 1 < width && bound(labels[i], labels[i + 1])) right[i] = 1;
+      if (y + 1 < height && bound(labels[i], labels[i + width])) below[i] = 1;
+    }
+  }
+  return { right, below };
+}
+
 /** Which cell of a canvas displayed at `rect` size does the pointer hit? null if outside. */
 export function cellAt(clientX, clientY, rect, width, height) {
   const x = Math.floor(((clientX - rect.left) / rect.width) * width);
@@ -509,6 +534,8 @@ export const HAND_ORDERS = [
   ["break_alliance", "An alliance is broken"],
   ["open_trade", "A trade route opens"],
   ["close_trade", "A trade route closes"],
+  ["vassalize", "A people bows to another as its vassal"],
+  ["release_vassal", "A vassal is released"],
   ["extinction", "A people dies out"],
 ];
 export const DISASTERS = ["flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor"];

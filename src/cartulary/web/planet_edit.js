@@ -56,7 +56,7 @@ export function renderHand(container, ctx) {
       : `Epicentre: ${ctx.regionName(selected)} (the selected region).`));
   const pairBox = h("div", {}, pick("first", "First people"), pick("second", "Second people"));
   const [firstLabel, second] = [pairBox.firstElementChild, pairBox.lastElementChild];
-  const roles = { war: ["Aggressor", "Defender"] };
+  const roles = { war: ["Aggressor", "Defender"], vassalize: ["Suzerain", "Vassal"], release_vassal: ["Suzerain", "Vassal"] };
   const show = () => {
     const disaster = order.value === "disaster";
     disasterBox.hidden = !disaster;
