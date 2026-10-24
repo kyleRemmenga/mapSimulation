@@ -9,11 +9,11 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from mapsimulation import storage
-from mapsimulation.mapgrid import DEFAULT_PALETTE, Terrain
-from mapsimulation.model import Event, EventKind, People, ProjectConfig, TerrainOverride
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.storage import PROJECT_FILE, load_project, save_project
+from cartulary import storage
+from cartulary.mapgrid import DEFAULT_PALETTE, Terrain
+from cartulary.model import Event, EventKind, People, ProjectConfig, TerrainOverride
+from cartulary.project import Project, ProjectError
+from cartulary.storage import PROJECT_FILE, load_project, save_project
 
 Mutator = Callable[[dict[str, Any]], object]
 

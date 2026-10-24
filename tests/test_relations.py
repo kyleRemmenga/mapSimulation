@@ -1,9 +1,9 @@
 """Relationship tallies derived from events and the replayed state."""
 
-from mapsimulation.history import key_events
-from mapsimulation.model import Event, EventKind
-from mapsimulation.relations import relations
-from mapsimulation.sim.state import WorldState
+from cartulary.history import key_events
+from cartulary.model import Event, EventKind
+from cartulary.relations import relations
+from cartulary.sim.state import WorldState
 from sim_helpers import make_ctx, make_event, make_event_with, make_people
 
 K = EventKind

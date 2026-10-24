@@ -13,14 +13,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from mapsimulation import project as project_module
-from mapsimulation import storage as storage_module
-from mapsimulation.api import app as app_module
-from mapsimulation.api import store as store_module
-from mapsimulation.api.app import create_app
-from mapsimulation.api.store import ProjectStore
-from mapsimulation.sim import engine as engine_module
-from mapsimulation.storage import load_project, save_project
+from cartulary import project as project_module
+from cartulary import storage as storage_module
+from cartulary.api import app as app_module
+from cartulary.api import store as store_module
+from cartulary.api.app import create_app
+from cartulary.api.store import ProjectStore
+from cartulary.sim import engine as engine_module
+from cartulary.storage import load_project, save_project
 from test_api import make, simulated
 from test_sim_setup_run import map_png
 
@@ -664,7 +664,7 @@ def test_removing_an_unknown_people_and_asking_for_an_unknown_log_are_clean(
 def test_an_unexpected_value_error_is_a_generic_400_not_a_500_and_not_echoed(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mapsimulation.sim.state import InvalidEventError
+    from cartulary.sim.state import InvalidEventError
 
     make(client)
 

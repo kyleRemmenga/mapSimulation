@@ -7,21 +7,21 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from mapsimulation.history import people_log, render_events, render_text
-from mapsimulation.mapgrid import Terrain, TerrainGrid
-from mapsimulation.model import Event, EventKind, RegionName
-from mapsimulation.names import (
+from cartulary.history import people_log, render_events, render_text
+from cartulary.mapgrid import Terrain, TerrainGrid
+from cartulary.model import Event, EventKind, RegionName
+from cartulary.names import (
     anchor_for,
     generate_names,
     orphaned,
     resolve_names,
     resolve_region,
 )
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.regions import RegionMap, build_regions
-from mapsimulation.sim.engine import _taking  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.run import fill_peoples, simulate_project
-from mapsimulation.storage import load_project, save_project
+from cartulary.project import Project, ProjectError
+from cartulary.regions import RegionMap, build_regions
+from cartulary.sim.engine import _taking  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.run import fill_peoples, simulate_project
+from cartulary.storage import load_project, save_project
 from sim_helpers import make_event
 from test_sim_setup_run import project
 
@@ -87,7 +87,7 @@ def test_a_regions_name_depends_only_on_its_own_location_and_terrain() -> None:
 
 
 def _key(region: object) -> tuple[int, int, int, bool]:
-    from mapsimulation.regions import Region
+    from cartulary.regions import Region
 
     assert isinstance(region, Region)
     return (
@@ -398,7 +398,7 @@ def test_conquest_text_wording() -> None:
 
 
 def test_format_year_matches_the_ui() -> None:
-    from mapsimulation.history import format_year
+    from cartulary.history import format_year
 
     assert format_year(12.9) == "Year 12"
     assert format_year(-0.5) == "1 BE"

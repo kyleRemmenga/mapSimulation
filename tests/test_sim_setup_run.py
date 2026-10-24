@@ -5,13 +5,13 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from mapsimulation.history import homelands, people_log
-from mapsimulation.mapgrid import DEFAULT_PALETTE, Terrain
-from mapsimulation.model import TRAIT_FIELDS, EventKind, People, ProjectConfig, SimParams
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.sim.run import fill_peoples, simulate_project
-from mapsimulation.sim.setup import assign_homes, generate_peoples
-from mapsimulation.storage import load_project, save_project
+from cartulary.history import homelands, people_log
+from cartulary.mapgrid import DEFAULT_PALETTE, Terrain
+from cartulary.model import TRAIT_FIELDS, EventKind, People, ProjectConfig, SimParams
+from cartulary.project import Project, ProjectError
+from cartulary.sim.run import fill_peoples, simulate_project
+from cartulary.sim.setup import assign_homes, generate_peoples
+from cartulary.storage import load_project, save_project
 from sim_helpers import make_ctx, make_event, make_people
 
 

@@ -1,4 +1,4 @@
-# mapSimulation
+# Cartulary
 
 Upload (or generate) a map, add peoples, and simulate history on it: expansion, wars, alliances, trade,
 disasters and cataclysms, all logged per people. Every part of the history is editable.
@@ -9,20 +9,26 @@ You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/getting-started
 dependencies into a local `.venv`). Nothing else: the browser UI is plain HTML/JS with no build step.
 
 ```
-git clone <this repository> mapSimulation
-cd mapSimulation
+git clone <this repository> Cartulary
+cd Cartulary
 uv sync
 ```
 
 ## Run
 
 ```
-uv run python -m mapsimulation.api --root worlds
+uv run python -m cartulary.api --root worlds
 ```
 
 Then open <http://127.0.0.1:8000/> for the browser UI (the API is at `/api`, its docs at `/api/docs`).
 Options: `--root` (folder for projects, default `worlds`), `--host` and `--port` (default `127.0.0.1:8000`),
 `--allow-host` and `--token` for serving other machines (see Security). Stop the server with Ctrl+C.
+
+Planets: open <http://127.0.0.1:8000/planet.html> (or the 'Planets' switch in the top bar). Make a planet with
+"New planet" (template, seed, size, peoples, years; while you choose, a preview globe and projection of the terrain show what it will look like, and "Random" tries another seed); it is simulated on a sphere and shown as a flat projection and a
+draggable globe side by side, with a timeline scrubber and playback, click-to-select in either view, places, vassal ties
+and peoples/region/event panels. A planet is stored as a folder under `<root>/.planets/<slug>` holding only its settings
+and events. 'Setup…' opens the planet's settings (tabs World, Rules and Peoples: trait sliders, favour, colour, a homeland taken from the selected region, add a random people or remove one); 'Apply and run again' replaces the planet's history with a fresh run. Planets also have the DM's hand (order a disaster, war, alliance and the like at a moment), editing and deleting events, and re-rolling the future, with pinned events and warnings badged in the log and a 'Pinned and flagged only' filter; pinned events are kept when you apply new settings where they still fit (the rest are listed). Reading the history works too: 'Colour by' people, culture or faith (with a legend), Relations and Ages of the world sections, event-log filters by kind and people, and Export / Print chronicle links. Click a people's name in the Peoples or Relations panel for its Details page (a dialog that follows the timeline year), and the Region panel lists a region's whole story. Freeze/compare, painting, picture import and region names (planets show "Region N") are flat-map only for now.
 
 Projects are plain folders under the root (`project.json` plus the map image), so you can back them up,
 copy them or put them in git. The default `worlds/` folder is ignored by this repository's git.
@@ -33,7 +39,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
    forest, mountains, desert and snow are told apart by colour; once a file is chosen you can set the detail
    (cells across the longest side), see your picture beside the terrain it will be read as, and change the colours it
    looks for, typing one or pressing **Pick** and clicking that terrain on the picture; any cell can still be corrected
-   afterwards in Settings) or choose **Generate one** (continent, islands, mountainous, river valley, archipelago, wastes or tundra; preview and re-roll
+   afterwards in Settings) or choose **Generate one** (continent, islands, mountainous, river valley, archipelago, wastes, tundra, pangaea, steppe, highlands, desert world, dry world, ice world, rift, cratered, jungle or marsh; preview and re-roll
    before you commit; coasts are ragged with bays and peninsulas, and most templates hold a few inland lakes and rivers).
 2. Add peoples by hand, or use **Or add random peoples** to roll a set with their own temperaments.
 3. Press **Simulate history**, then drag the timeline to watch the map change.
@@ -63,7 +69,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
   map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space
   and dragging. On a touch screen, pinch to zoom and drag with two fingers to pan. The zoom is remembered per
   project. Set **Settings → Kilometres per cell** to show a scale bar beside the zoom controls (0 hides it; display
-  only). The **Layers** menu switches peoples, borders, places, place names (from 150% zoom) and the original
+  only). The **Layers** menu switches peoples, borders, places, vassal ties (gold borders between a suzerain's and its vassal's land), place names (from 150% zoom) and the original
   map on and off, and **Colour by** People, Culture or Faith recolours the regions.
 
 **History and the world**
@@ -117,7 +123,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating
   what follows (pinned events are kept; any that can no longer happen come back as visible warnings).
 - **History > The DM's hand** makes something happen at a year you choose: a disaster (kind, severity, centred on the
-  region selected on the map), a war, an alliance or its breaking, a trade route opening or closing, or a people dying out. The facts are
+  region selected on the map), a war, an alliance or its breaking, a trade route opening or closing, a people bowing to another as its vassal or being released, or a people dying out. The facts are
   worked out from the world at that moment (no dice), the event is pinned, and everything after it is re-simulated.
 - **Settings > Alternate timelines** re-rolls the whole history with other dice (a variant number) and sets it
   beside the current one without saving; **Keep the other timeline** makes it the history. (It compares
@@ -140,8 +146,8 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 ## Typical flow (HTTP)
 
 1. `POST /api/projects` (multipart: `slug`, `name`, then either a `map` image or a `template`
-   (`continent`, `islands`, `mountainous`, `river_valley`, `archipelago`, `wastes`, `tundra`) with optional `width`, `height`,
-   `map_seed`; optional `seed`; for an image, optional `detail`, a `palette` JSON object such as `{"water": "#346eaa"}` and `keep_rivers`, default false). A new map's
+   (`continent`, `islands`, `mountainous`, `river_valley`, `archipelago`, `wastes`, `tundra`, `pangaea`, `steppe`, `highlands`, `desert_world`, `dry_world`, `ice_world`, `rift`, `cratered`, `jungle`, `marsh`) with optional `width`, `height`,
+   `map_seed`; optional `seed`; for an image, optional `detail` and a `palette` JSON object such as `{"water": "#346eaa"}` and `keep_rivers`, default false). A new map's
    `sea_range` and `sea_bridge` are set from its size. `POST /api/map-templates/preview` shows a template without saving, and `POST /api/map-preview` (`map`, optional `detail`, `palette`, `keep_rivers`) shows the terrain a picture would be read as, and `POST .../map-reading` (`detail`, `palette`, `keep_rivers`) does the same for a saved project's stored picture (nothing saved; saving is `PUT .../config`); `POST /api/map-palette` (`map`) and `GET .../map-palette` suggest a palette from a picture's dominant colours (nothing saved);
    `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
@@ -149,10 +155,11 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `pinned`, `start`, `end`; `touched=true` adds per-region counts of the chosen events),
    `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
-   `POST .../hand` (`order`, `time`, plus `actors` for a war, alliance, trade or extinction order (one people), or `region`, `disaster`, `severity` for a disaster) inserts a pinned order and re-simulates what follows.
+   `POST .../hand` (`order`, `time`, plus `actors` for a war, alliance, trade, vassalage (`vassalize`, `release_vassal`; suzerain first) or extinction order (one people), or `region`, `disaster`, `severity` for a disaster) inserts a pinned order and re-simulates what follows.
    `GET .../eras` (named ages), `POST .../rename` (`kind`, `id`, `name`), `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
    relationships and a people's page (key events, rulers, wars with their names, causes and commanders, culture, faith, places).
    `POST .../compare` (`variant`) returns the current history and a re-rolled one side by side without saving; `POST .../variant-state` (`from_time`, `variant`, optional `time`) returns the world at that time in a re-rolled future, in the shape of `GET .../state` plus `variant`, `from_time`, `end_year`, `stats` and `warnings`, also without saving; `GET .../export.md` and `GET .../print.html` export the chronicle.
+   Planets: `GET /api/planets`, `POST /api/planets/preview` (JSON: `template`, `seed`, `frequency`, `target_cells_per_region`; terrain and regions of what that planet would look like, nothing saved), `POST /api/planets` (JSON: `slug`, `name`, optional `template`, `seed`, `frequency`, `target_cells_per_region`, `peoples`, `start_year`, `end_year`; simulates and saves), `POST /api/planets/new-peoples` (JSON: `count`, `seed`, `existing_ids`, `existing_names`; randomly rolled peoples, nothing saved), `GET /api/planets/{slug}`, `PUT /api/planets/{slug}` (the whole settings including `peoples` and optional `sim`; runs the history again and replaces it), `DELETE /api/planets/{slug}?confirm={slug}`, `GET .../globe` (region raster and regions), `GET .../state?time=` and `GET .../events`, the reading routes `GET .../relations?people=&time=`, `GET .../peoples/{id}/details?time=`, `GET .../regions/{n}/story?time=`, `GET .../eras`, `GET .../export.md` and `GET .../print.html` (like the flat ones), and the editing routes `POST .../hand` (like the flat hand), `PATCH`/`DELETE .../events/{id}` and `POST .../reroll` (like the flat ones), which return the planet summary plus `edit_warnings`; `PUT` also returns `dropped_pins`.
    Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
    kept, and any that can no longer happen come back as visible warnings).
 

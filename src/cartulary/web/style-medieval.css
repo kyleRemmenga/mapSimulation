@@ -1,0 +1,77 @@
+/* Medieval look for the flat map page (body.flat-page): parchment, manuscript type, inked borders.
+   A pure layer over style.css: it only redefines colour tokens and restyles chrome (no layout changes, so
+   hit sizes and wrapping stay as they were). The map canvas content is driven by data and is not touched. */
+body.flat-page {
+  --bg: #e9dcbc; --panel: #f6edd3; --panel-2: #e8d9b0; --text: #2b2118; --muted: #63523c;
+  --line: #a58a5c; --accent: #7a1f1f; --accent-text: #fff6e0; --danger: #8e1c12;
+  --warn-bg: #f3dd9a; --warn-line: #a9741a; --focus: #1d4f91;
+  --ink: #3a2a18; --rubric: #9b2a1c; --on-rubric: #fff6e0;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", Georgia, serif;
+  font-family: var(--serif); font-size: 16px;
+  background-image:
+    radial-gradient(ellipse at 50% 0, rgb(255 250 230 / .5), transparent 60%),
+    radial-gradient(ellipse at 50% 100%, rgb(120 80 30 / .18), transparent 65%);
+  background-attachment: fixed;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) body.flat-page {
+    --bg: #1c160f; --panel: #2a2117; --panel-2: #392d1e; --text: #eddcb8; --muted: #b9a47d;
+    --line: #6d5636; --accent: #d9a441; --accent-text: #20160a; --danger: #ee8a78;
+    --warn-bg: #44371a; --warn-line: #b08a2c; --focus: #9fcbff; --ink: #0e0a05; --rubric: #e58c6c;
+    --on-rubric: #20160a;
+    background-image: radial-gradient(ellipse at 50% 0, rgb(217 164 65 / .08), transparent 60%);
+  }
+}
+:root[data-theme="dark"] body.flat-page {
+  --bg: #1c160f; --panel: #2a2117; --panel-2: #392d1e; --text: #eddcb8; --muted: #b9a47d;
+  --line: #6d5636; --accent: #d9a441; --accent-text: #20160a; --danger: #ee8a78;
+  --warn-bg: #44371a; --warn-line: #b08a2c; --focus: #9fcbff; --ink: #0e0a05; --rubric: #e58c6c;
+  --on-rubric: #20160a;
+  background-image: radial-gradient(ellipse at 50% 0, rgb(217 164 65 / .08), transparent 60%);
+}
+
+/* headings: rubricated small caps */
+.flat-page h1, .flat-page h2, .flat-page h3 { font-variant: small-caps; letter-spacing: .04em; font-weight: 700; }
+.flat-page h1 { font-size: 1.4rem; color: var(--rubric); }
+.flat-page .topbar h1::first-letter, .flat-page h2::first-letter { color: var(--rubric); font-size: 1.15em; }
+
+/* inked frames: a double rule around the main surfaces */
+.flat-page .topbar { border-bottom: 3px double var(--line); }
+.flat-page .stage, .flat-page .side, .flat-page dialog, .flat-page .toast {
+  border: 2px solid var(--ink); border-radius: 3px;
+  box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 4px var(--line), 0 3px 10px rgb(60 40 10 / .25);
+}
+.flat-page .stage, .flat-page .side { padding: 1rem; }
+.flat-page .canvas-wrap { border: 2px solid var(--ink); border-radius: 2px; box-shadow: 0 0 0 3px var(--panel), 0 0 0 4px var(--line); margin: 4px; }
+.flat-page .hint, .flat-page .warnings { border-radius: 2px; border-left-width: 4px; }
+
+/* controls: inked, square-cornered */
+.flat-page button, .flat-page select, .flat-page input:not([type="range"]):not([type="color"]), .flat-page textarea {
+  border: 1px solid var(--ink); border-radius: 2px; background: var(--panel); font-family: var(--serif);
+}
+.flat-page button { min-height: 2.1rem; }
+.flat-page button:hover { background: var(--panel-2); }
+.flat-page button.primary { background: var(--rubric); border-color: var(--ink); color: var(--on-rubric); font-weight: 700; }
+.flat-page button.danger { border-color: var(--danger); }
+.flat-page button.small { min-height: 1.7rem; }
+.flat-page .chip.on { background: var(--rubric); color: var(--on-rubric); }
+.flat-page .menu > summary { border: 1px solid var(--ink); border-radius: 2px; min-height: 2.1rem; display: inline-flex; align-items: center; }
+.flat-page .menu-body { border: 2px solid var(--ink); border-radius: 2px; }
+.flat-page .switch a { border-radius: 2px; }
+.flat-page .switch a[aria-current="page"] { border-color: var(--ink); background: var(--panel-2); }
+
+/* tabs read like index tabs on a codex */
+.flat-page .tabs { border-bottom: 2px solid var(--ink); }
+.flat-page .tabs button { border: 1px solid transparent; border-radius: 3px 3px 0 0; }
+.flat-page .tabs button[aria-selected="true"] { background: var(--panel-2); border-color: var(--ink); border-bottom-color: var(--panel-2); box-shadow: inset 0 3px 0 var(--rubric); }
+
+/* list rules as fine pen lines; folds keep the rubric marker */
+.flat-page .people, .flat-page .event, .flat-page .relation, .flat-page details.fold, .flat-page .age { border-bottom-style: dotted; }
+.flat-page details.fold > summary::before { color: var(--rubric); }
+.flat-page .swatch { border: 1px solid var(--ink); }
+.flat-page .toast { border-left: 5px solid var(--rubric); }
+.flat-page .toast.error { border-left-color: var(--danger); }
+.flat-page dialog::backdrop { background: rgb(40 25 5 / .55); }
+@media (max-width: 62rem) {
+  .flat-page .stage, .flat-page .side { padding: .7rem; }
+}

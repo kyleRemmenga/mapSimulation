@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from mapsimulation.api import app as app_module
-from mapsimulation.api.app import create_app
-from mapsimulation.storage import load_project
+from cartulary.api import app as app_module
+from cartulary.api.app import create_app
+from cartulary.storage import load_project
 from test_sim_setup_run import map_png
 
 
@@ -517,6 +517,34 @@ def test_adding_a_note_and_rerolling_the_future_with_warnings(client: TestClient
     assert infinite.status_code in {400, 422}
 
 
+def test_the_dms_hand_binds_and_frees_a_vassal(client: TestClient) -> None:
+    simulated(client)
+    state = client.get("/api/projects/aldoria/state?time=100").json()
+    alive = [pid for pid, p in state["peoples"].items() if p["alive"]]
+    url = "/api/projects/aldoria/hand"
+    # (the history may already tie some pair: take the first pair the world at that year allows)
+    bound: tuple[str, str] | None = None
+    for suzerain in alive:
+        for vassal in alive:
+            if suzerain == vassal:
+                continue
+            order = {"order": "vassalize", "time": 100.0, "actors": [suzerain, vassal]}
+            if client.post(url, json=order).status_code == 201:
+                bound = (suzerain, vassal)
+                break
+        if bound:
+            break
+    assert bound is not None
+    events = client.get("/api/projects/aldoria/events?limit=1000").json()["events"]
+    ordered = [e for e in events if e["source"] == "dm"]
+    assert [(e["kind"], e["actors"]) for e in ordered] == [("vassal", list(bound))]
+    assert ordered[0]["pinned"]
+    just_after = client.get(f"/api/projects/aldoria/state?time={ordered[0]['time']}").json()
+    assert {"vassal": bound[1], "suzerain": bound[0]}.items() <= just_after["vassals"][0].items()
+    nonsense = {"order": "release_vassal", "time": 100.0, "actors": [bound[1], bound[0]]}
+    assert client.post(url, json=nonsense).status_code == 400  # (the wrong way round)
+
+
 def test_the_dms_hand_orders_a_disaster_and_a_war(client: TestClient) -> None:
     body = simulated(client)
     alive = [
@@ -738,7 +766,7 @@ def _claimed(state: dict[str, Any]) -> int:
 def test_the_ui_is_served_from_the_same_origin(client: TestClient) -> None:
     page = client.get("/")
     assert page.status_code == 200
-    assert "<title>mapSimulation</title>" in page.text
+    assert "<title>Cartulary</title>" in page.text
     for asset, kind in (("main.js", "javascript"), ("lib.js", "javascript"), ("style.css", "css")):
         response = client.get(f"/{asset}")
         assert response.status_code == 200
@@ -1131,7 +1159,7 @@ def test_compare_shows_the_current_history_beside_a_re_rolled_one_and_saves_noth
     for side in ("current", "alternate"):
         stats = body[side]
         assert stats["events"] > 0
-        assert set(stats["counts"]) >= {"wars", "alliances", "peoples lost"}
+        assert set(stats["counts"]) >= {"wars", "alliances", "peoples lost", "vassalages"}
         assert stats["alive"] == sum(1 for p in stats["peoples"] if p["alive"])
         assert all(0.0 <= p["share"] <= 1.0 for p in stats["peoples"])
     assert [p["id"] for p in body["current"]["peoples"]][:8] == [
@@ -1262,7 +1290,7 @@ def test_details_carry_an_epithet_and_tales_and_the_export_repeats_them(client: 
 
 
 def test_markdown_to_html_escapes_everything_a_name_can_carry() -> None:
-    from mapsimulation.history import markdown_to_html
+    from cartulary.history import markdown_to_html
 
     page = markdown_to_html(
         '# <script>alert(1)</script> & "Co"\n\n'
@@ -1440,7 +1468,7 @@ def _river_picture() -> bytes:
 
     from PIL import Image
 
-    from mapsimulation.mapgrid import DEFAULT_PALETTE, Terrain
+    from cartulary.mapgrid import DEFAULT_PALETTE, Terrain
 
     img = Image.new("RGB", (160, 120), DEFAULT_PALETTE[Terrain.PLAINS])
     for y in range(120):

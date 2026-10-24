@@ -2,9 +2,9 @@ import math
 
 import pytest
 
-from mapsimulation.model import EventKind, SimParams
-from mapsimulation.model import EventKind as K
-from mapsimulation.sim.state import InvalidEventError, WorldState, pair_key
+from cartulary.model import Event, EventKind, SimParams
+from cartulary.model import EventKind as K
+from cartulary.sim.state import InvalidEventError, WorldState, pair_key
 from sim_helpers import make_ctx, make_event, make_event_with, make_people, replay
 
 A, B = make_people("a"), make_people("b")
@@ -374,3 +374,86 @@ def test_the_ruler_survives_a_copy_without_sharing_it() -> None:
     clone.apply(crown(time=2.0, id="f2", name="Edda"))  # type: ignore[arg-type]
     assert state.rulers["a"].name == "Doric"
     assert clone.rulers["a"].name == "Edda"
+
+
+# ---- regional cultures ------------------------------------------------------------------
+
+
+def with_base_culture() -> WorldState:
+    state = founded()
+    state.apply(
+        make_event(
+            K.CULTURE,
+            ("a",),
+            time=1.0,
+            culture={"id": "base", "name": "Base"},
+            reason="founding",
+        )
+    )
+    return state
+
+
+def regional(regions: list[int]) -> Event:
+    return make_event(
+        K.CULTURE,
+        ("a",),
+        time=2.0,
+        region=regions[0] if regions else 0,
+        culture={"id": "rc", "name": "Highlanders", "parent": "base"},
+        reason="drift",
+        regions=regions,
+    )
+
+
+def test_a_regional_culture_leaves_the_peoples_own_culture_alone() -> None:
+    state = with_base_culture()
+    state.apply(regional([0]))
+    assert state.culture_of["a"] == "base"
+    assert state.regional_culture_of(0) == "rc"
+    assert state.regional_culture_of(1) is None
+
+
+def test_a_regional_culture_never_reaches_kinship() -> None:
+    state = with_base_culture()
+    state.apply(make_event(K.CULTURE, ("b",), time=1.5, culture={"id": "base"}, reason="birth"))
+    before = state.kinship("a", "b")
+    state.apply(regional([0]))
+    assert state.kinship("a", "b") == before == 1.0
+
+
+def test_a_regional_culture_stands_only_while_the_people_holds_the_region() -> None:
+    state = with_base_culture()
+    state.apply(regional([0]))
+    state.owner[0] = "b"  # (as a conquest would leave it)
+    assert state.regional_culture_of(0) is None
+
+
+@pytest.mark.parametrize("regions", [[1], [0, 0], [9999], []])
+def test_a_regional_culture_needs_regions_the_people_holds(regions: list[int]) -> None:
+    state = with_base_culture()
+    with pytest.raises(InvalidEventError, match="regions the people holds"):
+        state.apply(regional(regions))
+
+
+def test_a_regional_culture_can_only_be_a_drift() -> None:
+    state = with_base_culture()
+    event = make_event(
+        K.CULTURE,
+        ("a",),
+        time=2.0,
+        region=0,
+        culture={"id": "rc", "name": "X"},
+        reason="founding",
+        regions=[0],
+    )
+    with pytest.raises(InvalidEventError, match="only be a drift"):
+        state.apply(event)
+
+
+def test_a_regional_culture_is_in_the_snapshot_and_survives_a_copy() -> None:
+    state = with_base_culture()
+    before = state.snapshot()
+    state.apply(regional([0]))
+    assert state.snapshot() != before
+    assert state.copy().regional_culture_of(0) == "rc"
+    assert state.copy().snapshot() == state.snapshot()

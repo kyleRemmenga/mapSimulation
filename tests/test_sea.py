@@ -5,9 +5,9 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from mapsimulation.mapgrid import Terrain, TerrainGrid
-from mapsimulation.regions import RegionMap, build_regions
-from mapsimulation.sea import compute_sea_links
+from cartulary.mapgrid import Terrain, TerrainGrid
+from cartulary.regions import RegionMap, build_regions
+from cartulary.sea import compute_sea_links
 
 PLAINS = int(Terrain.PLAINS)
 
@@ -301,7 +301,7 @@ def test_two_landmasses_are_linked_exactly_when_a_boat_can_cross_in_range(
 
 
 def test_gaps_give_each_links_boat_distance_and_agree_with_the_links() -> None:
-    from mapsimulation.sea import compute_sea_gaps, links_from_gaps
+    from cartulary.sea import compute_sea_gaps, links_from_gaps
 
     for gap in (1, 3, 6):
         regions = two_islands(gap)
@@ -326,7 +326,7 @@ def three_islands(first: int, second: int) -> RegionMap:
 
 
 def test_a_bridge_joins_islands_the_range_leaves_apart() -> None:
-    from mapsimulation.sea import compute_sea_gaps
+    from cartulary.sea import compute_sea_gaps
 
     regions = two_islands(30)
     assert compute_sea_gaps(regions, 10) == {}
@@ -335,7 +335,7 @@ def test_a_bridge_joins_islands_the_range_leaves_apart() -> None:
 
 
 def test_a_bridge_adds_only_the_crossings_that_join_separate_groups() -> None:
-    from mapsimulation.sea import compute_sea_gaps
+    from cartulary.sea import compute_sea_gaps
 
     regions = three_islands(4, 30)
     near = compute_sea_gaps(regions, 10)
@@ -349,7 +349,7 @@ def test_a_bridge_adds_only_the_crossings_that_join_separate_groups() -> None:
 @given(first=st.integers(1, 12), second=st.integers(1, 40), bridge=st.floats(0, 60))
 @settings(deadline=None, max_examples=40)
 def test_bridges_never_change_links_within_range(first: int, second: int, bridge: float) -> None:
-    from mapsimulation.sea import compute_sea_gaps
+    from cartulary.sea import compute_sea_gaps
 
     regions = three_islands(first, second)
     base = compute_sea_gaps(regions, 10)
@@ -359,6 +359,6 @@ def test_bridges_never_change_links_within_range(first: int, second: int, bridge
 
 
 def test_no_bridge_when_sea_travel_is_off() -> None:
-    from mapsimulation.sea import compute_sea_gaps
+    from cartulary.sea import compute_sea_gaps
 
     assert compute_sea_gaps(two_islands(3), 0, 50) == {}

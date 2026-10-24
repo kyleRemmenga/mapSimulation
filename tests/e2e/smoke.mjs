@@ -748,6 +748,170 @@ assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and 
 }
 
 await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
+
+// ---- planets: one world shown as a flat projection and as a globe ------------------------------
+{
+  await page.goto(`${base}/planet.html`);
+  await page.waitForSelector("#empty:not([hidden])");
+  await page.click("#new-planet");
+  // the dialog previews the planet while its settings are chosen, as a globe and a projection
+  await page.waitForFunction(() => document.querySelector("#preview-info").textContent.includes("cells"), null, { timeout: 30000 });
+  const previewPicture = () => page.evaluate(() => document.querySelector("#preview-flat").toDataURL());
+  const firstPreview = await previewPicture();
+  await page.selectOption('#new-form select[name="template"]', "islands");
+  await page.waitForFunction((was) => document.querySelector("#preview-flat").toDataURL() !== was, firstPreview, { timeout: 30000 });
+  const globePreview = await page.evaluate(() => document.querySelector("#preview-globe").toDataURL());
+  const pbox = await page.locator("#preview-globe").boundingBox();
+  await page.mouse.move(pbox.x + pbox.width / 2, pbox.y + pbox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pbox.x + pbox.width / 2 + 60, pbox.y + pbox.height / 2, { steps: 4 });
+  await page.mouse.up();
+  assert.notEqual(await page.evaluate(() => document.querySelector("#preview-globe").toDataURL()), globePreview, "the preview globe turns");
+  const beforeReroll = await previewPicture();
+  await page.click("#reroll-seed");
+  await page.waitForFunction((was) => document.querySelector("#preview-flat").toDataURL() !== was, beforeReroll, { timeout: 30000 });
+  await page.selectOption('#new-form select[name="template"]', "continent");
+  await page.fill('#new-form input[name="name"]', "Smoke");
+  await page.fill('#new-form input[name="frequency"]', "12");
+  await page.fill('#new-form input[name="peoples"]', "4");
+  await page.fill('#new-form input[name="years"]', "400");
+  await page.click('#new-form button[type="submit"]');
+  await page.waitForSelector("#planet-workspace:not([hidden])", { timeout: 60000 });
+  await page.waitForFunction(() => document.querySelector("#status").textContent.includes("regions"), null, { timeout: 60000 });
+  await assertNoStrayText(page, "#peoples");
+  await assertNoStrayText(page, "#region");
+  await assertNoStrayText(page, "#log");
+  const painted = (selector) => page.evaluate((sel) => {
+    const c = document.querySelector(sel);
+    const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    const seen = new Set();
+    for (let i = 0; i < data.length; i += 4 * 97) seen.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+    return seen.size;
+  }, selector);
+  assert.ok((await painted("#flat")) > 5, "the flat projection is painted");
+  assert.ok((await painted("#globe")) > 5, "the globe is painted");
+
+  // a click on either view selects a region and shows it in the panel
+  const flat = await page.locator("#flat").boundingBox();
+  for (const fraction of [0.2, 0.3, 0.4, 0.5, 0.6]) {
+    await page.mouse.click(flat.x + flat.width * fraction, flat.y + flat.height * 0.45);
+    // (the panel fills a moment after the click; a slow runner must not count it as a miss)
+    if (await page.locator("#region strong").first().waitFor({ timeout: 1500 }).then(() => true, () => false)) break;
+  }
+  assert.ok(await page.locator("#region strong").count(), "clicking the projection selects a region");
+  assert.equal(await page.isDisabled("#centre"), false);
+  await assertNoStrayText(page, "#region");
+
+  // reading views: colour by culture (the map recolours and a key appears), relations, ages, export, log filters
+  const flatPicture = () => page.evaluate(() => document.querySelector("#flat").toDataURL());
+  const byPeople = await flatPicture();
+  await page.selectOption("#color-by", "culture");
+  await page.waitForFunction(() => document.querySelectorAll("#legend span").length > 0);
+  assert.notEqual(await flatPicture(), byPeople, "colouring by culture changes the map");
+  await page.selectOption("#color-by", "people");
+  await page.waitForFunction(() => document.querySelectorAll("#legend span").length === 0);
+  if (!(await page.evaluate(() => document.querySelector('[data-fold="relations"]').open))) await page.click('[data-fold="relations"] > summary');
+  await page.waitForFunction(() => document.querySelectorAll("#relations .relation-row").length > 0, null, { timeout: 15000 });
+  await assertNoStrayText(page, "#relations");
+  if (!(await page.evaluate(() => document.querySelector('[data-fold="ages"]').open))) await page.click('[data-fold="ages"] > summary');
+  await assertNoStrayText(page, "#ages");
+  const exported = await page.evaluate(async () => {
+    const md = await fetch(document.querySelector("#export-link").href);
+    const html = await fetch(document.querySelector("#print-link").href);
+    return [md.status, (await md.text()).startsWith("# Smoke"), html.status];
+  });
+  assert.deepEqual(exported, [200, true, 200], "the chronicle exports as Markdown and as a print page");
+  const everything = await page.locator("#log .event-row").count();
+  await page.selectOption("#log-kind", "disasters");
+  assert.ok((await page.locator("#log .event-row").count()) < everything, "the kind filter narrows the log");
+  await page.selectOption("#log-kind", "");
+
+  // a people's story opens from its name, and a region has its own story
+  await page.locator("#peoples .people-row button.link").first().click();
+  await page.waitForSelector("#details-dialog[open]");
+  await page.waitForFunction(() => document.querySelector("#details-body").innerText.includes("Relationships now"), null, { timeout: 15000 });
+  await assertNoStrayText(page, "#details-body");
+  await page.click('#details-body [data-fold="pd-rulers"] > summary');
+  assert.ok(await page.locator("#details-body", { hasText: "Rulers" }).count());
+  await page.click("#close-details");
+  await page.waitForSelector("#details-dialog", { state: "hidden" });
+  await page.waitForFunction(() => document.querySelector("#region").innerText.includes("Recent here") || document.querySelector("#region").innerText.includes("Held by"), null, { timeout: 15000 });
+  await assertNoStrayText(page, "#region");
+
+  // the setup dialog: add a people (made up and random), change a rule, and run the history again
+  const rows = () => page.locator("#peoples .people-row").count();
+  await page.click("#setup-planet");
+  await page.waitForSelector("#setup-dialog[open]");
+  await assertNoStrayText(page, "#setup-dialog");
+  await page.click('#setup-dialog button:has-text("Add a people")');
+  await page.fill('#setup-dialog [data-tab="peoples"] input[maxlength="60"]', "Redwater Clans");
+  await page.click('#setup-dialog [data-tab="peoples"] button.primary');
+  await page.click("#add-random");
+  await page.waitForFunction(() => document.querySelectorAll("#setup-dialog .people-edit-row").length >= 6, null, { timeout: 15000 });
+  await page.click('#setup-dialog [role="tab"]:has-text("Rules")');
+  await page.locator("#setup-dialog .rules-grid label", { hasText: "War chance" }).locator("input").fill("0.3");
+  await page.click("#setup-dialog .apply-setup");
+  await page.waitForSelector("#setup-dialog", { state: "hidden", timeout: 60000 });
+  await page.waitForFunction(() => document.querySelector("#peoples").innerText.includes("Redwater Clans"), null, { timeout: 30000 });
+  assert.ok(await page.locator("#peoples", { hasText: "Redwater Clans" }).count(), "the added people is in the history");
+  const saved = await page.evaluate(async () => (await (await fetch("/api/planets/smoke")).json()).config.peoples.length);
+  assert.equal(saved, 6, "the planet now starts with the four generated peoples plus the two added");
+  assert.ok((await rows()) >= 6);
+  await assertNoStrayText(page, "#peoples");
+
+  // the DM's hand and the event editor: order a disaster, see it pinned as ours, reword it, delete it
+  for (const fraction of [0.2, 0.3, 0.4, 0.5, 0.6]) {
+    await page.mouse.click(flat.x + flat.width * fraction, flat.y + flat.height * 0.45);
+    // (the panel fills a moment after the click; a slow runner must not count it as a miss)
+    if (await page.locator("#region strong").first().waitFor({ timeout: 1500 }).then(() => true, () => false)) break;
+  }
+  if (!(await page.evaluate(() => document.querySelector('[data-fold="hand"]').open))) await page.click('[data-fold="hand"] > summary');
+  await page.fill('#hand input[name="time"]', "100");
+  page.once("dialog", (d) => d.accept());
+  await page.click('#hand button[type="submit"]');
+  await page.check("#log-pinned"); // (the recent log is only the last events; the DM's facts have a filter)
+  await page.waitForFunction(() => document.querySelector("#log").innerText.includes("yours"), null, { timeout: 30000 });
+  await assertNoStrayText(page, "#log");
+  assert.ok(await page.locator("#region strong").count(), "the selected region survives the planet reloading");
+  const mine = page.locator("#log .event-row", { hasText: "yours" }).first();
+  await mine.locator("button.edit").click();
+  await page.waitForSelector("#edit-dialog[open]");
+  await page.fill('#edit-dialog textarea[name="text"]', "The Great Flood of the smoke test.");
+  await page.click('#edit-dialog button[value="save"]');
+  await page.waitForFunction(() => document.querySelector("#log").innerText.includes("The Great Flood of the smoke test."), null, { timeout: 30000 });
+  await page.locator("#log .event-row", { hasText: "The Great Flood of the smoke test." }).first().locator("button.edit").click();
+  await page.waitForSelector("#edit-dialog[open]");
+  page.once("dialog", (d) => d.accept());
+  await page.click('#edit-dialog button.danger');
+  await page.waitForFunction(() => !document.querySelector("#log").innerText.includes("The Great Flood of the smoke test."), null, { timeout: 30000 });
+  await page.uncheck("#log-pinned");
+
+  // dragging the globe turns it (the picture changes) and a click on it selects too
+  const before = await page.evaluate(() => document.querySelector("#globe").toDataURL());
+  const globe = await page.locator("#globe").boundingBox();
+  await page.mouse.move(globe.x + globe.width / 2, globe.y + globe.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(globe.x + globe.width / 2 + 90, globe.y + globe.height / 2 - 20, { steps: 5 });
+  await page.mouse.up();
+  assert.notEqual(await page.evaluate(() => document.querySelector("#globe").toDataURL()), before, "dragging turns the globe");
+
+  // the timeline drives both views and the log, and playback advances it
+  await page.fill("#time", "0");
+  await page.dispatchEvent("#time", "input");
+  await page.waitForFunction(() => document.querySelector("#year").textContent === "Year 0");
+  await page.click("#play");
+  await page.waitForFunction(() => Number(document.querySelector("#time").value) > 40, null, { timeout: 15000 });
+  await page.click("#play");
+  assert.equal(await page.getAttribute("#play", "aria-pressed"), "false");
+  await page.click("#spin");
+  assert.equal(await page.getAttribute("#spin", "aria-pressed"), "true");
+  await page.click("#spin");
+  await page.screenshot({ path: `${dir}/planet.png`, fullPage: true });
+  await page.once("dialog", (d) => d.accept());
+  await page.click("#delete-planet");
+  await page.waitForSelector("#empty:not([hidden])");
+}
+
 await browser.close();
 assert.deepEqual(problems, [], problems.join("\n"));
 console.log("UI smoke test passed");

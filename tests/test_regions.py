@@ -6,9 +6,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from numpy.typing import NDArray
 
-import mapsimulation.regions as regions_module
-from mapsimulation.mapgrid import Terrain, TerrainGrid
-from mapsimulation.regions import MAX_REGIONS, RegionMap, build_regions, grow_regions
+import cartulary.regions as regions_module
+from cartulary.mapgrid import Terrain, TerrainGrid
+from cartulary.regions import MAX_REGIONS, RegionMap, build_regions, grow_regions
 
 W, P, F, M = Terrain.WATER, Terrain.PLAINS, Terrain.FOREST, Terrain.MOUNTAIN
 
@@ -285,7 +285,7 @@ CLASSIC_FINGERPRINTS = {
 
 @pytest.mark.parametrize(("template", "seed"), sorted(CLASSIC_FINGERPRINTS))
 def test_classic_layout_is_pinned(template: str, seed: int) -> None:
-    from mapsimulation.mapgen import Template, generate_terrain
+    from cartulary.mapgen import Template, generate_terrain
 
     grid = generate_terrain(Template(template), 80, 56, seed)
     rm = build_regions(grid, seed=seed, target_cells_per_region=40)
@@ -374,7 +374,7 @@ def test_river_crossing_makes_neighbours_with_a_river_barrier() -> None:
 
 @pytest.mark.parametrize("template", ["continent", "islands", "mountainous", "river_valley"])
 def test_natural_layout_keeps_region_sizes_balanced(template: str) -> None:
-    from mapsimulation.mapgen import Template, generate_terrain
+    from cartulary.mapgen import Template, generate_terrain
 
     grid = generate_terrain(Template(template), 128, 128, 2)
     rm = build_regions(grid, seed=2, target_cells_per_region=60, layout=2)
@@ -457,13 +457,13 @@ def test_a_sea_along_the_map_edge_is_not_a_river() -> None:
 def test_switching_between_layouts_2_and_3_needs_consent_once_history_exists() -> None:
     from dataclasses import replace
 
-    from mapsimulation.project import ProjectError
+    from cartulary.project import ProjectError
     from test_layout import simulated
 
     p = simulated()
     p = p.modified(config=replace(p.config, layout_version=2), discard_history=True)
     p = p.modified(config=replace(p.config, layout_version=2))
-    from mapsimulation.sim.run import fill_peoples, simulate_project
+    from cartulary.sim.run import fill_peoples, simulate_project
 
     p = simulate_project(fill_peoples(p, 3))
     assert p.has_region_references()
@@ -477,7 +477,7 @@ def test_a_river_kept_from_a_picture_is_a_river_to_layout_3() -> None:
 
     from PIL import Image
 
-    from mapsimulation.mapgrid import DEFAULT_PALETTE, grid_from_image_bytes
+    from cartulary.mapgrid import DEFAULT_PALETTE, grid_from_image_bytes
 
     img = Image.new("RGB", (200, 160), DEFAULT_PALETTE[Terrain.PLAINS])
     for y in range(110):  # (it stops short of the edge, so the land is one landmass either side)

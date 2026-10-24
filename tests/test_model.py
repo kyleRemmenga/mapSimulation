@@ -5,8 +5,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import (
+from cartulary.mapgrid import Terrain
+from cartulary.model import (
     TRAIT_FIELDS,
     Event,
     EventKind,
@@ -189,7 +189,7 @@ def test_time_and_target_upper_bounds() -> None:
 def test_a_born_people_is_stored_without_favour_unless_it_has_some() -> None:
     from dataclasses import replace
 
-    from mapsimulation.model import People, people_payload
+    from cartulary.model import People, people_payload
 
     plain = People(id="x", name="X", origin="split")
     stored = people_payload(plain)
@@ -201,7 +201,7 @@ def test_a_born_people_is_stored_without_favour_unless_it_has_some() -> None:
 
 
 def test_scaled_sea_follows_the_map_size() -> None:
-    from mapsimulation.model import SimParams, scaled_sea
+    from cartulary.model import SimParams, scaled_sea
 
     assert scaled_sea(SimParams(), 256).sea_range == 26.0
     assert scaled_sea(SimParams(), 1000).sea_bridge == 400.0

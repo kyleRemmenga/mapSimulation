@@ -6,12 +6,12 @@ from dataclasses import replace
 import pytest
 from pydantic import JsonValue
 
-from mapsimulation import lore
-from mapsimulation.edit import insert_event
-from mapsimulation.model import Event, EventKind, SimParams
-from mapsimulation.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState
+from cartulary import lore
+from cartulary.edit import insert_event
+from cartulary.model import Event, EventKind, SimParams
+from cartulary.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import InvalidEventError, SimContext, WorldState
 from sim_helpers import make_ctx, make_event, make_event_with, make_people
 from test_edit import assert_consistent, busy, dm_event, living_at
 from test_sim_hardening import decisions_digest, digest
@@ -329,7 +329,7 @@ def test_a_child_takes_its_parents_culture_or_drifts_from_exactly_that_one() -> 
         }
         current: dict[str, str] = {}
         for e in events:
-            if e.kind != K.CULTURE:
+            if e.kind != K.CULTURE or e.region is not None:  # (a province's drift is not theirs)
                 continue
             pid, reason, found = e.actors[0], e.payload["reason"], body(e)
             if pid in parent_of and reason in ("birth", "drift"):
@@ -390,6 +390,7 @@ def test_rebels_drift_into_new_cultures_more_often_than_secessionists() -> None:
         for e in events:
             if (
                 e.kind == K.CULTURE
+                and e.region is None
                 and by_child.get(e.actors[0]) in total
                 and e.payload["reason"] in ("drift", "birth")
             ):

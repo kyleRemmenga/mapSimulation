@@ -5,11 +5,11 @@ import statistics
 
 import pytest
 
-from mapsimulation.model import TRAIT_FIELDS, Event, SimParams
-from mapsimulation.model import EventKind as K
-from mapsimulation.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import SimContext, pair_key
+from cartulary.model import TRAIT_FIELDS, Event, SimParams
+from cartulary.model import EventKind as K
+from cartulary.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import SimContext, pair_key
 from sim_helpers import make_ctx, make_event, make_people
 
 TRIALS = 300

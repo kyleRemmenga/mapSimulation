@@ -5,10 +5,10 @@ from dataclasses import replace
 
 import numpy as np
 
-from mapsimulation.mapgrid import Terrain, TerrainGrid
-from mapsimulation.model import Event, EventKind, People, SimParams
-from mapsimulation.regions import build_regions
-from mapsimulation.sim.state import SimContext, WorldState
+from cartulary.mapgrid import Terrain, TerrainGrid
+from cartulary.model import Event, EventKind, People, SimParams
+from cartulary.regions import build_regions
+from cartulary.sim.state import SimContext, WorldState
 
 _ids = itertools.count(1)
 

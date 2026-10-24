@@ -8,6 +8,7 @@ import {
   TRAIT_KEYS,
   applyStamp,
   borderMasks,
+  vassalEdges,
   borderWord,
   correctionCount,
   hexOf,
@@ -56,7 +57,7 @@ import {
   simplifyPoints,
   slugify,
   undoStamp,
-} from "../../src/mapsimulation/web/lib.js";
+} from "../../src/cartulary/web/lib.js";
 
 test("decodeRle expands runs and checks the total", () => {
   assert.deepEqual([...decodeRle([[-1, 2], [3, 3], [0, 1]], 6)], [-1, -1, 3, 3, 3, 0]);
@@ -85,6 +86,21 @@ test("colour helpers", () => {
   assert.deepEqual(hexToRgb("#ff8000"), [255, 128, 0]);
   assert.deepEqual(mix([0, 0, 0], [100, 200, 50], 0.5), [50, 100, 25]);
   assert.deepEqual(mix([10, 20, 30], [90, 80, 70], 0), [10, 20, 30]);
+});
+
+test("vassalEdges marks only borders between a suzerain's land and its vassal's", () => {
+  // regions 0 | 1 | 2 | 3 in a row of four cells; 0 and 1 are tied, 2 is unrelated, 3 is unowned
+  const labels = [0, 1, 2, 3];
+  const owners = ["a", "b", "c", null];
+  const { right, below } = vassalEdges(labels, owners, [{ suzerain: "a", vassal: "b" }], 4, 1);
+  assert.deepEqual([...right], [1, 0, 0, 0]);
+  assert.deepEqual([...below], [0, 0, 0, 0]);
+  const reversed = vassalEdges(labels, owners, [{ suzerain: "b", vassal: "a" }], 4, 1);
+  assert.deepEqual([...reversed.right], [1, 0, 0, 0]); // (either way round)
+  assert.deepEqual([...vassalEdges(labels, owners, [], 4, 1).right], [0, 0, 0, 0]);
+  const stacked = vassalEdges([0, 1], ["a", "b"], [{ suzerain: "a", vassal: "b" }], 1, 2);
+  assert.deepEqual([...stacked.below], [1, 0]); // (and downward)
+  assert.deepEqual([...vassalEdges([-1, 1], ["a", "b"], [{ suzerain: "a", vassal: "b" }], 2, 1).right], [0, 0]);
 });
 
 test("borderMasks marks where neighbouring labels differ", () => {
@@ -272,6 +288,14 @@ test("describeRelation tags how close two peoples' cultures are", () => {
   assert.equal(describeRelation({ ...base, kinship: 0.5 }, String).kin, "Related cultures");
   assert.equal(describeRelation({ ...base, kinship: 0 }, String).kin, null);
   assert.equal(describeRelation(base, String).kin, null);
+});
+
+test("describeCulture mentions a regional culture inside the realm", () => {
+  const { lines } = describeCulture(
+    { name: "Aldori", customs: [], lineage: [], regional: [{ id: "r", name: "Noraldori", regions: [3, 4] }] },
+    String,
+  );
+  assert.deepEqual(lines, ["Regional culture: the Noraldori in 2 cut-off provinces"]);
 });
 
 test("describeCulture lists lineage, customs and who shares or is akin to it", () => {
