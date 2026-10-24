@@ -190,11 +190,69 @@ def test_unknown_and_duplicate_planets_and_the_span_limit(client: TestClient) ->
     assert client.get("/api/planets/Not_A_Slug").status_code == 422
 
 
-def test_planets_and_flat_projects_keep_to_themselves(client: TestClient) -> None:
+def test_the_planets_folder_appears_only_once_a_planet_is_saved(
+    client: TestClient, tmp_path: Path
+) -> None:
+    worlds = tmp_path / "worlds"
+    assert client.get("/api/planets").json() == {"planets": []}
+    assert not (worlds / ".planets").exists()
     make(client)
-    assert client.get("/api/projects").json() == [] or client.get("/api/projects").json() == {
-        "projects": []
-    }
+    assert (worlds / ".planets" / "gaia" / PLANET_FILE).is_file()
+
+
+def test_a_preview_shows_the_terrain_without_making_a_planet(
+    client: TestClient, tmp_path: Path
+) -> None:
+    settings = {"template": "islands", "seed": 5, "frequency": 10, "target_cells_per_region": 12}
+    first = client.post("/api/planets/preview", json=settings)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    total = body["width"] * body["height"]
+    assert decode(body["terrain_rle"], total).max() < len(body["legend"])
+    assert decode(body["region_rle"], total).max() < body["region_count"]
+    assert body["cells"] == 10 * 10**2 + 2
+    assert 0 < body["land_cells"] < body["cells"]
+    assert body["landmasses"] >= 2  # (an islands world)
+    assert client.post("/api/planets/preview", json=settings).json() == body  # repeatable
+    other = client.post("/api/planets/preview", json={**settings, "seed": 6}).json()
+    assert other["terrain_rle"] != body["terrain_rle"]
+    assert not (tmp_path / "worlds" / ".planets").exists()  # nothing was saved
+    assert client.get("/api/planets").json() == {"planets": []}
+
+
+def test_a_preview_matches_the_planet_made_from_the_same_settings(client: TestClient) -> None:
+    settings = {"template": "continent", "seed": 3, "frequency": 10, "target_cells_per_region": 12}
+    preview = client.post("/api/planets/preview", json=settings).json()
+    made = make(client, **settings)
+    assert (preview["cells"], preview["land_cells"], preview["region_count"]) == (
+        made["cells"],
+        made["land_cells"],
+        made["region_count"],
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"frequency": 3},
+        {"frequency": 99},
+        {"seed": -1},
+        {"template": "lava"},
+        {"target_cells_per_region": 1},
+    ],
+)
+def test_a_bad_preview_is_refused(client: TestClient, bad: dict[str, Any]) -> None:
+    assert client.post("/api/planets/preview", json=bad).status_code in (400, 422)
+
+
+def test_planets_and_flat_projects_keep_to_themselves(client: TestClient) -> None:
+    before = client.get("/api/projects").json()
+    make(client)
+    assert client.get("/api/projects").json() == before
+    for slug in (".planets", "planets", "a/../b"):
+        refused = client.post("/api/projects", data={"slug": slug, "name": "X"})
+        assert refused.status_code in (400, 404, 422)
+        assert client.get(f"/api/planets/{slug}").status_code in (404, 422)
     page = client.get("/planet.html")
     assert page.status_code == 200
     assert "<title>Cartulary: planets</title>" in page.text

@@ -37,7 +37,17 @@
 .event-row .when { color: var(--muted); font-size: .8rem; min-width: 4.5rem; font-variant-numeric: tabular-nums; }
 .event-row .what { flex: 1; }
 .event-row.kind-war_declared .what, .event-row.kind-war_ended .what { color: var(--danger); }
-#new-dialog form { display: grid; gap: .6rem; min-width: min(24rem, 90vw); }
+#new-dialog { width: min(48rem, calc(100vw - 2rem)); }
+#new-dialog form { display: grid; gap: .6rem; }
+.new-planet-body { display: grid; gap: 1rem; grid-template-columns: minmax(12rem, 1fr) minmax(0, 1.4fr); align-items: start; }
+.new-fields { display: grid; gap: .6rem; }
+.new-preview { display: grid; gap: .5rem; justify-items: center; }
+.new-preview canvas { max-width: 100%; height: auto; border-radius: .4rem; background: #0e121c; }
+#preview-globe { cursor: grab; touch-action: none; width: min(15rem, 100%); }
+#preview-flat { width: 100%; }
+.seed-row { display: flex; gap: .4rem; }
+.seed-row input { flex: 1; min-width: 0; }
+@media (max-width: 700px) { .new-planet-body { grid-template-columns: minmax(0, 1fr); } }
 #new-dialog label { display: grid; gap: .2rem; }
 #new-dialog menu { display: flex; gap: .5rem; justify-content: flex-end; padding: 0; margin: .25rem 0 0; }
 @media (max-width: 900px) {

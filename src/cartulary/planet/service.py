@@ -99,16 +99,39 @@ def _geometry(
     )
 
 
-@lru_cache(maxsize=4)
-def _raster(template: Template, seed: int, frequency: int, target: int) -> NDArray[np.int32]:
+@lru_cache(maxsize=6)
+def _raster(
+    template: Template, seed: int, frequency: int, target: int, width: int, height: int
+) -> NDArray[np.int32]:
     sphere = _geometry(template, seed, frequency, target)[0]
-    return cell_raster(sphere, RASTER_WIDTH, RASTER_HEIGHT)
+    return cell_raster(sphere, width, height)
 
 
 def raster_of(planet: Planet) -> NDArray[np.int32]:
     """The cell under each pixel of the planet's equirectangular raster (cached per geometry)."""
     c = planet.config
-    return _raster(c.template, c.seed, c.frequency, c.target_cells_per_region)
+    return _raster(
+        c.template, c.seed, c.frequency, c.target_cells_per_region, RASTER_WIDTH, RASTER_HEIGHT
+    )
+
+
+def preview_world(
+    config: PlanetConfig, width: int, height: int
+) -> tuple[NDArray[np.uint8], PlanetMap, NDArray[np.int32]]:
+    """A planet's terrain, regions and a ``width`` x ``height`` raster, with no history: what the
+    new-planet dialog shows while the settings are still being chosen."""
+    _, cells, pm = _geometry(
+        config.template, config.seed, config.frequency, config.target_cells_per_region
+    )
+    raster = _raster(
+        config.template,
+        config.seed,
+        config.frequency,
+        config.target_cells_per_region,
+        width,
+        height,
+    )
+    return cells, pm, raster
 
 
 def _starting_peoples(config: PlanetConfig) -> tuple[People, ...]:

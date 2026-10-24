@@ -519,9 +519,83 @@ async function createPlanet(form) {
   toast(`${name} is ready.`);
 }
 
+// ---- the new-planet preview ---------------------------------------------------------------------
+
+const P = { token: 0, timer: null, world: null, lon0: 20, lat0: 20, drag: null, flat: null };
+
+function previewSettings() {
+  const form = $("#new-form");
+  return {
+    template: form.elements.template.value,
+    seed: Number(form.elements.seed.value),
+    frequency: Number(form.elements.frequency.value),
+  };
+}
+
+function paintPreviewGlobe() {
+  if (!P.flat) return;
+  const canvas = $("#preview-globe");
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(canvas.width, canvas.height);
+  paintGlobe(P.flat, P.world.width, P.world.height, canvas.width, P.lon0, P.lat0, new Uint32Array(image.data.buffer), pack([14, 18, 28]));
+  ctx.putImageData(image, 0, 0);
+}
+
+async function refreshPreview() {
+  const settings = previewSettings();
+  const valid = Number.isInteger(settings.seed) && settings.seed >= 0 && Number.isInteger(settings.frequency)
+    && settings.frequency >= 4 && settings.frequency <= 48;
+  if (!valid) return; // (still typing: wait for a usable number)
+  const mine = ++P.token;
+  $("#preview-info").textContent = "Making a preview…";
+  const world = await guard(() => api("/planets/preview", { method: "POST", json: settings }));
+  if (!world || mine !== P.token || !$("#new-dialog").open) return;
+  const total = world.width * world.height;
+  const regions = decodeRle(world.region_rle, total);
+  const terrain = Uint8Array.from(decodeRle(world.terrain_rle, total));
+  const colors = world.legend.map((name) => hexToRgb(TERRAIN_COLORS[name]));
+  P.world = world;
+  P.flat = paintFlat(world.width, world.height, regions, terrain, colors, {}, { borders: true });
+  const flat = $("#preview-flat");
+  const ctx = flat.getContext("2d");
+  const image = ctx.createImageData(world.width, world.height);
+  new Uint32Array(image.data.buffer).set(P.flat);
+  ctx.putImageData(image, 0, 0);
+  paintPreviewGlobe();
+  const land = Math.round((world.land_cells / world.cells) * 100);
+  $("#preview-info").textContent = `${world.cells.toLocaleString()} cells · ${land}% land · ${world.landmasses} landmasses · ${world.region_count} regions`;
+}
+
+const previewSoon = () => { clearTimeout(P.timer); P.timer = setTimeout(refreshPreview, 250); };
+
+function setupPreview() {
+  const form = $("#new-form");
+  for (const name of ["template", "seed", "frequency"]) {
+    form.elements[name].addEventListener("input", previewSoon);
+    form.elements[name].addEventListener("change", previewSoon);
+  }
+  $("#reroll-seed").addEventListener("click", () => {
+    form.elements.seed.value = String(Math.floor(Math.random() * 100000));
+    refreshPreview();
+  });
+  const globe = $("#preview-globe");
+  globe.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    globe.setPointerCapture(event.pointerId);
+    P.drag = { x: event.clientX, y: event.clientY, lon0: P.lon0, lat0: P.lat0 };
+  });
+  globe.addEventListener("pointermove", (event) => {
+    if (!P.drag) return;
+    const scale = globe.width / globe.getBoundingClientRect().width;
+    [P.lon0, P.lat0] = dragView(P.drag.lon0, P.drag.lat0, (event.clientX - P.drag.x) * scale, (event.clientY - P.drag.y) * scale, globe.width);
+    paintPreviewGlobe();
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) globe.addEventListener(type, () => { P.drag = null; });
+}
+
 function setupControls() {
   $("#planet-select").addEventListener("change", (e) => guard(() => loadPlanet(e.target.value)));
-  $("#new-planet").addEventListener("click", () => $("#new-dialog").showModal());
+  $("#new-planet").addEventListener("click", () => { $("#new-dialog").showModal(); refreshPreview(); });
   $("#cancel-new").addEventListener("click", () => $("#new-dialog").close());
   $("#new-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -549,6 +623,7 @@ function setupControls() {
 
 async function main() {
   setupControls();
+  setupPreview();
   setupFlat();
   setupGlobe();
   await guard(() => refreshList());

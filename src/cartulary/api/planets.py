@@ -39,6 +39,7 @@ from cartulary.planet.service import (
     Planet,
     PlanetConfig,
     load_planet,
+    preview_world,
     raster_of,
     save_planet,
     simulate_planet,
@@ -64,6 +65,16 @@ class PlanetBody(BaseModel):
     peoples: Annotated[int, Field(ge=1, le=24)] = 8
     start_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] = 0.0
     end_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] = 1000.0
+
+
+class PreviewBody(BaseModel):
+    template: Template = Template.CONTINENT
+    seed: Annotated[int, Field(ge=0, lt=2**31)] = 0
+    frequency: Annotated[int, Field(ge=4, le=48)] = 24
+    target_cells_per_region: Annotated[int, Field(ge=4, le=400)] = 40
+
+
+PREVIEW_WIDTH, PREVIEW_HEIGHT = 360, 180
 
 
 class PlanetStore:
@@ -338,6 +349,37 @@ def planet_router(root: Path) -> APIRouter:
             planet = simulate_planet(config)
             store.create(body.slug, planet)
         return summary(body.slug, planet)
+
+    @router.post("/preview")
+    def preview_planet(body: PreviewBody) -> dict[str, Any]:
+        """What a planet with these settings would look like (terrain and regions, no history).
+
+        Nothing is saved; the new-planet dialog shows it while the settings are chosen.
+        """
+        try:
+            config = PlanetConfig(
+                name="preview",
+                template=body.template,
+                seed=body.seed,
+                frequency=body.frequency,
+                target_cells_per_region=body.target_cells_per_region,
+            )
+        except ValueError as exc:
+            msg = "those planet settings are not valid"
+            raise ProjectError(msg) from exc
+        with store.heavy():
+            cells, pm, raster = preview_world(config, PREVIEW_WIDTH, PREVIEW_HEIGHT)
+            return {
+                "width": PREVIEW_WIDTH,
+                "height": PREVIEW_HEIGHT,
+                "legend": [_terrain_name(int(t)) for t in Terrain],
+                "terrain_rle": _rle(cells[raster]),
+                "region_rle": _rle(pm.labels[raster]),
+                "cells": int(cells.size),
+                "land_cells": int((cells != Terrain.WATER).sum()),
+                "region_count": len(pm.regions),
+                "landmasses": len({r.landmass for r in pm.regions}),
+            }
 
     @router.get("/{slug}")
     def get_planet(slug: Slug) -> dict[str, Any]:

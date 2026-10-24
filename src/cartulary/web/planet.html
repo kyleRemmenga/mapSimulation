@@ -81,6 +81,8 @@
   <dialog id="new-dialog">
     <form id="new-form" method="dialog">
       <h2>New planet</h2>
+      <div class="new-planet-body">
+      <div class="new-fields">
       <label>Name <input name="name" required maxlength="60" value="Gaia"></label>
       <label>Kind
         <select name="template">
@@ -93,10 +95,20 @@
           <option value="tundra">Tundra</option>
         </select>
       </label>
-      <label>Seed <input name="seed" type="number" min="0" max="2147483647" value="1"></label>
+      <label>Seed
+        <span class="seed-row"><input name="seed" type="number" min="0" max="2147483647" value="1">
+        <button type="button" id="reroll-seed" title="Try another world">Random</button></span>
+      </label>
       <label>Detail (cells = 10 x detail² + 2) <input name="frequency" type="number" min="4" max="48" value="24"></label>
       <label>Peoples <input name="peoples" type="number" min="1" max="24" value="8"></label>
       <label>Years <input name="years" type="number" min="50" max="5000" value="1000"></label>
+      </div>
+      <div class="new-preview" aria-label="Preview of this planet">
+        <canvas id="preview-globe" width="240" height="240" aria-label="Preview globe: drag to turn"></canvas>
+        <canvas id="preview-flat" width="360" height="180" aria-label="Preview projection"></canvas>
+        <p id="preview-info" class="muted" role="status">&nbsp;</p>
+      </div>
+      </div>
       <menu>
         <button type="button" id="cancel-new">Cancel</button>
         <button type="submit" class="primary">Make the planet</button>
