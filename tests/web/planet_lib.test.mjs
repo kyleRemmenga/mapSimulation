@@ -217,3 +217,33 @@ test("the log filter keeps a kind of event and/or those naming one people", () =
   assert.deepEqual(filterEvents(events, { category: "diplomacy", person: "b" }).map((e) => e.kind), ["alliance"]);
   assert.deepEqual(filterEvents(events, { category: "nonsense" }), []);
 });
+
+test("the variants note says what the map shows, before and after the freeze", async () => {
+  const { variantNote } = await import("../../src/cartulary/web/planet_lib.js");
+  assert.equal(variantNote(null, null, 5, null), "");
+  assert.match(variantNote(100, null, 150, null), /^Frozen at /);
+  assert.match(variantNote(100, 2, 50, null), /matches the real history/);
+  assert.match(variantNote(100, 2, 100, null), /matches the real history/, "at the freeze itself it is still the real past");
+  const stats = { alive: 5, counts: { wars: 3 } };
+  assert.match(variantNote(100, 2, 150, stats), /^Preview: variant 2 .*5 peoples alive, 3 wars so far/);
+  assert.doesNotMatch(variantNote(100, 2, 150, null), /null|undefined/);
+});
+
+test("the compare rows line peoples up by id and flag what differs", async () => {
+  const { compareRows } = await import("../../src/cartulary/web/planet_lib.js");
+  const result = {
+    current: { alive: 3, counts: { wars: 2, alliances: 1 }, peoples: [
+      { id: "a", name: "Axe", alive: true, regions: 4, population: 12000 },
+      { id: "b", name: "Bay", alive: false, regions: 0, population: 0 },
+    ] },
+    alternate: { alive: 2, counts: { wars: 2 }, peoples: [
+      { id: "b", name: "Bay", alive: true, regions: 1, population: 50 },
+    ] },
+  };
+  const rows = compareRows(result);
+  assert.deepEqual(rows.map((r) => r.label), ["peoples alive", "wars", "alliances", "Axe", "Bay"]);
+  assert.deepEqual(rows.map((r) => r.changed), [true, false, true, true, true]);
+  assert.equal(rows[3].now, "4 regions, 12,000");
+  assert.equal(rows[3].other, "none", "a people missing from the other timeline");
+  assert.equal(rows[4].now, "gone");
+});

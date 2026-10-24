@@ -6,7 +6,7 @@
 // equirectangular image (row 0 at the north pole, column 0 at longitude -180), a pixel's position
 // is its top-left corner, and the globe is a `size` x `size` square with the disc inscribed.
 
-import { EVENT_CATEGORIES, borderMasks, groupColor, hexToRgb, mix } from "./lib.js";
+import { EVENT_CATEGORIES, borderMasks, formatYear, groupColor, hexToRgb, mix, usesVariant } from "./lib.js";
 
 const RAD = Math.PI / 180;
 const DEG = 180 / Math.PI;
@@ -214,4 +214,34 @@ export function legendFor(world, colorBy) {
 export function filterEvents(events, { category = "", person = "" } = {}) {
   const kinds = category ? new Set(EVENT_CATEGORIES.find((c) => c.id === category)?.kinds ?? []) : null;
   return events.filter((e) => (!kinds || kinds.has(e.kind)) && (!person || e.actors.includes(person)));
+}
+
+/**
+ * The line under the variants strip: what the map shows now. `stats` is the `stats` of the
+ * variant's world (only read while the map is past the freeze).
+ */
+export function variantNote(freeze, variant, time, stats) {
+  if (!Number.isFinite(freeze)) return "";
+  if (!Number.isFinite(variant)) return `Frozen at ${formatYear(freeze)}. Add a variant to try another future from here.`;
+  if (!usesVariant(freeze, variant, time)) {
+    return `Variant ${variant} matches the real history up to ${formatYear(freeze)}; move the slider past it to see the difference.`;
+  }
+  const soFar = stats ? `, ${stats.alive} peoples alive, ${stats.counts.wars} wars so far` : "";
+  return `Preview: variant ${variant} from ${formatYear(freeze)}${soFar}. The log and other panels still show the real history.`;
+}
+
+/**
+ * The rows of the compare table from a `/compare` result: the counts first, then each people
+ * (matched by id), as `{label, now, other, changed}` with display text in `now` and `other`.
+ */
+export function compareRows(result) {
+  const standing = (p) => (p ? (p.alive ? `${p.regions} regions, ${p.population.toLocaleString("en-US")}` : "gone") : "none");
+  const row = (label, now, other) => ({ label, now: String(now), other: String(other), changed: String(now) !== String(other) });
+  const rows = [row("peoples alive", result.current.alive, result.alternate.alive)];
+  for (const label of Object.keys(result.current.counts)) {
+    rows.push(row(label, result.current.counts[label], result.alternate.counts[label] ?? 0));
+  }
+  const others = new Map(result.alternate.peoples.map((p) => [p.id, p]));
+  for (const p of result.current.peoples) rows.push(row(p.name, standing(p), standing(others.get(p.id))));
+  return rows;
 }

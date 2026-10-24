@@ -7,12 +7,14 @@ errors are plain ``ProjectError`` messages, and simulating is bounded and limite
 time.
 """
 
+import hashlib
 import json
 import math
 import re
 import shutil
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -24,7 +26,14 @@ from fastapi import APIRouter, Query, Response
 from fastapi import Path as PathParam
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from cartulary.api.models import EditBody, HandBody, RerollBody, warning_view
+from cartulary.api.models import (
+    CompareBody,
+    EditBody,
+    HandBody,
+    RerollBody,
+    VariantBody,
+    warning_view,
+)
 from cartulary.api.store import (
     SLUG_PATTERN,
     BusyError,
@@ -39,6 +48,7 @@ from cartulary.api.views import (
     place_view,
     relation_view,
 )
+from cartulary.compare import timeline_stats
 from cartulary.edit import (
     EditResult,
     EditWarning,
@@ -86,6 +96,7 @@ MAX_LISTED_EVENTS = 20_000
 MAX_STORY = 300  # the most recent events of one region that its story shows
 MAX_CARRIED = 30  # pinned events one settings change will carry over (each re-runs the future)
 CARRY_SECONDS = 25.0  # ...and the time it may spend on them before the rest are dropped
+VARIANT_CACHE_SIZE = 2  # re-rolled futures kept for scrubbing a previewed variant
 CACHE_SIZE = 3  # planets kept loaded (each can hold up to MAX_EVENTS events)
 _SLUG = re.compile(SLUG_PATTERN)
 Slug = Annotated[str, PathParam(pattern=SLUG_PATTERN)]
@@ -551,6 +562,72 @@ def planet_router(root: Path) -> APIRouter:
     @router.post("/{slug}/reroll")
     def reroll_future(slug: Slug, body: RerollBody) -> dict[str, Any]:
         return edited(slug, lambda p: reroll(p, body.from_time, variant=body.variant))
+
+    # Recent re-rolled futures, so scrubbing a previewed variant does not re-simulate on every
+    # frame. Keyed by a digest of everything the re-roll reads, so an edit can never hit a stale
+    # entry; in memory only, bounded, never saved.
+    variant_lock = threading.Lock()
+    variant_cache: OrderedDict[tuple[str, str, float, int], EditResult[Planet]] = OrderedDict()
+
+    def rolled_variant(
+        slug: str, planet: Planet, from_time: float, variant: int
+    ) -> EditResult[Planet]:
+        digest = hashlib.sha256(repr((planet.config, planet.events)).encode()).hexdigest()
+        key = (slug, digest, from_time, variant)
+        with variant_lock:  # (requests run on worker threads; never held across the re-roll)
+            hit = variant_cache.get(key)
+            if hit is not None:
+                variant_cache.move_to_end(key)
+                return hit
+        with store.heavy():
+            result = reroll(planet, from_time, variant=variant)
+        with variant_lock:
+            variant_cache[key] = result
+            while len(variant_cache) > VARIANT_CACHE_SIZE:
+                variant_cache.popitem(last=False)
+        return result
+
+    @router.post("/{slug}/variant-state")
+    def variant_state(slug: Slug, body: VariantBody) -> dict[str, Any]:
+        """The world at ``time`` in a re-rolled future (nothing is saved).
+
+        The past before ``from_time`` is the real history; after it the dice change with
+        ``variant``. To keep the variant, post the same ``from_time`` and ``variant`` to
+        ``/reroll``.
+        """
+        planet = store.load(slug)
+        other = rolled_variant(slug, planet, body.from_time, body.variant)
+        with store.heavy():
+            at, _, state = _replayed_until(other.project, body.time)
+        return {
+            **state_payload(other.project, state, at),
+            "variant": body.variant,
+            "from_time": body.from_time,
+            "end_year": planet.config.end_year,
+            "stats": timeline_stats(other.project, state, at),
+            "warnings": len(other.warnings),
+        }
+
+    @router.post("/{slug}/compare")
+    def compare_timelines(slug: Slug, body: CompareBody) -> dict[str, Any]:
+        """The current history beside the same world re-rolled from the start (``variant``).
+
+        Nothing is saved: pinned facts are kept, the dice change. To keep the other timeline,
+        post the same ``variant`` to ``/reroll`` with ``from_time`` at the first year.
+        """
+        planet = store.load(slug)
+        other = rolled_variant(slug, planet, planet.config.start_year, body.variant)
+        with store.heavy():
+            _, _, now_state = _replayed_until(planet, None)
+            _, _, alt_state = _replayed_until(other.project, None)
+            end = planet.config.end_year
+            return {
+                "variant": body.variant,
+                "from_time": planet.config.start_year,
+                "current": timeline_stats(planet, now_state, end),
+                "alternate": timeline_stats(other.project, alt_state, end),
+                "warnings": len(other.warnings),
+            }
 
     @router.post("/new-peoples")
     def new_peoples(body: NewPeoplesBody) -> dict[str, Any]:

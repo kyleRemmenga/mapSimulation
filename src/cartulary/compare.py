@@ -1,11 +1,20 @@
 """Side-by-side numbers for two timelines of one world (derived from events, nothing stored)."""
 
 from collections import Counter
-from typing import Any
+from typing import Any, Protocol
 
-from cartulary.model import EventKind
-from cartulary.project import Project
+from cartulary.model import Event, EventKind, People
 from cartulary.sim.state import WorldState
+
+
+class StatsWorld(Protocol):
+    """What the numbers need of a world: ``Project`` and the planet's ``Planet`` both fit."""
+
+    @property
+    def events(self) -> tuple[Event, ...]: ...
+
+    def all_peoples(self) -> tuple[People, ...]: ...
+
 
 # the event kinds worth counting, as (label, kind): what a DM compares two histories by
 _COUNTED: tuple[tuple[str, EventKind], ...] = (
@@ -21,7 +30,7 @@ _COUNTED: tuple[tuple[str, EventKind], ...] = (
 )
 
 
-def timeline_stats(project: Project, state: WorldState, at: float) -> dict[str, Any]:
+def timeline_stats(project: StatsWorld, state: WorldState, at: float) -> dict[str, Any]:
     """Counts of the notable events, and how each people stands at ``at``.
 
     ``state`` is the replayed world at ``at``. Peoples are listed by name (born ones included),

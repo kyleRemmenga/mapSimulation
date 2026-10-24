@@ -67,7 +67,10 @@
     <section class="timeline" aria-label="Time">
       <button id="play" type="button" class="primary" aria-pressed="false">Play</button>
       <label class="visually-hidden" for="time">Year</label>
-      <input id="time" type="range" min="0" max="1000" step="1" value="1000">
+      <span class="slider-wrap">
+        <input id="time" type="range" min="0" max="1000" step="1" value="1000">
+        <span id="freeze-tick" class="freeze-tick" hidden></span>
+      </span>
       <output id="year" for="time">Year 1000</output>
       <label class="inline">Speed
         <select id="speed">
@@ -77,7 +80,10 @@
           <option value="8">8x</option>
         </select>
       </label>
+      <button id="freeze" type="button" title="Freeze this year, then try other futures from here">Freeze here</button>
+      <button id="compare" type="button" title="Set the history beside another roll of the dice">Compare…</button>
     </section>
+    <div id="variants" class="variants" hidden></div>
     </div>
 
     <aside class="side" aria-label="Details">
@@ -136,6 +142,19 @@
     </form>
   </dialog>
   <dialog id="edit-dialog"></dialog>
+  <dialog id="compare-dialog" aria-labelledby="compare-title">
+    <h2 id="compare-title">Alternate timelines</h2>
+    <p class="muted">The same planet and pinned events, re-rolled from the first year. Nothing is saved until you keep it.</p>
+    <div class="compare-form">
+      <label class="inline">Variant <input id="compare-variant" type="number" step="1" min="-1000000000" max="1000000000" value="1" style="width:7rem"></label>
+      <button type="button" id="compare-run">Compare</button>
+    </div>
+    <div id="compare-body"></div>
+    <menu>
+      <button type="button" id="compare-keep" hidden>Keep the other timeline</button>
+      <button type="button" id="compare-close">Close</button>
+    </menu>
+  </dialog>
   <dialog id="details-dialog" aria-labelledby="details-title">
     <div class="details-bar">
       <strong id="details-title">A people's story</strong>
