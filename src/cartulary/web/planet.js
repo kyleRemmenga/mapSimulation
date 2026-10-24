@@ -2,7 +2,7 @@
 // globe you can turn, both following the same timeline. No build step, no dependencies. All text
 // from the server is inserted with textContent only.
 import {
-  EVENT_CATEGORIES, TERRAIN_COLORS, decodeRle, describeRelation, drawPlaceMark, formatYear, freezeFraction, hexToRgb, nextVariant,
+  EVENT_CATEGORIES, TERRAIN_COLORS, decodeRle, describeRelation, drawPlaceMark, drawScarMark, SCAR_LABELS, scarMarks, describeScar, formatYear, freezeFraction, hexToRgb, nextVariant,
   placeLabel, placeMark, usesVariant,
 } from "./lib.js";
 import { h, setChildren } from "./dom.js";
@@ -10,7 +10,7 @@ import { renderPeopleDetails } from "./details.js";
 import { eventBadges, nameForm, openEventEditor, renderHand } from "./planet_edit.js";
 import { openSetup } from "./planet_setup.js";
 import {
-  colorOf, compareRows, filterEvents, labelSpots, legendFor, regionTints,
+  colorOf, compareRows, filterEvents, labelSpots, legendFor, regionTints, scarTints,
   dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel, variantNote,
 } from "./planet_lib.js";
 
@@ -179,10 +179,23 @@ async function loadWorld() {
 // ---- drawing --------------------------------------------------------------------------------
 
 function tints() {
-  return regionTints(S.world, S.colorBy);
+  const owned = regionTints(S.world, S.colorBy);
+  return $("#show-scars").checked ? { ...owned, ...scarTints(S.world?.scars) } : owned;
+}
+
+/** The key to the scar symbols, drawn with the same code as the markers on the views. */
+function renderScarKey() {
+  const swatch = (kind) => {
+    const canvas = h("canvas", { className: "key-mark", width: 26, height: 26, "aria-hidden": "true" });
+    drawScarMark(canvas.getContext("2d"), kind, 13, 13, 6);
+    return canvas;
+  };
+  $("#scar-key").replaceChildren(...["lake", "rich"].map((kind) => h("span", { className: "legend-item" }, swatch(kind), SCAR_LABELS[kind])));
+  $("#scar-key").hidden = !$("#show-scars").checked;
 }
 
 function renderLegend() {
+  renderScarKey();
   const entries = legendFor(S.world, S.colorBy);
   $("#legend").replaceChildren(...entries.map((g) =>
     h("span", {}, h("span", { className: "swatch", style: `background:${g.color}` }), `${g.name} (${g.regions})`)));
@@ -199,6 +212,16 @@ function repaintFlat() {
   const image = ctx.createImageData(S.width, S.height);
   new Uint32Array(image.data.buffer).set(S.flat);
   ctx.putImageData(image, 0, 0);
+}
+
+/** The scar symbol of each scarred region (a crater lake, rich ore), where `at(info)` gives a position (or null). */
+function drawScars(ctx, at, radius) {
+  if (!$("#show-scars").checked) return;
+  for (const { region, kind } of scarMarks(S.world?.scars)) {
+    const info = S.regionInfo[region];
+    const spot = info ? at(info) : null;
+    if (spot) drawScarMark(ctx, kind, spot[0], spot[1], radius);
+  }
 }
 
 /** The mark of each region's most important place, on a canvas where `at(info)` gives a position (or null). */
@@ -260,6 +283,7 @@ function drawGlobe() {
   ctx.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2);
   ctx.stroke();
   drawPlaces(ctx, (info) => globePosition(info.lon, info.lat, size, S.lon0, S.lat0), size / 90);
+  drawScars(ctx, (info) => globePosition(info.lon, info.lat, size, S.lon0, S.lat0), size / 90);
   // (only the middle of the disc: names near the rim are squashed and unreadable)
   drawNames(ctx, (info) => {
     const spot = globePosition(info.lon, info.lat, size, S.lon0, S.lat0);
@@ -309,6 +333,7 @@ function drawFlatOverlay() {
   ctx.stroke();
   ctx.setLineDash([]);
   drawPlaces(ctx, (info) => toPixel([info.lon, info.lat]), S.width / 190);
+  drawScars(ctx, (info) => toPixel([info.lon, info.lat]), S.width / 190);
   drawNames(ctx, (info) => toPixel([info.lon, info.lat]), Math.max(9, S.width / 70));
   const [cx, cy] = toPixel([S.lon0, S.lat0]);
   ring(ctx, cx, cy, 5);
@@ -514,6 +539,7 @@ function renderRegion() {
   const owner = S.world.owners[S.selected];
   const ownerName = owner ? peopleName(owner) : "Nobody";
   const ruined = S.world.ruined?.[String(S.selected)];
+  const scar = S.world.scars?.[String(S.selected)];
   const places = S.world.places?.[String(S.selected)] ?? [];
   const story = S.story && S.story.region === S.selected && S.story.time === S.time ? S.story : null;
   const touching = story ? story.events.slice(-8).reverse() : S.events.filter((e) => e.region === S.selected && e.time <= S.time).slice(-6).reverse();
@@ -521,6 +547,7 @@ function renderRegion() {
     h("p", {}, h("strong", {}, regionName(info.id)), ` · ${info.terrain}${info.coastal ? ", coastal" : ""} · ${info.cells} cells · ${info.lat.toFixed(1)}°, ${info.lon.toFixed(1)}°`),
     renameBox(info),
     h("p", {}, "Held by ", h("strong", {}, ownerName), ruined ? `. In ruins until ${formatYear(ruined)}.` : "."),
+    scar ? h("p", { className: "muted" }, describeScar(scar, regionName, info.id).lines.join(" · ")) : null,
     placeLabel(places) ? h("p", {}, `Known for ${placeLabel(places)}${places.length > 1 ? ` and ${places.length - 1} more place${places.length > 2 ? "s" : ""}` : ""}.`) : null,
     h("div", {}, h("em", {}, "Borders"), ...info.neighbors.map((n) => h("div", { className: "neighbour-row" },
       h("button", { type: "button", onclick: () => select(n, true) }, regionName(n)),
@@ -1001,7 +1028,7 @@ function setupControls() {
   $("#relations-people").addEventListener("change", () => loadRelations());
   $('[data-fold="relations"]').addEventListener("toggle", () => loadRelations());
   $('[data-fold="ages"]').addEventListener("toggle", renderAges);
-  for (const id of ["show-borders", "show-ties", "show-places", "show-names"]) $(`#${id}`).addEventListener("change", () => { if (S.world) render(); });
+  for (const id of ["show-borders", "show-ties", "show-places", "show-scars", "show-names"]) $(`#${id}`).addEventListener("change", () => { if (S.world) render(); });
 }
 
 async function main() {

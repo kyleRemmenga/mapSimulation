@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, vassalEdges, cellAt, correctionCount, debounce,
-  decodeRle, describePlace, describeRelation, PLACE_LABELS, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, SIM_LABELS, HAND_ORDERS, DISASTERS, GIFTS, ONE_PEOPLE_ORDERS, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  decodeRle, describePlace, describeRelation, PLACE_LABELS, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, SCAR_LABELS, scarMarks, drawScarMark, scarTint, scarTintAmount, describeScar, SIM_LABELS, HAND_ORDERS, DISASTERS, GIFTS, ONE_PEOPLE_ORDERS, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 import { h, readFold, section, setChildren } from "./dom.js";
 import { renderPeopleDetails } from "./details.js";
@@ -309,6 +309,7 @@ function drawMap() {
   const people = peopleById();
   const showOwners = $("#show-owners").checked;
   const showBorders = $("#show-borders").checked;
+  const showScars = $("#show-scars").checked;
   const dim = Boolean(S.log.touched) && $("#dim-filtered").checked;
   const palette = Object.fromEntries(
     Object.entries(S.terrain.legend).map(([ch, name]) => [ch, hexToRgb(TERRAIN_COLORS[name])]),
@@ -331,6 +332,9 @@ function drawMap() {
       if (region >= 0) {
         const tint = regionTint.get(region);
         if (tint) rgb = mix(rgb, tint, 0.58);
+        const scar = showScars ? S.world?.scars?.[region] : null;
+        const scarColor = scar ? scarTint(scar) : null;
+        if (scarColor) rgb = mix(rgb, scarColor, scarTintAmount(scar)); // (a lake: the region reads as water, its borders unchanged)
         if (dim && !S.log.touched[region]) rgb = mix(rgb, [70, 70, 70], 0.65); // outside the log filter
         if (region === S.selected) rgb = mix(rgb, [255, 255, 255], 0.4);
       }
@@ -364,7 +368,7 @@ function drawMap() {
   ctx.putImageData(image, 0, 0);
   if (S.zoom <= 1) canvas.style.width = `${S.layoutWidth}px`; // (a bigger bitmap must not make the map bigger)
   drawOverlay();
-  $("#place-key-wrap").hidden = !$("#show-places").checked;
+  syncKeys();
   $("#backdrop").hidden = !$("#show-backdrop").checked;
   canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
   sharpenSoon(); // (the first draw happens before the map has its displayed size)
@@ -380,7 +384,7 @@ function drawOverlay() {
   const ctx = overlay.getContext("2d");
   const wide = canvas.clientWidth;
   const high = canvas.clientHeight;
-  const draw = Boolean(S.terrain && S.regions && $("#show-places").checked && wide && high);
+  const draw = Boolean(S.terrain && S.regions && ($("#show-places").checked || $("#show-scars").checked) && wide && high);
   // (browsers cap a canvas's size, so the bitmap is held to OVERLAY_MAX_SIDE px however far the map is zoomed)
   const ratio = draw ? Math.min(window.devicePixelRatio || 1, OVERLAY_MAX_SIDE / Math.max(wide, high)) : 1;
   overlay.style.left = `${canvas.offsetLeft}px`;
@@ -391,7 +395,16 @@ function drawOverlay() {
   overlay.height = draw ? Math.max(1, Math.round(high * ratio)) : 1;
   if (!draw) return;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  drawPlaces(ctx, wide / S.terrain.width);
+  if ($("#show-places").checked) drawPlaces(ctx, wide / S.terrain.width);
+  if ($("#show-scars").checked) drawScars(ctx, wide / S.terrain.width);
+}
+
+/** One symbol per scarred region (a lake, rich ore), at its centre; the same drawing as the key below the map. */
+function drawScars(ctx, perCell) {
+  for (const { region: id, kind } of scarMarks(S.world?.scars)) {
+    const region = S.regions.regions[id];
+    if (region) drawScarMark(ctx, kind, region.centroid[0] * perCell, region.centroid[1] * perCell, 5);
+  }
 }
 
 const OVERLAY_MAX_SIDE = 4096; // the longest side of the overlay's bitmap, in device pixels
@@ -442,7 +455,24 @@ function renderPlaceKey() {
       h("span", { className: "legend-item" }, swatch(kind, false), label)),
     h("span", { className: "legend-item" }, swatch("city", true), "Ruin (hollow, grey)"),
   );
-  $("#place-key-wrap").hidden = !$("#show-places").checked;
+  const scarSwatch = (kind) => {
+    const canvas = h("canvas", { className: "key-mark", width: 26, height: 26, "aria-hidden": "true" });
+    drawScarMark(canvas.getContext("2d"), kind, 13, 13, 6);
+    return canvas;
+  };
+  $("#scar-key").replaceChildren(
+    ...["lake", "rich"].map((kind) => h("span", { className: "legend-item" }, scarSwatch(kind), SCAR_LABELS[kind])),
+  );
+  syncKeys();
+}
+
+// The key shows the places and/or the scars that are drawn on the map; the fold is hidden when neither is.
+function syncKeys() {
+  const places = $("#show-places").checked;
+  const scars = $("#show-scars").checked;
+  $("#place-key").hidden = !places;
+  $("#scar-key").hidden = !scars;
+  $("#place-key-wrap").hidden = !places && !scars;
 }
 
 function regionAtCell(cell) {
@@ -457,13 +487,19 @@ function ruinNote(regionId) {
   return until == null ? "" : ` · in ruins until ${formatYear(until)}`;
 }
 
+// "" unless a scar (a lake, rich ore) stands on the region at the time shown
+function scarNote(regionId) {
+  const scar = S.world?.scars?.[regionId];
+  return scar ? ` · ${describeScar(scar).title.toLowerCase()}` : "";
+}
+
 function describeRegion(region) {
   if (!region) return "Water";
   const owner = S.world.owners[region.id];
   const p = owner ? peopleById().get(owner) : null;
   const here = (S.world.places?.[region.id] ?? []).filter((x) => x.fell == null).map((x) => x.name);
   const places = here.length ? ` · ${here.join(", ")}` : "";
-  return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}${ruinNote(region.id)}${places}`;
+  return `${region.name} · ${region.dominant_terrain} · ${p ? p.name : "unclaimed"}${ruinNote(region.id)}${scarNote(region.id)}${places}`;
 }
 
 // ---- zooming and panning the map ----------------------------------------------------------------------------------
@@ -751,7 +787,7 @@ function setupMapEvents() {
   });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
-  for (const id of ["show-owners", "show-borders", "show-places", "show-place-names", "show-vassal-ties", "dim-filtered", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
+  for (const id of ["show-owners", "show-borders", "show-places", "show-scars", "show-place-names", "show-vassal-ties", "dim-filtered", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
 }
 
 // ---- timeline -------------------------------------------------------------------------------------------------
@@ -1687,6 +1723,7 @@ function renderRegion() {
     h("p", {}, `${region.dominant_terrain}${region.coastal ? ", coastal" : ""} · ${region.cells} cells · landmass ${region.landmass}`),
     region.value > 1 ? h("p", { className: "muted" }, `Worth ${region.value.toFixed(2)}× an ordinary region${region.coastal ? " (fresh water)" : ""}.`) : null,
     h("p", {}, owner ? `Held by ${people.get(owner)?.name ?? owner} at ${formatYear(S.time)}.` : `Unclaimed at ${formatYear(S.time)}${ruinNote(region.id)}.`),
+    S.world.scars?.[region.id] ? h("p", { className: "muted" }, describeScar(S.world.scars[region.id], (r) => S.regions.regions[r]?.name ?? `region ${r}`, region.id).lines.join(" · ")) : null,
     h("p", { className: "muted" }, region.neighbors.length ? "Borders:" : "Borders: none (an island)"),
     region.neighbors.length ? h("ul", { className: "muted" }, ...region.neighbors.map((n) =>
       h("li", {}, `${S.regions.regions[n].name} (${borderWord(region.barriers?.[String(n)])})`))) : null,

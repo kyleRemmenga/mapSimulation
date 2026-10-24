@@ -403,6 +403,14 @@ class SimParams:
     # and war odds, a builder's hold on a large realm, each scaled by 1 + effect x renown.
     figure_chance: _Fraction = 0.03
     figure_effect: _Fraction = 0.15
+    # Scars: a meteor may leave a crater lake in some of the regions it ruins and a rich ore zone in
+    # some it hits, recorded in the disaster's event (``payload.scars``) as a time-stamped region
+    # trait; the terrain and region borders never change. ``scar_effect`` scales how often (0 = off:
+    # no scars, no draw) and ``scar_lake_years`` is how long a lake lasts before the land recovers
+    # (0 = for ever). Changing either later cannot invalidate saved history: every lake's end is
+    # written into its event.
+    scar_effect: _Fraction = 1.0
+    scar_lake_years: Annotated[float, Field(ge=0.0, le=1e6, allow_inf_nan=False)] = 300.0
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

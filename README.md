@@ -118,6 +118,10 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
   land. A vassal keeps its land but pays the suzerain a share of its capacity (`tribute_share`), answers the
   suzerain's calls to war, and may revolt (`revolt_chance`) or be freed after about `vassal_years`. Projects saved
   earlier keep it off.
+- `scar_effect`, `scar_lake_years`: a meteor may leave a crater lake in some regions it ruins (it dries up after
+  `scar_lake_years`; 0 = never) and rich ore in some others (a bigger population there, worth more to fight over).
+  The terrain and region borders never change: the map shows the lakes and ore as a layer ("Scars") that follows
+  the year, and a lake cannot be settled while it stands. Projects saved earlier keep it off.
 - `figure_chance`, `figure_effect`: now and then a new ruler is a key figure (a conqueror, prophet, reformer or builder
   of some renown) who acts at once (a war, a faith or schism, a reform, a monument); `figure_effect` adds a small
   boost while they reign (a conqueror's strength and war odds, a builder's hold on a large realm). The Details page lists

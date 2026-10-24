@@ -43,6 +43,7 @@ from cartulary.model import (
     Event,
     EventKind,
     People,
+    SimParams,
     children_of,
     people_payload,
 )
@@ -52,6 +53,7 @@ from cartulary.sim.setup import make_name
 from cartulary.sim.state import (
     MAX_POPULATION,
     MAX_TOTAL_PEOPLES,
+    SCAR_RICH_VALUE,
     TRADE_ROUTE_CAP,
     InvalidEventError,
     Place,
@@ -121,6 +123,10 @@ _COASTAL_FLOOD_BOOST = 2.0
 _REACH_SHARE = 0.12
 _METEOR_REACH_SHARE = 0.30
 _METEOR_RUIN_SHARE = 0.6  # of the regions a meteor hits
+# Scars (SimParams.scar_effect scales both chances): of the regions a meteor ruins, the share that
+# become a crater lake; of the other regions it hits, the share left with rich ore.
+_SCAR_LAKE_CHANCE = 0.25
+_SCAR_RICH_CHANCE = 0.15
 _PLAGUE_SHARE = 0.15  # of ordinary (non-cataclysm) disasters
 _PLAGUE_SPREAD = 0.4  # chance a plague crosses to each neighbour, ally or trade partner
 _NOTABLE_LOSS = (
@@ -1389,7 +1395,7 @@ class _Engine:
             < ((0.2 + 0.7 * people.ambition) * way_in * (1.0 + _FAVOR_GROWTH * people.favor))
         ):
             region = self.rng.choices(
-                free, weights=[self._appeal(r) * e for r, e in zip(free, eases, strict=True)]
+                free, weights=[self._appeal(r, time) * e for r, e in zip(free, eases, strict=True)]
             )[0]
             self._emit(
                 time,
@@ -1485,7 +1491,7 @@ class _Engine:
             while stack:
                 r = stack.pop()
                 for n in sorted(self.ctx.regions.neighbors[r] & held):
-                    if n not in seen and self.ctx.regions.barrier(r, n) < _ISOLATION_BARRIER:
+                    if n not in seen and self._barrier(r, n) < _ISOLATION_BARRIER:
                         seen.add(n)
                         piece.append(n)
                         stack.append(n)
@@ -1872,7 +1878,7 @@ class _Engine:
         if self.rng.random() >= chance:
             return False
         options = sorted(targets)
-        weights = [self._appeal(r) * self._gap_ease(targets[r], r) for r in options]
+        weights = [self._appeal(r, time) * self._gap_ease(targets[r], r) for r in options]
         target = self.rng.choices(options, weights=weights)[0]
         origin = targets[target]
         self._emit(
@@ -1910,8 +1916,12 @@ class _Engine:
         return max(ways, default=1.0)
 
     def _settleable(self, region: int, time: float) -> bool:
-        """Unclaimed and not still in ruins."""
-        return self.state.owner[region] is None and not self.state.is_ruined(region, time)
+        """Unclaimed, not still in ruins and not under a lake."""
+        return (
+            self.state.owner[region] is None
+            and not self.state.is_ruined(region, time)
+            and not self.state.scar_blocks(region, time)
+        )
 
     def _free_neighbors(self, pid: str, time: float) -> list[int]:
         neighbors = self.ctx.regions.neighbors
@@ -1981,9 +1991,36 @@ class _Engine:
         ]
         return max(ways, default=1.0)
 
-    def _appeal(self, region: int) -> float:
-        """How attractive a free region is to settle: its capacity, scaled by its value."""
-        return self.ctx.capacity[region] * self.ctx.value[region]
+    def _appeal(self, region: int, time: float | None = None) -> float:
+        """How attractive a free region is to settle: its capacity, scaled by its value (both
+        changed by a standing scar; exactly the plain product when no scar has ever been laid)."""
+        if not self.state.scars:
+            return self.ctx.capacity[region] * self.ctx.value[region]
+        at = self.state.now if time is None else time
+        scar = self.state.scar_at(region, at)
+        factor = 1.0 if scar is None else scar.capacity_factor()
+        return self.ctx.capacity[region] * factor * self._value(region, at)
+
+    def _value(self, region: int, time: float | None = None) -> float:
+        """How much a region is worth wanting: ``ctx.value``, more where a rich zone stands (only
+        when ``land_value`` is on, like all value)."""
+        value = self.ctx.value[region]
+        land_value = self.ctx.params.land_value
+        if land_value <= 0.0 or not self.state.scars:
+            return value
+        scar = self.state.scar_at(region, self.state.now if time is None else time)
+        if scar is None or scar.kind != "rich":
+            return value
+        return value + land_value * SCAR_RICH_VALUE * scar.strength
+
+    def _barrier(self, a: int, b: int) -> float:
+        """The border between two regions, hardened where a lake, mountain or dead-zone scar
+        stands on either side. The map's own barriers are never rebuilt; sea links ignore scars."""
+        barrier = self.ctx.regions.barrier(a, b)
+        if not self.state.scars:
+            return barrier
+        now = self.state.now
+        return max(barrier, self.state.scar_barrier(a, now), self.state.scar_barrier(b, now))
 
     def _prize(self, pid: str, rival: str) -> float:
         """How much the land ``rival`` holds within ``pid``'s reach is worth fighting for.
@@ -1999,7 +2036,7 @@ class _Engine:
         theirs = [r for r in sorted(self.state.regions_of.get(rival, ())) if r in reach]
         if not theirs:
             return 1.0
-        return sum(self.ctx.value[r] for r in theirs) / len(theirs)
+        return sum(self._value(r) for r in theirs) / len(theirs)
 
     def _rival_peoples(self, pid: str, time: float) -> dict[str, bool]:
         """Peoples ``pid`` could attack now, mapped to whether contact is by sea only."""
@@ -2589,9 +2626,9 @@ class _Engine:
         rich = self.ctx.params.land_value > 0.0
         while len(taken) < count and border:
             if rich:  # richer border land is seized first (value 1 everywhere would be uniform)
-                i = self.rng.choices(
-                    range(len(border)), weights=[self.ctx.value[r] for r in border]
-                )[0]
+                i = self.rng.choices(range(len(border)), weights=[self._value(r) for r in border])[
+                    0
+                ]
             else:
                 i = self.rng.randrange(len(border))
             border[i], border[-1] = border[-1], border[i]
@@ -2660,10 +2697,34 @@ class _Engine:
         # (judged before favour lightens losses: favour never changes which disasters are recorded)
         if not meteor and not lost and max(casualties.values(), default=0.0) < _NOTABLE_LOSS:
             return
-        self._emit_disaster(time, kind, epicentre, severity, owners, hit, casualties, lost, ruined)
+        scars = self._meteor_scars(time, severity, hit, ruined) if meteor else {}
+        self._emit_disaster(
+            time, kind, epicentre, severity, owners, hit, casualties, lost, ruined, scars
+        )
         for pid in owners:
             if self.state.is_alive(pid):
                 self._dies_out(pid, time)
+
+    def _meteor_scars(
+        self, time: float, severity: float, hit: list[int], ruined: list[int]
+    ) -> dict[str, JsonValue]:
+        """The scars a meteor leaves: crater lakes among the regions it ruined, rich ore in some
+        others it hit. Rolled on the fate stream (they feed the rules), and only when
+        ``scar_effect`` is on: off, no draw is taken and nothing is recorded."""
+        effect = self.ctx.params.scar_effect
+        if effect <= 0.0:
+            return {}
+        lakes = [
+            r
+            for r in sorted(set(ruined))
+            if self.frng.random() < min(1.0, effect * _SCAR_LAKE_CHANCE)
+        ]
+        riches = [
+            r
+            for r in sorted(set(hit) - set(lakes))
+            if self.frng.random() < min(1.0, effect * _SCAR_RICH_CHANCE)
+        ]
+        return scar_payload(self.ctx.params, time, severity, lakes, riches)
 
     def _emit_disaster(
         self,
@@ -2676,13 +2737,15 @@ class _Engine:
         casualties: dict[str, float],
         lost: list[int],
         ruined: list[int],
+        scars: dict[str, JsonValue] | None = None,
     ) -> None:
         """Record a disaster, split into several same-time events if it touches many peoples.
 
         An event names at most MAX_ACTORS peoples, and the reducer needs every casualty entry's
         people among them, so a disaster that reaches more peoples is recorded in chunks, each
         with its own casualties and the ruined regions of its own peoples (ruined land nobody held
-        goes in the first).
+        goes in the first, and so are the scars a meteor leaves: the reducer commits the growth of
+        whoever holds a scarred region, actor or not).
         """
         casualties = self._sheltered(casualties)
         recovers = time + self.ctx.params.ruin_years
@@ -2700,11 +2763,20 @@ class _Engine:
                 "lost_regions": list[JsonValue](mine),
                 "ruins": {str(r): recovers for r in chunk_ruins},
             }
+            if scars and index == 0:
+                payload["scars"] = scars
             self._emit(
                 time,
                 EventKind.DISASTER,
                 tuple(chunk),
-                _disaster_text(kind, epicentre, severity, chunk, len(chunk_ruins)),
+                _disaster_text(
+                    kind,
+                    epicentre,
+                    severity,
+                    chunk,
+                    len(chunk_ruins),
+                    scars if index == 0 else None,
+                ),
                 region=epicentre,
                 payload=payload,
             )
@@ -2799,6 +2871,7 @@ def plan_disaster(
     """
     meteor = kind == "meteor"
     regions = ctx.regions
+    nearest: list[int] = []
     if kind == "plague":
         hit: list[int] = []
         owner = state.owner[epicentre]
@@ -2839,17 +2912,84 @@ def plan_disaster(
         "lost_regions": list[JsonValue](lost),
         "ruins": {str(r): recovers for r in ruined},
     }
+    scars: dict[str, JsonValue] = {}
+    if meteor and ctx.params.scar_effect > 0.0:  # (the nearest ruined become lakes: mean rolls)
+        effect = ctx.params.scar_effect
+        lakes = [r for r in nearest if r in ruined][
+            : round(len(ruined) * min(1.0, effect * _SCAR_LAKE_CHANCE))
+        ]
+        others = [r for r in nearest if r not in lakes]
+        riches = others[: round(len(others) * min(1.0, effect * _SCAR_RICH_CHANCE))]
+        scars = scar_payload(ctx.params, time, severity, lakes, riches)
+        if scars:
+            payload["scars"] = scars
     people_ids = sorted(owners)
     return DisasterPlan(
         tuple(people_ids),
         epicentre,
-        _disaster_text(kind, epicentre, severity, people_ids, len(ruined)),
+        _disaster_text(kind, epicentre, severity, people_ids, len(ruined), scars),
         payload,
     )
 
 
+def scar_payload(
+    params: SimParams, time: float, severity: float, lakes: list[int], riches: list[int]
+) -> dict[str, JsonValue]:
+    """A disaster's ``payload.scars``: every fact (kind, start, end, strength) written out, so that
+    changing ``scar_lake_years`` later cannot change a saved history. A lake ends after
+    ``scar_lake_years`` (never, if that is 0); rich ground lasts for ever."""
+    until: float | None = time + params.scar_lake_years if params.scar_lake_years > 0.0 else None
+    scars: dict[str, JsonValue] = {}
+    for r in lakes:
+        scars[str(r)] = {"kind": "lake", "from": time, "until": until, "strength": 1.0}
+    for r in riches:
+        strength = round(0.5 + 0.5 * severity, 3)
+        scars[str(r)] = {"kind": "rich", "from": time, "until": None, "strength": strength}
+    return scars
+
+
+def _scar_text(scars: dict[str, JsonValue]) -> str:
+    """One flavour sentence for a meteor's scars (fixed wording: it draws nothing)."""
+    kinds = {
+        int(r): v.get("kind")
+        for r, v in sorted(scars.items(), key=lambda kv: int(kv[0]))
+        if isinstance(v, dict) and r.isdigit()
+    }
+    lakes = [r for r, k in kinds.items() if k == "lake"]
+    rich = [r for r, k in kinds.items() if k == "rich"]
+    parts: list[str] = []
+    if lakes:
+        parts.append(
+            f"a crater lake fills {_r(lakes[0])}"
+            if len(lakes) == 1
+            else f"crater lakes fill {len(lakes)} regions"
+        )
+    if rich:
+        parts.append(
+            f"rich ore lies bare in {_r(rich[0])}"
+            if len(rich) == 1
+            else f"rich ore lies bare in {len(rich)} regions"
+        )
+    if not parts:
+        return ""
+    sentence = "; ".join(parts)
+    return f" {sentence[0].upper()}{sentence[1:]}."
+
+
 def _disaster_text(
-    kind: str, epicentre: int, severity: float, owners: list[str], ruined: int = 0
+    kind: str,
+    epicentre: int,
+    severity: float,
+    owners: list[str],
+    ruined: int = 0,
+    scars: dict[str, JsonValue] | None = None,
+) -> str:
+    text = _disaster_head(kind, epicentre, severity, owners, ruined)
+    return text + _scar_text(scars) if scars else text
+
+
+def _disaster_head(
+    kind: str, epicentre: int, severity: float, owners: list[str], ruined: int
 ) -> str:
     where = _r(epicentre)
     if kind == "meteor":

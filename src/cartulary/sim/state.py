@@ -25,7 +25,10 @@ disaster   actors=(affected peoples, all alive; may be empty), region=epicentre,
            optional ruins {region: year} [every region ruined, owned or not, mapped to the year
            it recovers; until then nobody may found or settle it. Recorded in the event, so
            changing ``SimParams.ruin_years`` later cannot invalidate history; events without
-           ``ruins`` leave no scar and lost regions are free at once]. Peoples left too small die
+           ``ruins`` leave no scar and lost regions are free at once]. Optional scars {region:
+           {kind, from, until, strength}} [a time-stamped trait of a region hit, never a terrain
+           change: kind one of SCAR_KINDS, from <= the event's time, until a later year or null for
+           ever, strength 0..1; see ``scar_at``, ``scar_capacity``]. Peoples left too small die
            out via a separate extinction event.
 war_declared (also) rejected between trading peoples: close the route first;
            rejected between allies: the treaty must be broken first;
@@ -147,6 +150,17 @@ PLACE_WEIGHT: dict[str, float] = {
     "battlefield": 0.0,
 }
 TRADE_ROUTE_CAP = 3  # routes beyond this add no further capacity (and the engine opens none)
+# Scars: a region's time-stamped trait laid over its terrain (the map, regions and layout never
+# change). A lake (water: little or no capacity, unsettleable, a barrier), rich ground (a mining
+# bonanza: more capacity and value), a mountain (hook: harder to live on and to cross) or a dead
+# zone (hook: hard to live on, a barrier). Recorded in a disaster's payload (``payload.scars``)
+# so changing ``SimParams`` later cannot invalidate history; sea links ignore them.
+SCAR_KINDS = ("lake", "rich", "mountain", "dead")
+SCAR_BLOCKS_SETTLEMENT = 0.9  # a lake of at least this strength cannot be founded in or settled
+SCAR_RICH_CAPACITY = 0.75  # capacity gained per unit of a rich zone's strength
+SCAR_MOUNTAIN_LOSS = 0.5  # capacity lost per unit of a mountain scar's strength
+SCAR_DEAD_LOSS = 0.8  # capacity lost per unit of a dead zone's strength
+SCAR_RICH_VALUE = 1.0  # value gained per unit of a rich zone's strength (times ``land_value``)
 MAX_VASSALS = 3  # vassals one suzerain holds (the engine takes no more; the reducer refuses more)
 MAX_POPULATION = 1e12
 DISASTER_TYPES = (
@@ -212,6 +226,34 @@ class SimContext:
         object.__setattr__(self, "sea", sea)
         reach = tuple(n | s for n, s in zip(self.regions.neighbors, sea, strict=True))
         object.__setattr__(self, "reach", reach)
+
+
+@dataclass(frozen=True)
+class Scar:
+    """A standing trait of one region: ``kind`` from year ``since`` until ``until`` (None = for
+    ever), of ``strength`` 0..1. Derived from a disaster's ``payload.scars``."""
+
+    kind: str
+    since: float
+    until: float | None
+    strength: float
+
+    def stands(self, time: float) -> bool:
+        return self.since <= time and (self.until is None or self.until > time)
+
+    def capacity_factor(self) -> float:
+        """What this scar does to the region's capacity (exactly 1.0 for none)."""
+        if self.kind == "lake":
+            return 1.0 - self.strength
+        if self.kind == "rich":
+            return 1.0 + SCAR_RICH_CAPACITY * self.strength
+        if self.kind == "mountain":
+            return 1.0 - SCAR_MOUNTAIN_LOSS * self.strength
+        return 1.0 - SCAR_DEAD_LOSS * self.strength
+
+    def barrier(self) -> float:
+        """How hard a border into this region is made (0 for rich ground)."""
+        return 0.0 if self.kind == "rich" else self.strength
 
 
 @dataclass
@@ -290,6 +332,7 @@ class WorldState:
         self.vassals: dict[str, tuple[str, float]] = {}  # vassal -> (its suzerain, when it bowed)
         self.last_treaty_end: dict[frozenset[str], float] = {}
         self.ruined_until: dict[int, float] = {}  # region -> year it recovers from a disaster
+        self.scars: dict[int, Scar] = {}  # region -> its latest scar (see ``scar_at``)
         self.extra_peoples: dict[str, People] = {}  # peoples born in the history (splits)
         self.rulers: dict[str, Ruler] = {}  # living peoples' current rulers (lore only)
         self.cultures: dict[str, Culture] = {}  # every culture the history has defined
@@ -324,13 +367,34 @@ class WorldState:
         """Is ``region`` still in ruins at ``time`` (so nobody may settle it)?"""
         return self.ruined_until.get(region, -math.inf) > time
 
+    def scar_at(self, region: int, time: float) -> Scar | None:
+        """The scar standing on ``region`` at ``time`` (entries expire lazily), if any."""
+        scar = self.scars.get(region)
+        return scar if scar is not None and scar.stands(time) else None
+
+    def scar_blocks(self, region: int, time: float) -> bool:
+        """Is ``region`` a lake nobody may found or settle at ``time``?"""
+        scar = self.scar_at(region, time)
+        return scar is not None and scar.kind == "lake" and scar.strength >= SCAR_BLOCKS_SETTLEMENT
+
+    def scar_barrier(self, region: int, time: float) -> float:
+        """How much a standing scar hardens the borders of ``region`` (0 for none)."""
+        scar = self.scar_at(region, time)
+        return 0.0 if scar is None else scar.barrier()
+
     def trade_partners(self, people_id: str) -> list[str]:
         return sorted(next(iter(k - {people_id})) for k in self.trade if people_id in k)
 
     def region_capacity(self, region: int) -> float:
-        """What ``region`` supports now: its land capacity, more where a good place stands."""
+        """What ``region`` supports now: its land capacity, more where a good place stands, and
+        changed by a standing scar (a lake supports next to nothing, rich ground more)."""
         boost = self.place_boost.get(region, 0.0)
-        return self.ctx.capacity[region] * (1.0 + self.ctx.params.place_effect * boost)
+        capacity = self.ctx.capacity[region] * (1.0 + self.ctx.params.place_effect * boost)
+        if self.scars:  # (read as of the last event, so growth between events is continuous)
+            scar = self.scar_at(region, self.now)
+            if scar is not None:
+                capacity *= scar.capacity_factor()
+        return capacity
 
     def _own_capacity(self, people_id: str) -> float:
         """Land capacity (more where a place stands), plus ``trade_bonus`` per open trade route."""
@@ -392,6 +456,7 @@ class WorldState:
             tuple(sorted(self.vassals.items())),
             tuple(sorted((tuple(sorted(k)), t) for k, t in self.last_treaty_end.items())),
             tuple(sorted(self.ruined_until.items())),
+            tuple(sorted(self.scars.items())),
             tuple(sorted(self.extra_peoples.items(), key=lambda item: item[0])),
             tuple(sorted(self.rulers.items())),
             tuple(sorted(self.cultures.items())),
@@ -417,6 +482,7 @@ class WorldState:
         clone.vassals = dict(self.vassals)
         clone.last_treaty_end = dict(self.last_treaty_end)
         clone.ruined_until = dict(self.ruined_until)
+        clone.scars = dict(self.scars)
         clone.extra_peoples = dict(self.extra_peoples)
         clone.rulers = dict(self.rulers)
         clone.cultures = dict(self.cultures)
@@ -679,10 +745,17 @@ class WorldState:
                 msg = f"event {e.id}: {owner} loses region {region} but is not an actor"
                 raise InvalidEventError(msg)
         ruins = self._ruins(e, hit, epicentre, lost)
+        scars = self._scars(e, hit, epicentre)
         casualties = self._casualty_fractions(e)
 
         for pid in e.actors:
             self._commit(pid, e.time)
+        for region in scars:  # (a scar changes what the holder's land supports: growth first)
+            holder = self.owner[region]
+            if (
+                holder is not None
+            ):  # (and its suzerain, whose tribute follows the holder's capacity)
+                self._commit_line(holder, e.time)
         for pid, fraction in casualties.items():
             self.peoples[pid].population *= 1.0 - fraction
         for region in lost:
@@ -690,6 +763,8 @@ class WorldState:
                 self._release(region, e.time)
         for region, until in ruins.items():
             self.ruined_until[region] = max(until, self.ruined_until.get(region, -math.inf))
+        for region, scar in scars.items():
+            self.scars[region] = scar
 
     def _ruins(self, e: Event, hit: list[int], epicentre: int, lost: list[int]) -> dict[int, float]:
         raw = e.payload.get("ruins", {})
@@ -710,6 +785,40 @@ class WorldState:
             msg = f"event {e.id}: every lost region must be listed in ruins"
             raise InvalidEventError(msg)
         return ruins
+
+    def _scars(self, e: Event, hit: list[int], epicentre: int) -> dict[int, Scar]:
+        raw = e.payload.get("scars", {})
+        if not isinstance(raw, dict):
+            msg = f"event {e.id}: scars must be an object"
+            raise InvalidEventError(msg)
+        allowed = {*hit, epicentre}
+        scars: dict[int, Scar] = {}
+        for key, value in raw.items():
+            if not _REGION_KEY.fullmatch(key) or int(key) not in allowed:
+                msg = f"event {e.id}: scars must be among the regions hit"
+                raise InvalidEventError(msg)
+            if not isinstance(value, dict) or value.keys() - {"kind", "from", "until", "strength"}:
+                msg = f"event {e.id}: scars[{key}] must be {{kind, from, until, strength}}"
+                raise InvalidEventError(msg)
+            kind = value.get("kind")
+            if kind not in SCAR_KINDS:
+                msg = f"event {e.id}: scars[{key}].kind must be one of {SCAR_KINDS}"
+                raise InvalidEventError(msg)
+            since = _number(value.get("from"), e, f"scars[{key}].from")
+            strength = _number(value.get("strength"), e, f"scars[{key}].strength")
+            until_raw = value.get("until")
+            until = None if until_raw is None else _number(until_raw, e, f"scars[{key}].until")
+            if not math.isfinite(since) or since > e.time:
+                msg = f"event {e.id}: a scar cannot start after its disaster"
+                raise InvalidEventError(msg)
+            if until is not None and (not math.isfinite(until) or until <= since):
+                msg = f"event {e.id}: a scar must end after it starts (or never)"
+                raise InvalidEventError(msg)
+            if not 0.0 <= strength <= 1.0 or not math.isfinite(strength):
+                msg = f"event {e.id}: a scar's strength must be between 0 and 1"
+                raise InvalidEventError(msg)
+            scars[int(key)] = Scar(str(kind), since, until, strength)
+        return scars
 
     def _casualty_fractions(self, e: Event) -> dict[str, float]:
         raw = e.payload.get("casualties", {})
@@ -1238,6 +1347,9 @@ class WorldState:
         if self.is_ruined(region, e.time):
             until = self.ruined_until[region]
             msg = f"event {e.id}: region {region} lies in ruins until year {until:g}"
+            raise InvalidEventError(msg)
+        if self.scar_blocks(region, e.time):
+            msg = f"event {e.id}: region {region} lies under a lake"
             raise InvalidEventError(msg)
         return region
 

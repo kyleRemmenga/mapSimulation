@@ -608,13 +608,45 @@ def test_a_version_2_planet_keeps_its_stored_rules_with_key_figures_off(tmp_path
     path = tmp_path / "p" / PLANET_FILE
     document = json.loads(path.read_text())
     document["schema_version"] = 2
-    for name in ("figure_chance", "figure_effect"):
+    for name in ("figure_chance", "figure_effect", "scar_effect"):
         del document["config"]["sim"][name]  # (a file written before key figures existed)
     path.write_text(json.dumps(document))
     sim = load_planet(tmp_path / "p").config.sim
     assert sim is not None
-    assert (sim.figure_chance, sim.figure_effect) == (0.0, 0.0)
+    assert (sim.figure_chance, sim.figure_effect, sim.scar_effect) == (0.0, 0.0, 0.0)
     assert sim.sea_range == 5.0
+
+
+def test_a_version_3_planet_keeps_its_stored_rules_with_scars_off(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from cartulary.model import SimParams
+
+    stored = replace(config(), sim=SimParams(sea_range=5.0, sea_bridge=10.0, scar_effect=0.0))
+    save_planet(simulate_planet(stored), tmp_path / "p")
+    path = tmp_path / "p" / PLANET_FILE
+    document = json.loads(path.read_text())
+    document["schema_version"] = 3
+    del document["config"]["sim"]["scar_effect"]  # (a file written before meteor scars existed)
+    path.write_text(json.dumps(document))
+    sim = load_planet(tmp_path / "p").config.sim
+    assert sim is not None
+    assert sim.scar_effect == 0.0
+    assert sim.figure_chance == SimParams().figure_chance  # (schema 3 already had key figures)
+    assert sim.sea_range == 5.0
+
+
+def test_a_version_3_planet_with_default_rules_gets_the_new_defaults(tmp_path: Path) -> None:
+    from cartulary.model import SimParams
+
+    save_planet(simulate_planet(config()), tmp_path / "p")
+    path = tmp_path / "p" / PLANET_FILE
+    document = json.loads(path.read_text())
+    document["schema_version"] = 3
+    path.write_text(json.dumps(document))
+    planet = load_planet(tmp_path / "p")
+    assert planet.config.sim is None
+    assert planet.config.params().scar_effect == SimParams().scar_effect > 0.0
 
 
 def test_a_version_2_planet_with_default_rules_loads_and_gets_the_new_defaults(
@@ -691,6 +723,29 @@ def test_the_dms_hand_pins_a_disaster_in_a_planets_history(client: TestClient) -
     # it is saved: a fresh read of the planet still has it
     assert [e["id"] for e in pinned_events(client)] == [event["id"]]
     assert client.get("/api/planets/gaia").json()["event_count"] == body["event_count"]
+
+
+def test_a_planets_state_lists_the_scars_a_meteor_left(client: TestClient) -> None:
+    make(client)
+    quiet = client.get("/api/planets/gaia/state?time=0").json()
+    assert quiet["scars"] == {}
+    response = client.post(
+        "/api/planets/gaia/hand",
+        json={
+            "order": "disaster",
+            "time": 150.0,
+            "region": a_region(client),
+            "disaster": "meteor",
+            "severity": 1.0,
+        },
+    )
+    assert response.status_code == 201, response.text
+    before = client.get("/api/planets/gaia/state?time=149").json()["scars"]
+    after = client.get("/api/planets/gaia/state?time=150").json()["scars"]
+    made = {k: v for k, v in after.items() if k not in before}
+    assert made  # (a worst-case meteor scars somewhere, with the effect on by default)
+    assert {s["kind"] for s in made.values()} <= {"lake", "rich"}
+    assert all(s["from"] == 150.0 for s in made.values())
 
 
 def test_a_pinned_fact_survives_the_future_being_rerolled(client: TestClient) -> None:

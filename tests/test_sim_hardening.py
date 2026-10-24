@@ -70,7 +70,7 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 # but later lore names shifted; the decisions are identical, as DECISIONS shows.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "be2db401c873f365f91faa0749d55904c69755831d9e3109b13cbcc849eadf8c"
+GOLDEN = "75e6c5e4d95281619c24b8628a4907448ea9632c681a1afa0573263a5683fd60"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander", "treaty"})
@@ -90,6 +90,7 @@ NO_LORE_RULES = SimParams(
     vassal_chance=0.0,
     figure_chance=0.0,
     figure_effect=0.0,
+    scar_effect=0.0,
 )
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never
