@@ -48,7 +48,12 @@ culture    actors=(people,), alive; payload.culture {id, name, parent?, customs?
            (one of lore.CULTURE_REASONS). An id the history has not seen defines the culture (name
            needed; parent, if any, must be known); a known id just joins it. Sets the people's
            culture, which only feeds ``kinship`` (a modifier on alliance, trade and war-target
-           odds); an extinction clears it.
+           odds); an extinction clears it. With ``event.region`` set it is a *regional* drift
+           instead: payload.regions (a list holding event.region, all held by the actor) grow into
+           the culture within the realm, the people's own culture unchanged; it is lore only
+           (``regional_culture_of``: it stands while the people holds the region, and revives if it
+           retakes it; nothing
+           in the rules reads it).
 faith      actors=(people,), alive; payload.action (one of lore.FAITH_ACTIONS) and payload.via (one
            of lore.FAITH_VIAS). "found" defines a new faith (payload.faith {id, name, tenets?}; the
            id must be new) and the people follows it; "schism" does the same for a faith that splits
@@ -283,6 +288,9 @@ class WorldState:
         self.rulers: dict[str, Ruler] = {}  # living peoples' current rulers (lore only)
         self.cultures: dict[str, Culture] = {}  # every culture the history has defined
         self.culture_of: dict[str, str] = {}  # living peoples' cultures
+        # region -> (regional culture id, the people it drifted within); stands only while that
+        # people still holds the region (see ``regional_culture_of``)
+        self.regional_cultures: dict[int, tuple[str, str]] = {}
         self.faiths: dict[str, Faith] = {}  # every faith the history has defined
         self.faith_of: dict[str, str] = {}  # living peoples' faiths (a people may have none)
         self.places: dict[str, Place] = {}  # every named place founded (ruined ones too)
@@ -382,6 +390,7 @@ class WorldState:
             tuple(sorted(self.rulers.items())),
             tuple(sorted(self.cultures.items())),
             tuple(sorted(self.culture_of.items())),
+            tuple(sorted(self.regional_cultures.items())),
             tuple(sorted(self.faiths.items())),
             tuple(sorted(self.faith_of.items())),
             tuple(sorted(self.places.items())),
@@ -406,6 +415,7 @@ class WorldState:
         clone.rulers = dict(self.rulers)
         clone.cultures = dict(self.cultures)
         clone.culture_of = dict(self.culture_of)
+        clone.regional_cultures = dict(self.regional_cultures)
         clone.faiths = dict(self.faiths)
         clone.faith_of = dict(self.faith_of)
         clone.places = dict(self.places)
@@ -808,7 +818,41 @@ class WorldState:
                 msg = f"event {e.id}: customs must be a short list of short texts"
                 raise InvalidEventError(msg)
             self.cultures[ident] = Culture(ident, name, parent, customs)
-        self.culture_of[pid] = ident
+        if e.region is None:
+            self.culture_of[pid] = ident
+            return
+        # A regional drift: the people keeps its own culture; these provinces grow apart.
+        if e.payload.get("reason") != "drift":
+            msg = f"event {e.id}: a regional culture can only be a drift"
+            raise InvalidEventError(msg)
+        listed_regions = e.payload.get("regions")
+        if not (
+            isinstance(listed_regions, list)
+            and e.region in listed_regions
+            and len(set(listed_regions)) == len(listed_regions)
+            and all(
+                isinstance(r, int) and not isinstance(r, bool) and self.owner_is(r, pid)
+                for r in listed_regions
+            )
+        ):
+            msg = f"event {e.id}: a regional culture needs regions the people holds"
+            raise InvalidEventError(msg)
+        for region in listed_regions:
+            assert isinstance(region, int)  # noqa: S101 (checked above)
+            self.regional_cultures[region] = (ident, pid)
+
+    def owner_is(self, region: int, pid: str) -> bool:
+        """Does ``pid`` hold ``region`` (False for a region off the map)?"""
+        return 0 <= region < len(self.owner) and self.owner[region] == pid
+
+    def regional_culture_of(self, region: int) -> str | None:
+        """The regional culture of ``region`` while the people it drifted within still holds it.
+
+        Derived from who holds the region now, never stored: a conquered or seceded province falls
+        back to its new holder's culture. It is lore only; ``kinship`` never reads it.
+        """
+        entry = self.regional_cultures.get(region)
+        return entry[0] if entry is not None and self.owner_is(region, entry[1]) else None
 
     def kinship(self, a: str, b: str) -> float:
         """How close two peoples' cultures are: 1 the same, 0.5 related (a common ancestor), else 0.

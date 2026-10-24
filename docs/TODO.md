@@ -39,10 +39,11 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Inbox
 - [ ] Bug report: planets may not be saving (the DM's report; not reproduced yet). Check by creating a planet, restarting the server with the same `--root`, and reloading the page. Planets are stored in a hidden `<root>/.planets/<slug>/planet.json`, apart from the flat projects, so they may look missing if the server was started with a different `--root` or the folder is hidden; also check for a failure that the page only shows briefly as a toast, an old schema-1 planet file that is now refused, and the "unreadable" entries in the planet list.
-- [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
+- [ ] A province that secedes after drifting regionally should take its regional culture as its inherited one, and a regional culture could feed `kinship` (today it is lore only).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Isolation can drift a cut-off province's culture without a full secession: a regional `culture` event (`event.region`, `payload.regions`) inside one realm, lore only (`isolation_effect`, lore stream).
 - [x] Planets: region names (generated per region, DM-renamable from the region panel, anchored to a lat/lon so they follow their place when the region size changes) and name labels on the globe and flat views (a Names toggle; the most important place name is written beneath).
 - [x] Shared page code: `h`, `section`, `setChildren`, `readFold` now live in `web/dom.js` and the people-details builder in `web/details.js`, used by both the flat and planet pages (one `h`: properties when the element has one, else attributes; listener names lowercased). No behaviour change; `tests/web/dom.test.mjs`.
 - [x] Vassalage follow-ups: the DM's hand can order a vassalage (`vassalize`, suzerain first; refused up front when the pair is allied, at war, already bound or capped) and end one (`release_vassal`); the map draws gold borders between a suzerain's land and its vassal's (`lib.js vassalEdges`, Layers: "Vassal ties"); the timeline comparison counts vassalages (submissions only, `compare.timeline_stats`).
