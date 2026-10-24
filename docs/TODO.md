@@ -22,6 +22,8 @@ Add one with `/todo <idea>` or by editing this file.
 
 - [ ] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Keep both themes working in light and dark and at phone width, and keep text legible and controls accessible; the two pages share `style.css`, so each style needs its own layer rather than a fork.
 
+- [ ] Many more map templates, and drier worlds: expand the generator (`mapgen._PROFILES`, and the planet generator that reuses them) well beyond today's seven so worlds look less alike and less like water-dominated Earth: land-heavy and desert worlds, ice worlds, ocean-poor planets with seas as the exception, rift and canyon worlds, supercontinents, moon-like cratered rock, jungle and swamp worlds. Give each template its own land share, climate bands and feature mix; new templates must not change the maps existing ones make (saved projects and the pinned fingerprints stay as they are).
+
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
 - [ ] Ask questions across the whole history: index the events (RAG over the chronicle, lore and state) so the DM can prompt about details anywhere in the sim and get answers that cite events. Shares the open model/key question with the AI summaries above.
@@ -29,16 +31,21 @@ Add one with `/todo <idea>` or by editing this file.
 ## Export and sharing
 
 ## Simulation and tuning
-- [ ] Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
 - [ ] Vassalage follow-ups: DM-hand orders to bind or release a vassal, vassal borders drawn on the map, and a vassalage count in the timeline comparison.
 
 - [ ] Disasters change the geography: a volcano, flood or meteor reshapes the terrain itself (new mountains, lakes, coast), not just ruins a region for a while. Needs a decision on how it stays event-sourced and derived (terrain changes recorded in the event payload, applied on read) and on its effect on region layout and the history guard.
 
 - [ ] Key figures: now and then a notable person (a conqueror, prophet, reformer, great ruler) appears in a people and shifts the world more than ordinary rulers do. Today rulers and commanders are lore only and decide nothing. Needs a decision on how they act on the rules (a temporary trait or strength boost, a war, a schism or a reform) without breaking determinism or the lore/fate stream split, and on how the DM can place or remove one.
 
+- [ ] Dead zones: the DM paints an area (regions, or cells on a flat map or planet) where living is difficult or impossible to some degree (a wasteland, a plague land, a barrier), to split a people or a realm in two, then re-simulates from there. Needs a decision on how it is stored (a recorded fact with a start year, like a disaster's ruins, so changing it later cannot invalidate saved history) and on how it acts on the rules (capacity, settlement, expansion odds, isolation splits).
+
+- [ ] Meteor aftermath: a meteor may turn some of the regions it hits into water (an impact lake or sea), or leave a resource-rich zone (a mining or ore bonanza) in its crater; a rich zone gets its own symbol on the map and in the key. A special case of the geography item above, and it needs the same decision on how a changed region stays event-sourced (recorded in the disaster's payload), plus a new region trait the rules can read (richer land value or capacity).
+
 ## Tooling
 
 ## Inbox
+- [ ] Bug report: planets may not be saving (the DM's report; not reproduced yet). Check by creating a planet, restarting the server with the same `--root`, and reloading the page. Planets are stored in a hidden `<root>/.planets/<slug>/planet.json`, apart from the flat projects, so they may look missing if the server was started with a different `--root` or the folder is hidden; also check for a failure that the page only shows briefly as a toast, an old schema-1 planet file that is now refused, and the "unreadable" entries in the planet list.
+- [ ] Several projects at once: keep and work on more than one world at the same time. Projects (and planets) are already saved side by side, so this needs pinning down: several open at once in the page (tabs or a switcher that keeps each one's view), running two simulations without one refusing the other (a project's change takes a fail-fast lock and heavy work has a few global slots), or keeping several saved versions of one world to branch from.
 - [ ] Share the page code the planet page copied from `main.js` (`h`, `section`, `setChildren`, and the people-details builder in `planet_details.js`) so the flat and planet pages use one set; `main.js` has slightly different `h` semantics, so move it carefully.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 (new ideas land here; sort them into a heading when we next look)
