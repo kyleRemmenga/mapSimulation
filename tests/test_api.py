@@ -1529,3 +1529,10 @@ def test_thin_rivers_can_be_kept_when_a_picture_is_shrunk(client: TestClient) ->
     ).json()
     assert watery(again)
     assert not watery(client.get("/api/projects/dry/terrain").json())  # nothing saved
+
+
+def test_the_ui_files_are_revalidated_on_every_load(client: TestClient) -> None:
+    for path in ("/", "/planet.js", "/main.js"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-cache"
