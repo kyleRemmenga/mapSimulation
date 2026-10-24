@@ -16,7 +16,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 - [ ] Planets: import a flat picture of a map onto a planet (resample an equirectangular picture onto the cells, using the same palette and detail reading as flat maps).
 
-- [ ] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Keep both themes working in light and dark and at phone width, and keep text legible and controls accessible; the two pages share `style.css`, so each style needs its own layer rather than a fork.
 
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
@@ -43,6 +42,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Shipped as `style-medieval.css` (`body.flat-page`) and `style-scifi.css` (`body.planet-page`), token-only layers over `style.css`.
 - [x] Isolation can drift a cut-off province's culture without a full secession: a regional `culture` event (`event.region`, `payload.regions`) inside one realm, lore only (`isolation_effect`, lore stream).
 - [x] Planets: region names (generated per region, DM-renamable from the region panel, anchored to a lat/lon so they follow their place when the region size changes) and name labels on the globe and flat views (a Names toggle; the most important place name is written beneath).
 - [x] Shared page code: `h`, `section`, `setChildren`, `readFold` now live in `web/dom.js` and the people-details builder in `web/details.js`, used by both the flat and planet pages (one `h`: properties when the element has one, else attributes; listener names lowercased). No behaviour change; `tests/web/dom.test.mjs`.
