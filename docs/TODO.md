@@ -7,7 +7,21 @@ Add one with `/todo <idea>` or by editing this file.
 ## Interface
 - [ ] Real maps, next steps: rivers and roads drawn on the picture as water/land features.
 
-- [ ] Planet mode (in progress, separate from the flat map): simulate on a sphere shown as a rotatable globe and a flat projection side by side, live while it plays. Decided: equal-area sphere cells (a subdivided icosahedron), 3-D-noise terrain, regions on the cell graph. Built so far (`cartulary.planet`): sphere tiling, terrain, regions, sea gaps, and the engine runs on a `PlanetMap` unchanged through `RegionGraph`. Next: the browser workspace (globe + projection from one cell raster, driven by the timeline), a `geometry` project setting and storage, then painting/stamps, picture-to-planet import, rivers and area-weighted capacity.
+- [ ] Planet mode (in progress, separate from the flat map): simulate on a sphere shown as a rotatable globe and a flat projection side by side, live while it plays. Built: sphere tiling, 3-D-noise terrain, regions, sea gaps, the engine on a `PlanetMap` through `RegionGraph`, saved planets with a setup dialog (peoples, rules, world), a preview, and the planet page. Still to do: the planet editing items below, plus rivers and area-weighted capacity (capacity ignores `Sphere.weight`).
+
+
+
+- [ ] Planets: freeze a year and preview other futures from it, and compare timelines (the flat map's variants and compare, on a planet). Re-rolling the future from an event already works.
+
+- [ ] Planets: paint terrain and drop stamps (mountains, lakes, rivers, forest, desert, island) on the sphere, saved as corrections that survive a re-simulation. Needs cell addressing for corrections on a sphere (today flat ones are x,y) and a brush that works in both views.
+
+- [ ] Planets: import a flat picture of a map onto a planet (resample an equirectangular picture onto the cells, using the same palette and detail reading as flat maps).
+
+- [ ] Planets: region names (generated and DM-editable, kept by position across layout changes) and named place labels on both views.
+
+- [ ] Planets: the reading views the flat map has (Relations, the per-people Details page with rulers, wars, culture and faith, colour-by culture or faith, history filters, ages of the world, region story) and export (Markdown chronicle, printable page). These are derived from events, so they mostly port without new rules.
+
+- [ ] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Keep both themes working in light and dark and at phone width, and keep text legible and controls accessible; the two pages share `style.css`, so each style needs its own layer rather than a fork.
 
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
@@ -30,6 +44,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Planets: the DM's hand and editing the history. `edit.py` and `hand.py` are generic over an `EditableWorld` protocol (a flat `Project` and a `Planet` both provide it), so a planet gets pinned events, the hand's orders, rewording/moving/deleting events and re-rolling the future through `/api/planets/{slug}/hand`, `/events/{id}` and `/reroll`; a settings change re-runs the history but carries the pins over (dropping them, with the reason, when the world itself changed). The planet page has a hand panel, Edit buttons and pinned/yours badges in the log, and a pinned-only filter.
 - [x] Renamed the project to Cartulary: the Python package is now `cartulary` (`python -m cartulary.api`), with the display name, UI title, docs and CI updated. Saved projects hold no package name, so they are unaffected. The GitHub repository and the local folder are still called `mapSimulation` (renaming those is the owner's step).
 - [x] Vassalization: on a decisive win (not a rout) the victor may bind the loser as a vassal instead of taking land (`SimParams.vassal_chance`, default 0.35; 0 = off; schema 8 zeroes it for saved projects). A `vassal` event kind (submit/release); a vassal pays `tribute_share` (0.15) of its capacity to its suzerain, answers its calls to war, picks no wars of its own, and may revolt (`revolt_chance`, a war with cause `rebellion`) or be released after about `vassal_years` (120). Balance, 36 worlds x 1000 years, `vassal_chance` 0 -> 0.35: 4 peoples wars/century 1.01 -> 1.01, extinct share 0.157 -> 0.130, 3.6 vassalages and 1.0 revolts per world; 8 peoples 1.84 -> 1.69, 0.295 -> 0.233, 7.1 and 1.8.
 - [x] Review follow-up: `_river_crossings` joined bays and lake slivers. Shipped as a new region layout (3, `LAYOUT_RIVERS`: only a thin line of water of at least 6 cells is a river) rather than a history change, so layouts 1 and 2 and `GOLDEN` are untouched.

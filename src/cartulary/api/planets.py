@@ -12,8 +12,10 @@ import math
 import re
 import shutil
 import threading
-from collections.abc import Generator
+import time
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -22,6 +24,7 @@ from fastapi import APIRouter, Query
 from fastapi import Path as PathParam
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from cartulary.api.models import EditBody, HandBody, RerollBody, warning_view
 from cartulary.api.store import (
     SLUG_PATTERN,
     BusyError,
@@ -29,6 +32,19 @@ from cartulary.api.store import (
     NotFoundError,
     OverloadedError,
 )
+from cartulary.edit import (
+    EditResult,
+    EditWarning,
+    Mode,
+    carried_facts,
+    delete_event,
+    edit_event,
+    insert_event,
+    new_event_id,
+    reroll,
+    warnings_in,
+)
+from cartulary.hand import order_event
 from cartulary.mapgen import Template
 from cartulary.mapgrid import Terrain
 from cartulary.model import Event, People, SimParams
@@ -51,6 +67,8 @@ from cartulary.sim.state import Place, WorldState
 MAX_PLANETS = 30
 MAX_HEAVY = 2
 MAX_LISTED_EVENTS = 20_000
+MAX_CARRIED = 30  # pinned events one settings change will carry over (each re-runs the future)
+CARRY_SECONDS = 25.0  # ...and the time it may spend on them before the rest are dropped
 CACHE_SIZE = 3  # planets kept loaded (each can hold up to MAX_EVENTS events)
 _SLUG = re.compile(SLUG_PATTERN)
 Slug = Annotated[str, PathParam(pattern=SLUG_PATTERN)]
@@ -346,8 +364,14 @@ def state_payload(planet: Planet, state: WorldState, at: float) -> dict[str, Any
 
 
 def events_payload(planet: Planet) -> dict[str, Any]:
-    """The chronicle for the log (rulers' successions and notes left out), oldest first."""
-    story = [e for e in planet.events if e.kind.value not in ("succession", "note")]
+    """The chronicle for the log, oldest first. Rulers' successions are left out, and so are notes
+    except the DM's own and the warnings left by pinned events that could not happen."""
+    story = [
+        e
+        for e in planet.ordered_events()
+        if e.kind.value != "succession"
+        and (e.kind.value != "note" or e.pinned or e.payload.get("warning"))
+    ]
     listed = [
         {
             "id": e.id,
@@ -356,6 +380,9 @@ def events_payload(planet: Planet) -> dict[str, Any]:
             "actors": list(e.actors),
             "region": e.region,
             "text": e.text,
+            "pinned": e.pinned,
+            "source": e.source,
+            "warning": bool(e.payload.get("warning")),
         }
         for e in story[:MAX_LISTED_EVENTS]
     ]
@@ -364,6 +391,43 @@ def events_payload(planet: Planet) -> dict[str, Any]:
         "events": listed,
         "truncated": len(story) > MAX_LISTED_EVENTS,
     }
+
+
+def _carry_facts(
+    old: Planet, new: Planet
+) -> tuple[Planet, tuple[EditWarning, ...], list[dict[str, Any]]]:
+    """Put the DM's facts from ``old`` into a freshly run ``new`` planet where they can still
+    happen. Returns the planet, the warnings of pinned events that could not, and a note for each
+    fact that was dropped (with the reason)."""
+    facts = carried_facts(old.events)
+    if not facts:
+        return new, (), []
+    same_world = (
+        old.config.template,
+        old.config.seed,
+        old.config.frequency,
+        old.config.target_cells_per_region,
+    ) == (
+        new.config.template,
+        new.config.seed,
+        new.config.frequency,
+        new.config.target_cells_per_region,
+    )
+    dropped: list[dict[str, Any]] = []
+    deadline = time.monotonic() + CARRY_SECONDS
+    for number, fact in enumerate(facts):
+        note = {"time": fact.time, "kind": fact.kind.value, "text": fact.text[:200]}
+        if not same_world:
+            dropped.append({**note, "reason": "the world changed, so its regions are different"})
+            continue
+        if number >= MAX_CARRIED or time.monotonic() > deadline:
+            dropped.append({**note, "reason": "too many pinned events to carry over at once"})
+            continue
+        try:  # (a fresh id: the new run's own events may already use the old one)
+            new = insert_event(new, replace(fact, id=new_event_id(new)), mode="resimulate").project
+        except ValueError as exc:  # (a ProjectError, or a stale pin the reducer refuses)
+            dropped.append({**note, "reason": str(exc)[:300]})
+    return new, warnings_in(new), dropped
 
 
 def planet_router(root: Path) -> APIRouter:
@@ -402,17 +466,74 @@ def planet_router(root: Path) -> APIRouter:
     def update_planet(slug: Slug, body: PlanetUpdate) -> dict[str, Any]:
         """Change a planet's settings, peoples or rules and run its history again.
 
-        Everything in a planet's history follows from these, so the old history is replaced.
+        The history is run afresh from the new settings, but the DM's facts (pinned events) are
+        kept and re-applied wherever they can still happen. A different world (kind, seed, detail
+        or region size) has different regions, so then every pin is dropped, and the response
+        says how many. The ones that no longer fit are listed in ``dropped_pins``.
         """
+        config = _parse_config(body.model_dump(mode="json"))
         if not store.exists(slug):
             raise NotFoundError(f"planet {slug!r}")
-        config = _parse_config(body.model_dump(mode="json"))
-        with store.lock(slug), store.heavy():
-            if not store.exists(slug):  # (deleted while this request waited)
-                raise NotFoundError(f"planet {slug!r}")
-            planet = simulate_planet(config)
-            store.replace(slug, planet)
-        return summary(slug, planet)
+        with store.lock(slug):
+            try:
+                old: Planet | None = store.load(slug)
+            except ProjectError:
+                old = None  # (an unreadable planet can still be overwritten with fresh settings)
+            with store.heavy():
+                planet = simulate_planet(config)
+                warnings: tuple[EditWarning, ...] = ()
+                dropped: list[dict[str, Any]] = []
+                if old is not None:
+                    planet, warnings, dropped = _carry_facts(old, planet)
+                store.replace(slug, planet)
+        return {
+            **summary(slug, planet),
+            "edit_warnings": [warning_view(w) for w in warnings],
+            "dropped_pins": dropped,
+        }
+
+    def edited(slug: str, change: Callable[[Planet], EditResult[Planet]]) -> dict[str, Any]:
+        """Load, change and save one planet under its lock (as the flat routes' ``mutate``)."""
+        with store.lock(slug):
+            current = store.load(slug)  # (takes its own slot on a cache miss: never nest them)
+            with store.heavy():
+                result = change(current)
+                store.replace(slug, result.project)
+        return {
+            **summary(slug, result.project),
+            "edit_warnings": [warning_view(w) for w in result.warnings],
+        }
+
+    @router.post("/{slug}/hand", status_code=201)
+    def hand_order(slug: Slug, body: HandBody) -> dict[str, Any]:
+        """Order a disaster, war, alliance or the like at a moment; the future re-runs."""
+
+        def change(p: Planet) -> EditResult[Planet]:
+            event = order_event(
+                p,
+                new_event_id(p),
+                body.order,
+                body.time,
+                actors=tuple(body.actors),
+                region=body.region,
+                disaster=body.disaster,
+                severity=body.severity,
+            )
+            return insert_event(p, event, mode="resimulate")
+
+        return edited(slug, change)
+
+    @router.patch("/{slug}/events/{event_id}")
+    def patch_event(slug: Slug, event_id: str, body: EditBody) -> dict[str, Any]:
+        return edited(slug, lambda p: edit_event(p, event_id, body.patch, mode=body.mode))
+
+    @router.delete("/{slug}/events/{event_id}")
+    def remove_event(slug: Slug, event_id: str, mode: Mode = "resimulate") -> dict[str, Any]:
+        return edited(slug, lambda p: delete_event(p, event_id, mode=mode))
+
+    @router.post("/{slug}/reroll")
+    def reroll_future(slug: Slug, body: RerollBody) -> dict[str, Any]:
+        return edited(slug, lambda p: reroll(p, body.from_time, variant=body.variant))
 
     @router.post("/new-peoples")
     def new_peoples(body: NewPeoplesBody) -> dict[str, Any]:

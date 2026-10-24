@@ -803,7 +803,6 @@ await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
 
   // the setup dialog: add a people (made up and random), change a rule, and run the history again
   const rows = () => page.locator("#peoples .people-row").count();
-  const peoplesBefore = await rows();
   await page.click("#setup-planet");
   await page.waitForSelector("#setup-dialog[open]");
   await assertNoStrayText(page, "#setup-dialog");
@@ -816,12 +815,38 @@ await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
   await page.locator("#setup-dialog .rules-grid label", { hasText: "War chance" }).locator("input").fill("0.3");
   await page.click("#setup-dialog .apply-setup");
   await page.waitForSelector("#setup-dialog", { state: "hidden", timeout: 60000 });
-  await page.waitForFunction((n) => document.querySelectorAll("#peoples .people-row").length > n, peoplesBefore, { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelector("#peoples").innerText.includes("Redwater Clans"), null, { timeout: 30000 });
   assert.ok(await page.locator("#peoples", { hasText: "Redwater Clans" }).count(), "the added people is in the history");
   const saved = await page.evaluate(async () => (await (await fetch("/api/planets/smoke")).json()).config.peoples.length);
   assert.equal(saved, 6, "the planet now starts with the four generated peoples plus the two added");
   assert.ok((await rows()) >= 6);
   await assertNoStrayText(page, "#peoples");
+
+  // the DM's hand and the event editor: order a disaster, see it pinned as ours, reword it, delete it
+  for (const fraction of [0.2, 0.3, 0.4, 0.5, 0.6]) {
+    await page.mouse.click(flat.x + flat.width * fraction, flat.y + flat.height * 0.45);
+    if (await page.locator("#region strong").count()) break;
+  }
+  if (!(await page.evaluate(() => document.querySelector('[data-fold="hand"]').open))) await page.click('[data-fold="hand"] > summary');
+  await page.fill('#hand input[name="time"]', "100");
+  page.once("dialog", (d) => d.accept());
+  await page.click('#hand button[type="submit"]');
+  await page.check("#log-pinned"); // (the recent log is only the last events; the DM's facts have a filter)
+  await page.waitForFunction(() => document.querySelector("#log").innerText.includes("yours"), null, { timeout: 30000 });
+  await assertNoStrayText(page, "#log");
+  assert.ok(await page.locator("#region strong").count(), "the selected region survives the planet reloading");
+  const mine = page.locator("#log .event-row", { hasText: "yours" }).first();
+  await mine.locator("button.edit").click();
+  await page.waitForSelector("#edit-dialog[open]");
+  await page.fill('#edit-dialog textarea[name="text"]', "The Great Flood of the smoke test.");
+  await page.click('#edit-dialog button[value="save"]');
+  await page.waitForFunction(() => document.querySelector("#log").innerText.includes("The Great Flood of the smoke test."), null, { timeout: 30000 });
+  await page.locator("#log .event-row", { hasText: "The Great Flood of the smoke test." }).first().locator("button.edit").click();
+  await page.waitForSelector("#edit-dialog[open]");
+  page.once("dialog", (d) => d.accept());
+  await page.click('#edit-dialog button.danger');
+  await page.waitForFunction(() => !document.querySelector("#log").innerText.includes("The Great Flood of the smoke test."), null, { timeout: 30000 });
+  await page.uncheck("#log-pinned");
 
   // dragging the globe turns it (the picture changes) and a click on it selects too
   const before = await page.evaluate(() => document.querySelector("#globe").toDataURL());

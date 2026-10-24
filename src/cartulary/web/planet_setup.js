@@ -29,7 +29,7 @@ export function uniqueId(name, taken) {
  * Opens the dialog `dialog` (with an empty `.setup-body` and an `.apply-setup` button) for a planet.
  * `summary` is `GET /planets/{slug}`; `selected` is the region selected on the page (a homeland
  * can be set from it); `api` is the page's fetch helper; `apply(body)` runs the new settings and
- * `done()` follows once the dialog has closed (a failure there must not look like a failed apply).
+ * `done(result)` (the apply's result) follows once the dialog has closed (a failure there must not look like a failed apply).
  */
 export function openSetup({ dialog, summary, selected, api, apply, done = () => {} }) {
   const draft = structuredClone({ ...summary.config, sim: summary.sim });
@@ -215,11 +215,12 @@ export function openSetup({ dialog, summary, selected, api, apply, done = () => 
     cancelButton.disabled = true;
     applyButton.textContent = "Running the history…";
     let applied = false;
+    let result = null;
     try {
       const { peoples, sim, name, template, seed, frequency, target_cells_per_region: target, start_year: start, end_year: end } = draft;
       // (rules the DM never touched stay "the defaults for this size", so a new detail rescales the seas)
       const rules = saved.sim === null && !rulesTouched ? null : sim;
-      await apply({ name: name.trim(), template, seed, frequency, target_cells_per_region: target, start_year: start, end_year: end, peoples, sim: rules });
+      result = await apply({ name: name.trim(), template, seed, frequency, target_cells_per_region: target, start_year: start, end_year: end, peoples, sim: rules });
       applied = true;
     } catch (error) {
       say(error.message);
@@ -231,7 +232,7 @@ export function openSetup({ dialog, summary, selected, api, apply, done = () => 
     }
     if (applied) {
       dialog.close();
-      await done();
+      await done(result);
     }
   };
   cancelButton.onclick = () => { if (!busy) dialog.close(); };

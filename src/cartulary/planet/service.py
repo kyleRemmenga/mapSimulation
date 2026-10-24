@@ -7,8 +7,9 @@ settings and replayed from the events, so a saved planet can never disagree with
 
 import json
 import random
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -31,7 +32,7 @@ from cartulary.planet.regions import PlanetMap, build_planet_regions
 from cartulary.planet.render import cell_raster
 from cartulary.planet.sphere import Sphere, make_sphere
 from cartulary.planet.terrain import generate_planet_terrain
-from cartulary.project import ProjectError
+from cartulary.project import ProjectError, region_ids
 from cartulary.sim.engine import simulate
 from cartulary.sim.setup import assign_homes, generate_peoples
 from cartulary.sim.state import InvalidEventError, SimContext, WorldState, replay
@@ -83,12 +84,43 @@ class Planet:
     peoples: tuple[People, ...]  # the starting peoples; those born in the history come from events
     events: tuple[Event, ...]
 
-    @property
+    @cached_property
     def context(self) -> SimContext:
         return SimContext(self.map, {p.id: p for p in self.peoples}, self.config.params())
 
     def all_peoples(self) -> tuple[People, ...]:
         return (*self.peoples, *derived_peoples(self.events))
+
+    # ---- what editing needs (see ``edit.EditableWorld``) ----------------------------------
+
+    @property
+    def start_year(self) -> float:
+        return self.config.start_year
+
+    @property
+    def end_year(self) -> float:
+        return self.config.end_year
+
+    @property
+    def seed(self) -> int:
+        return self.config.seed
+
+    def ordered_events(self) -> tuple[Event, ...]:
+        """Events in chronological order (stable for equal times)."""
+        return tuple(sorted(self.events, key=lambda e: e.time))
+
+    def edit_context(self) -> SimContext:
+        # (a planet's regions are rebuilt from its settings and checked against the saved layout
+        # fingerprint on load, so its history can never refer to a different layout)
+        return self.context
+
+    def with_events(self, events: Sequence[Event]) -> "Planet":
+        count = len(self.map.regions)
+        for event in events:  # (as a flat project: every region id must exist on this planet)
+            if any(region >= count for region in region_ids(event)):
+                msg = f"event {event.id} refers to a region this planet does not have"
+                raise ProjectError(msg)
+        return replace(self, events=tuple(events))
 
     def state_at(self, time: float) -> WorldState:
         """The world after every event up to ``time``."""

@@ -501,6 +501,18 @@ export const SIM_LABELS = {
   vassal_years: "Vassalage length (years)",
 };
 
+/** What the DM's hand can order (value, label), and the kinds of disaster it can send. */
+export const HAND_ORDERS = [
+  ["disaster", "A disaster strikes"],
+  ["war", "One people declares war"],
+  ["alliance", "Two peoples ally"],
+  ["break_alliance", "An alliance is broken"],
+  ["open_trade", "A trade route opens"],
+  ["close_trade", "A trade route closes"],
+  ["extinction", "A people dies out"],
+];
+export const DISASTERS = ["flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor"];
+
 export const SIDE_MIN_REM = 24;
 export const SIDE_MAX_REM = 60;
 export const SIDE_DEFAULT_REM = 32;

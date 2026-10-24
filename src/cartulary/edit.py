@@ -35,15 +35,15 @@ import json
 import math
 import random
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
-from typing import Any, Literal, cast
+from typing import Any, Literal, Protocol, Self, cast
 
 from pydantic import TypeAdapter, ValidationError
 
 from cartulary.lore import MAX_NAME
 from cartulary.model import Event, EventKind, People, children_of, people_payload
-from cartulary.project import EventNotFoundError, Project, ProjectError
+from cartulary.project import EventNotFoundError, ProjectError
 from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 from cartulary.sim.state import InvalidEventError, SimContext, WorldState, replay
 
@@ -70,9 +70,43 @@ class EditWarning:
     note_id: str
 
 
+class EditableWorld(Protocol):
+    """What editing needs of a world: a flat ``Project`` and a planet both provide it.
+
+    The edit functions are generic over it and give back the same kind of world, edited.
+    """
+
+    @property
+    def events(self) -> tuple[Event, ...]: ...
+
+    @property
+    def start_year(self) -> float: ...
+
+    @property
+    def end_year(self) -> float: ...
+
+    @property
+    def seed(self) -> int: ...
+
+    def ordered_events(self) -> tuple[Event, ...]: ...
+
+    def all_peoples(self) -> tuple[People, ...]: ...
+
+    def edit_context(self) -> SimContext:
+        """Replay and re-simulation inputs (raises ``ProjectError`` if the history cannot be
+        edited, for example because the map layout changed)."""
+        ...
+
+    def with_events(self, events: Sequence[Event]) -> Self:
+        """The same world with a new history (checked; raises ``ProjectError`` if invalid)."""
+        ...
+
+
 @dataclass(frozen=True)
-class EditResult:
-    project: Project
+class EditResult[W: EditableWorld]:
+    """The edited world (``project`` is a ``Project`` or a planet) and any skipped-pin warnings."""
+
+    project: W
     warnings: tuple[EditWarning, ...] = ()
 
 
@@ -82,13 +116,13 @@ class EditResult:
 _LORE_KINDS = frozenset({EventKind.SUCCESSION, EventKind.CULTURE, EventKind.FAITH, EventKind.PLACE})
 
 
-def edit_event(
-    project: Project,
+def edit_event[W: EditableWorld](
+    project: W,
     event_id: str,
     patch: Mapping[str, object],
     *,
     mode: Mode | None = None,
-) -> EditResult:
+) -> EditResult[W]:
     """Change fields of an existing event (see ``EDITABLE_FIELDS``) and pin it as the DM's.
 
     ``kind`` may be given as text and ``actors`` as a list. Without ``mode``, an edit that only
@@ -119,7 +153,7 @@ def edit_event(
     return _change(project, remove=old, add=new, mode=chosen)
 
 
-def edit_born_people(project: Project, updated: People) -> EditResult:
+def edit_born_people[W: EditableWorld](project: W, updated: People) -> EditResult[W]:
     """Replace a people born by a split with ``updated`` (same id) inside its birth event.
 
     The child lives only in its event's payload, so this is a record edit of that event, which
@@ -147,7 +181,7 @@ def edit_born_people(project: Project, updated: People) -> EditResult:
 RENAMEABLE = ("war", "faith", "culture", "place")  # what rename_lore can rename
 
 
-def rename_lore(project: Project, kind: str, ident: str, name: str) -> EditResult:
+def rename_lore[W: EditableWorld](project: W, kind: str, ident: str, name: str) -> EditResult[W]:
     """Give a war, faith, culture or place a new name everywhere the record uses it.
 
     ``ident`` is the thing's id (a war is known by its current name). The name is rewritten in
@@ -231,17 +265,21 @@ def rename_lore(project: Project, kind: str, ident: str, name: str) -> EditResul
                 source="dm" if pinned and not event.pinned else event.source,
             )
         )
-    ctx = _context(project)
-    _replay_or_conflict(ctx, events, project.config.start_year, "that rename broke the history")
-    return EditResult(_rebuilt(project, events), ())
+    ctx = project.edit_context()
+    _replay_or_conflict(ctx, events, project.start_year, "that rename broke the history")
+    return EditResult(project.with_events(events), ())
 
 
-def delete_event(project: Project, event_id: str, *, mode: Mode = "resimulate") -> EditResult:
+def delete_event[W: EditableWorld](
+    project: W, event_id: str, *, mode: Mode = "resimulate"
+) -> EditResult[W]:
     """Remove an event (and, in ``"resimulate"`` mode, regenerate what followed it)."""
     return _change(project, remove=_find(project, event_id), add=None, mode=mode)
 
 
-def insert_event(project: Project, event: Event, *, mode: Mode = "resimulate") -> EditResult:
+def insert_event[W: EditableWorld](
+    project: W, event: Event, *, mode: Mode = "resimulate"
+) -> EditResult[W]:
     """Add a new event as the DM's pinned fact. Its id must be unused (see ``new_event_id``)."""
     if event.id in all_ids(project):
         msg = f"an event with id {event.id!r} already exists (or was skipped into a warning)"
@@ -250,14 +288,14 @@ def insert_event(project: Project, event: Event, *, mode: Mode = "resimulate") -
     return _change(project, remove=None, add=pinned, mode=mode)
 
 
-def reroll(project: Project, from_time: float, *, variant: int = 0) -> EditResult:
+def reroll[W: EditableWorld](project: W, from_time: float, *, variant: int = 0) -> EditResult[W]:
     """Regenerate all unpinned simulated history from ``from_time`` on (``variant`` re-rolls)."""
     return _change(
         project, remove=None, add=None, mode="resimulate", cut=from_time, variant=variant
     )
 
 
-def new_event_id(project: Project, prefix: str = "dm") -> str:
+def new_event_id(project: EditableWorld, prefix: str = "dm") -> str:
     """An unused event id such as ``dm000001``; ids are never reused below the highest in use."""
     used = all_ids(project)
     pattern = re.compile(re.escape(prefix) + r"(\d{6,})")
@@ -272,7 +310,7 @@ def new_event_id(project: Project, prefix: str = "dm") -> str:
     return f"{prefix}{n:06d}"
 
 
-def all_ids(project: Project) -> set[str]:
+def all_ids(project: EditableWorld) -> set[str]:
     """Every event id in use: live events plus originals preserved inside warning notes."""
     used = {e.id for e in project.events}
     for event in project.events:
@@ -284,7 +322,21 @@ def all_ids(project: Project) -> set[str]:
     return used
 
 
-def warnings_in(project: Project) -> tuple[EditWarning, ...]:
+def carried_facts(events: Sequence[Event]) -> list[Event]:
+    """The DM's facts in a history, oldest first: the pinned events, and the originals of pinned
+    events that were skipped into warnings (so a fresh run can try them again). Foundings are the
+    world's setup, not facts to carry."""
+    facts: list[Event] = []
+    for event in sorted(events, key=lambda e: e.time):
+        original = _revived(event)
+        if original is not None:
+            facts.append(original)
+        elif event.pinned and event.kind != EventKind.FOUNDING:
+            facts.append(event)
+    return facts
+
+
+def warnings_in(project: EditableWorld) -> tuple[EditWarning, ...]:
     """Every skipped-pinned-event warning currently recorded in the history."""
     return _warnings(project.events)
 
@@ -292,7 +344,7 @@ def warnings_in(project: Project) -> tuple[EditWarning, ...]:
 # ---- machinery ----------------------------------------------------------------------------------
 
 
-def _find(project: Project, event_id: str) -> Event:
+def _find(project: EditableWorld, event_id: str) -> Event:
     for event in project.events:
         if event.id == event_id:
             return event
@@ -303,16 +355,6 @@ def _find(project: Project, event_id: str) -> Event:
 def _short(exc: ValidationError) -> str:
     errors = exc.errors(include_input=False, include_url=False, include_context=False)
     return "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in errors[:3])
-
-
-def _context(project: Project) -> SimContext:
-    if project.layout_status() == "changed":
-        msg = (
-            "the map layout changed since this history was recorded, so its region numbers no "
-            "longer apply; restore the old settings or discard the history before editing"
-        )
-        raise ProjectError(msg)
-    return SimContext(project.region_map(), {p.id: p for p in project.peoples}, project.config.sim)
 
 
 def _replay_or_conflict(
@@ -344,23 +386,23 @@ def _insert(events: list[Event], event: Event, at: int | None) -> list[Event]:
     return out
 
 
-def _change(
-    project: Project,
+def _change[W: EditableWorld](
+    project: W,
     *,
     remove: Event | None,
     add: Event | None,
     mode: Mode,
     cut: float | None = None,
     variant: int = 0,
-) -> EditResult:
-    ctx = _context(project)
+) -> EditResult[W]:
+    ctx = project.edit_context()
     if cut is not None and not (math.isfinite(cut) and abs(cut) <= MAX_YEAR):
         msg = "the time to re-roll from must be a finite year"
         raise ProjectError(msg)
-    if add is not None and not project.config.start_year <= add.time <= project.config.end_year:
+    if add is not None and not project.start_year <= add.time <= project.end_year:
         msg = (
             f"an event at {add.time:g} falls outside the simulated period "
-            f"({project.config.start_year:g} to {project.config.end_year:g})"
+            f"({project.start_year:g} to {project.end_year:g})"
         )
         raise EditConflictError(msg)
     if add is not None:
@@ -373,7 +415,7 @@ def _change(
     ordered = list(project.ordered_events())
     index = next((i for i, e in enumerate(ordered) if remove and e.id == remove.id), None)
     rest = [e for e in ordered if not (remove and e.id == remove.id)]
-    start = project.config.start_year
+    start = project.start_year
 
     if mode == "record":
         events = _insert(rest, add, index) if add else rest
@@ -383,14 +425,12 @@ def _change(
             start,
             "that change would break the history after it; use mode='resimulate' to regenerate it",
         )
-        return EditResult(_rebuilt(project, events), ())
+        return EditResult(project.with_events(events), ())
 
     # Where the history is cut: everything before this position is kept exactly, including events
     # at the same instant that precede the edited one (a war's end just before an extinction).
     if cut is not None:
-        from_time = max(
-            cut, project.config.start_year
-        )  # "before the world began" means "from the start"
+        from_time = max(cut, project.start_year)  # "before the world began" means "from the start"
         cut_index = next((i for i, e in enumerate(rest) if e.time >= from_time), len(rest))
     else:
         positions: list[int] = []
@@ -414,13 +454,13 @@ def _change(
     # nothing by itself. (Culture and faith events still change what follows through the odds
     # they modify, `kinship` and `bond`, and a different history gets different fate-stream draws.)
     lore_anchor = anchor is not None and anchor.kind in _LORE_KINDS
-    key = f"{project.config.seed}:resim:{'lore' if lore_anchor else anchor.id if anchor else 'all'}"
+    key = f"{project.seed}:resim:{'lore' if lore_anchor else anchor.id if anchor else 'all'}"
     key += f":{sum(e.kind not in _LORE_KINDS for e in project.events)}:{from_time!r}:{variant}"
     engine = _Engine(
         ctx,
         random.Random(key),
         from_time,
-        project.config.end_year,
+        project.end_year,
         random.Random(key + ":disasters"),
         lore_rng=random.Random(key + ":lore"),
         fate_rng=random.Random(key + ":fate"),
@@ -435,7 +475,7 @@ def _change(
             if warning.event_id == add.id:
                 msg = f"that edit cannot happen: {warning.reason}"
                 raise EditConflictError(msg)
-    return EditResult(_rebuilt(project, events), _warnings(result.events))
+    return EditResult(project.with_events(events), _warnings(result.events))
 
 
 def _forced_events(future: list[Event], add: Event | None, from_time: float) -> list[Event]:
@@ -488,12 +528,3 @@ def _warnings(events: tuple[Event, ...] | list[Event]) -> tuple[EditWarning, ...
         except (KeyError, ValueError, TypeError):
             continue
     return tuple(found)
-
-
-def _rebuilt(project: Project, events: list[Event]) -> Project:
-    rebuilt = project.evolve(events=tuple(events))
-    if project.layout_status() == "not-applicable" and rebuilt.has_region_references():
-        # the first region ids to enter this project: record the layout they refer to
-        rebuilt = rebuilt.evolve(layout=project.region_map().fingerprint())
-    rebuilt.validate_references()
-    return rebuilt

@@ -3,6 +3,7 @@
 // from the server is inserted with textContent only.
 import { TERRAIN_COLORS, decodeRle, drawPlaceMark, formatYear, hexToRgb, placeLabel, placeMark } from "./lib.js";
 import { h } from "./planet_dom.js";
+import { eventBadges, openEventEditor, renderHand } from "./planet_edit.js";
 import { openSetup } from "./planet_setup.js";
 import {
   dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel,
@@ -31,6 +32,7 @@ const S = {
   playing: 0, // token of the running playback loop (0 = stopped)
   flat: null, // the packed flat projection (also what the globe reads)
   dragging: null,
+  handKept: {}, // what the DM's hand form was left showing (it survives re-renders)
   generation: 0, // bumped on every planet switch: late replies for another planet are dropped
 };
 
@@ -103,6 +105,7 @@ async function loadPlanet(slug) {
   const [summary, globe, events] = loaded;
   if (generation !== S.generation) return;
   S.slug = slug;
+  S.handKept = {}; // (a year typed for another planet means nothing here)
   S.world = null; // (the old world's owners must not be read against the new planet's regions)
   S.summary = summary;
   S.width = globe.width;
@@ -249,7 +252,28 @@ function render() {
   renderTimeline();
   renderPeoples();
   renderRegion();
+  renderHand($("#hand"), editing());
   renderLog();
+}
+
+/** What the editing module needs of the page. */
+function editing() {
+  return {
+    api, guard, toast, kept: S.handKept, reload,
+    summary: () => S.summary, world: () => S.world, selected: () => S.selected, time: () => S.time,
+    regionName, textOf,
+  };
+}
+
+/** Reload the planet after the server changed it, staying at the year being looked at. */
+async function reload() {
+  const { time, slug, selected } = { time: S.time, slug: S.slug, selected: S.selected };
+  S.slug = null; // (so the list reloads the planet)
+  await refreshList(slug);
+  S.selected = selected !== null && selected < S.regionInfo.length ? selected : null;
+  S.time = Math.min(S.summary.end_year, Math.max(S.summary.start_year, time));
+  $("#time").value = String(S.time);
+  if (await loadWorld()) render();
 }
 
 function renderTimeline() {
@@ -296,11 +320,14 @@ function renderRegion() {
 }
 
 function renderLog() {
-  const shown = S.events.filter((e) => e.time <= S.time).slice(-LOG_SHOWN).reverse();
+  const pinnedOnly = $("#log-pinned").checked; // (the DM's own facts, however long ago)
+  const shown = S.events.filter((e) => e.time <= S.time && (!pinnedOnly || e.pinned || e.warning)).slice(-LOG_SHOWN).reverse();
   const note = S.eventsTruncated ? [h("p", { className: "muted" }, "Only the earliest events are listed; later ones are not shown here.")] : [];
   $("#log").replaceChildren(...note, ...(shown.length ? shown.map((e) =>
-    h("div", { className: `event-row kind-${e.kind}`, tabindex: "0", role: "button", onclick: () => focusEvent(e), onkeydown: (k) => { if (k.key === "Enter") focusEvent(e); } },
-      h("span", { className: "when" }, formatYear(e.time)), h("span", { className: "what" }, textOf(e)))) : [h("p", { className: "muted" }, "Nothing has happened yet.")]));
+    h("div", { className: `event-row kind-${e.kind}`, tabindex: "0", role: "button", onclick: () => focusEvent(e), onkeydown: (k) => { if (k.key === "Enter" && k.target === k.currentTarget) focusEvent(e); } },
+      h("span", { className: "when" }, formatYear(e.time)),
+      h("span", { className: "what" }, textOf(e), " ", ...eventBadges(e).map((b) => h("span", { className: `badge ${e.warning ? "warn" : b === "yours" ? "yours" : ""}` }, b))),
+      h("button", { type: "button", className: "edit", onclick: (click) => { click.stopPropagation(); openEventEditor($("#edit-dialog"), e, editing()); } }, "Edit"))) : [h("p", { className: "muted" }, "Nothing has happened yet.")]));
 }
 
 // ---- interaction ----------------------------------------------------------------------------
@@ -604,13 +631,19 @@ function setupControls() {
       dialog: $("#setup-dialog"), summary: S.summary, selected: S.selected, api,
       apply: async (body) => {
         stopPlaying();
-        await api(`/planets/${S.slug}`, { method: "PUT", json: body });
+        return api(`/planets/${S.slug}`, { method: "PUT", json: body });
       },
-      done: () => guard(async () => {
+      done: (result) => guard(async () => {
         const slug = S.slug;
         S.slug = null; // (so the list reloads the planet and its new name)
         await refreshList(slug);
         toast("The history was run again.");
+        const lost = result?.dropped_pins ?? [];
+        if (lost.length) { // (the DM's facts that could not be kept must never vanish quietly)
+          const shown = lost.slice(0, 3).map((d) => `${formatYear(d.time)} ${d.kind.replace(/_/g, " ")} (${d.reason})`).join("; ");
+          toast(`${lost.length} pinned event${lost.length === 1 ? "" : "s"} could not be kept: ${shown}${lost.length > 3 ? "…" : ""}`, "error");
+        }
+        if (result?.edit_warnings?.length) toast(`${result.edit_warnings.length} pinned event(s) could no longer happen; see the log.`, "error");
       }),
     });
   });
@@ -623,6 +656,7 @@ function setupControls() {
     if (S.spinning) { lastFrame = performance.now(); requestAnimationFrame(spinLoop); }
   });
   $("#centre").addEventListener("click", () => { if (S.selected !== null) { face(S.selected); render(); } });
+  $("#log-pinned").addEventListener("change", () => { if (S.world) renderLog(); });
   for (const id of ["show-borders", "show-ties", "show-places"]) $(`#${id}`).addEventListener("change", () => { if (S.world) render(); });
 }
 

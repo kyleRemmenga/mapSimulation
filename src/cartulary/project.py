@@ -11,6 +11,7 @@ generated map, so they are checked by ``region_map()`` rather than at constructi
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -32,6 +33,7 @@ from cartulary.model import (
 )
 from cartulary.names import anchor_for, orphaned, resolve_names, resolve_region
 from cartulary.regions import RegionMap, build_regions
+from cartulary.sim.state import SimContext
 
 LayoutStatus = Literal["not-applicable", "unverified", "ok", "changed"]
 
@@ -100,6 +102,41 @@ class Project:
     def all_peoples(self) -> tuple[People, ...]:
         """The DM's peoples plus those born in the history (splits), which exist only in events."""
         return (*self.peoples, *(person for person, _, _ in self.born_peoples().values()))
+
+    # ---- what editing needs (see ``edit.EditableWorld``) -------------------------------------
+
+    @property
+    def start_year(self) -> float:
+        return self.config.start_year
+
+    @property
+    def end_year(self) -> float:
+        return self.config.end_year
+
+    @property
+    def seed(self) -> int:
+        return self.config.seed
+
+    def edit_context(self) -> SimContext:
+        """The simulation inputs an edit replays and re-simulates with (refused while the map layout
+        differs from the one the recorded region ids refer to)."""
+        if self.layout_status() == "changed":
+            msg = (
+                "the map layout changed since this history was recorded, so its region numbers no "
+                "longer apply; restore the old settings or discard the history before editing"
+            )
+            raise ProjectError(msg)
+        return SimContext(self.region_map(), {p.id: p for p in self.peoples}, self.config.sim)
+
+    def with_events(self, events: Sequence[Event]) -> "Project":
+        """This project with a new history, checked, and the layout recorded when region ids first
+        enter it."""
+        rebuilt = self.evolve(events=tuple(events))
+        if self.layout_status() == "not-applicable" and rebuilt.has_region_references():
+            # the first region ids to enter this project: record the layout they refer to
+            rebuilt = rebuilt.evolve(layout=self.region_map().fingerprint())
+        rebuilt.validate_references()
+        return rebuilt
 
     def ordered_events(self) -> tuple[Event, ...]:
         """Events in chronological order (stable for equal times).
@@ -187,7 +224,7 @@ class Project:
                 msg = f"people {people.id} has home_region {people.home_region} (map has {count})"
                 raise ProjectError(msg)
         for event in self.events:
-            for region in _region_ids(event):
+            for region in region_ids(event):
                 if region >= count:
                     msg = f"event {event.id} has region {region} (map has {count})"
                     raise ProjectError(msg)
@@ -404,7 +441,7 @@ def _layout_inputs_differ(a: Project, b: Project) -> bool:
 _PAYLOAD_REGION_KEYS = ("regions", "lost_regions", "regions_taken")
 
 
-def _region_ids(event: Event) -> list[int]:
+def region_ids(event: Event) -> list[int]:
     """Every region id an event refers to: its epicentre/location and the ids in its payload."""
     found = [event.region] if event.region is not None else []
     for key in _PAYLOAD_REGION_KEYS:

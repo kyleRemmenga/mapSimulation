@@ -144,3 +144,27 @@ test("a new people gets an id from its name that no other people has", () => {
   assert.equal(uniqueId("Red Fords", new Set(["red-fords", "red-fords-2"])), "red-fords-3");
   assert.equal(uniqueId("   ", new Set()), "people");
 });
+
+// ---- editing the history: the hand's request and the log's badges ----------------------------
+
+import { eventBadges, handRequest } from "../../src/cartulary/web/planet_edit.js";
+
+test("a hand order becomes a request body, or says what is missing", () => {
+  const base = { order: "war", time: 120, first: "a", second: "b", region: null, disaster: "flood", severity: 0.5 };
+  assert.deepEqual(handRequest(base).json, { order: "war", time: 120, actors: ["a", "b"] });
+  assert.match(handRequest({ ...base, second: "a" }).error, /two different/);
+  assert.match(handRequest({ ...base, second: null }).error, /two different/);
+  assert.deepEqual(handRequest({ ...base, order: "extinction", second: null }).json, { order: "extinction", time: 120, actors: ["a"] });
+  assert.match(handRequest({ ...base, order: "extinction", first: "" }).error, /living people/);
+  assert.match(handRequest({ ...base, time: Number.NaN }).error, /year/);
+  assert.match(handRequest({ ...base, order: "disaster" }).error, /Select a region/);
+  assert.deepEqual(handRequest({ ...base, order: "disaster", region: 7 }).json, { order: "disaster", time: 120, region: 7, disaster: "flood", severity: 0.5 });
+  assert.deepEqual(handRequest({ ...base, order: "disaster", region: 0 }).json.region, 0); // (region 0 is a region)
+});
+
+test("log rows show whose fact a pinned event is, and flag a pin that could not happen", () => {
+  assert.deepEqual(eventBadges({ pinned: false, source: "sim", warning: false }), []);
+  assert.deepEqual(eventBadges({ pinned: true, source: "dm", warning: false }), ["yours"]);
+  assert.deepEqual(eventBadges({ pinned: true, source: "sim", warning: false }), ["pinned"]);
+  assert.deepEqual(eventBadges({ pinned: false, source: "sim", warning: true }), ["could not happen"]);
+});

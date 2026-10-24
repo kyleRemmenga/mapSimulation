@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from cartulary.api.models import EditBody, HandBody, RerollBody, warning_view
 from cartulary.api.planets import planet_router
 from cartulary.api.store import (
     SLUG_PATTERN,
@@ -195,11 +196,6 @@ class HomelandBody(BaseModel):
     region: int
 
 
-class EditBody(BaseModel):
-    patch: dict[str, Any]
-    mode: Mode | None = None
-
-
 class RenameBody(BaseModel):
     kind: Literal["war", "faith", "culture", "place"]
     id: Annotated[str, Field(min_length=1, max_length=200)]
@@ -216,22 +212,6 @@ class VariantBody(BaseModel):
     from_time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
     variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
     time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)] | None = None
-
-
-class HandBody(BaseModel):
-    """An order from the DM's hand (see ``hand.order_event``)."""
-
-    order: Annotated[str, Field(max_length=40)]
-    time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
-    actors: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=2)] = []
-    region: Annotated[int, Field(ge=0, le=10**6)] | None = None
-    disaster: Annotated[str, Field(max_length=40)] = "earthquake"
-    severity: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = 0.5
-
-
-class RerollBody(BaseModel):
-    from_time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
-    variant: Annotated[int, Field(ge=-(10**9), le=10**9)] = 0
 
 
 # ---- helpers --------------------
@@ -308,17 +288,7 @@ def summary(slug: str, project: Project) -> dict[str, Any]:
         "height": regions.height,
         "region_count": len(regions.regions),
         "layout_status": project.layout_status(),
-        "warnings": [_warning(w) for w in warnings_in(project)],
-    }
-
-
-def _warning(w: Any) -> dict[str, Any]:
-    return {
-        "event_id": w.event_id,
-        "kind": w.kind.value,
-        "time": w.time,
-        "reason": w.reason,
-        "note_id": w.note_id,
+        "warnings": [warning_view(w) for w in warnings_in(project)],
     }
 
 
@@ -534,7 +504,10 @@ def create_app(
         return reply(400, "the request could not be processed")
 
     def mutate(
-        slug: str, change: Callable[[Project], Project | EditResult], *, heavy: bool = False
+        slug: str,
+        change: Callable[[Project], Project | EditResult[Project]],
+        *,
+        heavy: bool = False,
     ) -> dict[str, Any]:
         """Load, change and save one project under its lock; return the new summary.
 
@@ -559,7 +532,7 @@ def create_app(
                     slots.enter_context(store.heavy())
                 store.save(slug, project)
                 body = summary(slug, project)
-            body["edit_warnings"] = [_warning(w) for w in warnings]
+            body["edit_warnings"] = [warning_view(w) for w in warnings]
             return body
 
     @router.get("/health")
@@ -822,7 +795,7 @@ def create_app(
             msg = f"editable fields: {sorted(allowed)}"
             raise ProjectError(msg)
 
-        def change(p: Project) -> Project | EditResult:
+        def change(p: Project) -> Project | EditResult[Project]:
             current = next((x for x in p.peoples if x.id == people_id), None)
             born = p.born_peoples().get(people_id) if current is None else None
             if born is not None:
@@ -1031,9 +1004,11 @@ def create_app(
     # frame. Keyed by a digest of everything the re-roll reads, so an edit can never hit a stale
     # entry; in memory only, bounded, never saved.
     variant_lock = threading.Lock()
-    variant_cache: OrderedDict[tuple[str, str, float, int], EditResult] = OrderedDict()
+    variant_cache: OrderedDict[tuple[str, str, float, int], EditResult[Project]] = OrderedDict()
 
-    def rolled_variant(slug: str, project: Project, from_time: float, variant: int) -> EditResult:
+    def rolled_variant(
+        slug: str, project: Project, from_time: float, variant: int
+    ) -> EditResult[Project]:
         fingerprint = hashlib.sha256(
             repr((project.config, project.peoples, project.events)).encode()
         ).hexdigest()
@@ -1232,7 +1207,7 @@ def create_app(
 
     @router.post("/projects/{slug}/events", status_code=201)
     def add_event(slug: Slug, body: dict[str, Any], mode: Mode = "resimulate") -> dict[str, Any]:
-        def change(p: Project) -> EditResult:
+        def change(p: Project) -> EditResult[Project]:
             data = {
                 "time": body.get("time"),
                 "kind": body.get("kind"),
@@ -1251,7 +1226,7 @@ def create_app(
     def hand_order(slug: Slug, body: HandBody) -> dict[str, Any]:
         """Order a disaster, war, alliance or trade change at a moment; the future re-simulates."""
 
-        def change(p: Project) -> EditResult:
+        def change(p: Project) -> EditResult[Project]:
             event = order_event(
                 p,
                 new_event_id(p),

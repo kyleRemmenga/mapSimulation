@@ -73,7 +73,10 @@
     <aside class="side" aria-label="Details">
       <details open data-fold="peoples"><summary>Peoples</summary><div id="peoples"></div></details>
       <details open data-fold="region"><summary>Region</summary><div id="region"></div></details>
-      <details open data-fold="log"><summary>Events</summary><div id="log"></div></details>
+      <details data-fold="hand"><summary>The DM's hand</summary><div id="hand"></div></details>
+      <details open data-fold="log"><summary>Events</summary>
+        <label class="inline"><input type="checkbox" id="log-pinned"> Pinned and flagged only</label>
+        <div id="log"></div></details>
     </aside>
   </main>
 
@@ -116,6 +119,7 @@
       </menu>
     </form>
   </dialog>
+  <dialog id="edit-dialog"></dialog>
   <dialog id="setup-dialog" aria-labelledby="setup-title">
     <h2 id="setup-title">Set up this planet</h2>
     <div class="setup-body"></div>

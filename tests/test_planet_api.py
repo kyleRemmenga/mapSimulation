@@ -174,7 +174,7 @@ def test_bad_planet_settings_are_refused_without_echoing_input(
     )
     assert response.status_code in (400, 422)
     assert "Traceback" not in response.text
-    assert not (client.app.state.store.root / ".planets" / "gaia").exists()  # type: ignore[attr-defined]
+    assert not planet_path(client).parent.exists()
 
 
 def test_unknown_and_duplicate_planets_and_the_span_limit(client: TestClient) -> None:
@@ -603,3 +603,270 @@ def test_a_new_detail_rescales_the_seas_unless_the_rules_were_set(client: TestCl
     bigger = client.put("/api/planets/gaia", json=settings).json()
     assert bigger["sim"]["sea_range"] > small
     assert bigger["config"]["sim"] is None
+
+
+# ---- the DM's hand and editing the history ----------------------------------------------------
+
+
+def planet_path(client: TestClient, slug: str = "gaia") -> Path:
+    app: Any = client.app
+    store: Any = app.state.store
+    return Path(str(store.root)) / ".planets" / slug / PLANET_FILE
+
+
+def log(client: TestClient, slug: str = "gaia") -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = client.get(f"/api/planets/{slug}/events").json()["events"]
+    return events
+
+
+def a_region(client: TestClient, slug: str = "gaia") -> int:
+    regions: list[dict[str, Any]] = client.get(f"/api/planets/{slug}/globe").json()["regions"]
+    return int(regions[len(regions) // 2]["id"])
+
+
+def flood(client: TestClient, time: float = 150.0) -> dict[str, Any]:
+    response = client.post(
+        "/api/planets/gaia/hand",
+        json={
+            "order": "disaster",
+            "time": time,
+            "region": a_region(client),
+            "disaster": "flood",
+            "severity": 0.9,
+        },
+    )
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def pinned_events(client: TestClient) -> list[dict[str, Any]]:
+    return [e for e in log(client) if e["pinned"] and e["source"] == "dm"]
+
+
+def test_the_dms_hand_pins_a_disaster_in_a_planets_history(client: TestClient) -> None:
+    make(client)
+    body = flood(client)
+    assert body["edit_warnings"] == []
+    (event,) = pinned_events(client)
+    assert (event["kind"], event["time"]) == ("disaster", 150.0)
+    assert event["id"].startswith("dm")
+    # it is saved: a fresh read of the planet still has it
+    assert [e["id"] for e in pinned_events(client)] == [event["id"]]
+    assert client.get("/api/planets/gaia").json()["event_count"] == body["event_count"]
+
+
+def test_a_pinned_fact_survives_the_future_being_rerolled(client: TestClient) -> None:
+    make(client)
+    flood(client)
+    (before,) = pinned_events(client)
+    unpinned_before = [e for e in log(client) if not e["pinned"] and e["time"] > 0]
+    after = client.post("/api/planets/gaia/reroll", json={"from_time": 0, "variant": 3})
+    assert after.status_code == 200, after.text
+    (kept,) = pinned_events(client)
+    assert kept["id"] == before["id"]
+    unpinned_after = [e for e in log(client) if not e["pinned"] and e["time"] > 0]
+    assert unpinned_after != unpinned_before  # (the rest of the future was regenerated)
+
+
+def test_a_pinned_event_can_be_reworded_and_deleted(client: TestClient) -> None:
+    make(client)
+    flood(client)
+    (event,) = pinned_events(client)
+    worded = client.patch(
+        f"/api/planets/gaia/events/{event['id']}", json={"patch": {"text": "The Great Flood."}}
+    )
+    assert worded.status_code == 200, worded.text
+    assert next(e for e in log(client) if e["id"] == event["id"])["text"] == "The Great Flood."
+    gone = client.delete(f"/api/planets/gaia/events/{event['id']}")
+    assert gone.status_code == 200, gone.text
+    assert pinned_events(client) == []
+    assert client.get("/api/planets/gaia/state").status_code == 200  # (still replays)
+
+
+def test_a_war_can_be_ordered_between_two_peoples(client: TestClient) -> None:
+    make(client)
+    ids = [p["id"] for p in settings_of(client)["peoples"]]
+    response = client.post(
+        "/api/planets/gaia/hand",
+        json={"order": "alliance", "time": 120.0, "actors": ids[:2]},
+    )
+    assert response.status_code == 201, response.text
+    assert any(e["kind"] == "alliance" and e["pinned"] for e in log(client))
+
+
+def test_bad_orders_and_unknown_events_leave_the_planet_alone(client: TestClient) -> None:
+    make(client)
+    before = log(client)
+    bad: list[dict[str, Any]] = [
+        {"order": "nonsense", "time": 100},
+        {"order": "war", "time": 100, "actors": ["ghost", "other"]},
+        {"order": "disaster", "time": 100},
+        {"order": "disaster", "time": 100, "region": 10**6},
+        {"order": "alliance", "time": 9999, "actors": []},
+    ]
+    for order in bad:
+        assert client.post("/api/planets/gaia/hand", json=order).status_code in (400, 422), order
+    assert (
+        client.patch("/api/planets/gaia/events/nope", json={"patch": {"text": "x"}}).status_code
+        == 404
+    )
+    assert client.delete("/api/planets/gaia/events/nope").status_code == 404
+    assert client.post(
+        "/api/planets/nope/hand", json={"order": "disaster", "time": 1}
+    ).status_code in (404, 422)
+    assert log(client) == before
+
+
+def test_a_pinned_event_that_can_no_longer_happen_becomes_a_visible_warning(
+    client: TestClient,
+) -> None:
+    make(client)
+    a, b = (p["id"] for p in settings_of(client)["peoples"][:2])
+    war = client.post(
+        "/api/planets/gaia/hand", json={"order": "war", "time": 300.0, "actors": [a, b]}
+    )
+    assert war.status_code == 201, war.text
+    gone = client.post(
+        "/api/planets/gaia/hand", json={"order": "extinction", "time": 100.0, "actors": [a]}
+    )
+    assert gone.status_code == 201, gone.text
+    warnings = gone.json()["edit_warnings"]
+    assert [w["kind"] for w in warnings] == ["war_declared"]
+    notes = [e for e in log(client) if e["warning"]]
+    assert len(notes) == 1
+    assert notes[0]["kind"] == "note"
+    assert not notes[0]["pinned"]
+
+
+# ---- changing the settings keeps the DM's facts -------------------------------------------------
+
+
+def test_a_rule_change_keeps_the_pinned_events(client: TestClient) -> None:
+    make(client)
+    flood(client)
+    (before,) = pinned_events(client)
+    settings = settings_of(client)
+    settings["sim"]["war_chance"] = 0.4
+    body = client.put("/api/planets/gaia", json=settings).json()
+    assert body["dropped_pins"] == []
+    (kept,) = pinned_events(client)
+    assert (kept["kind"], kept["time"], kept["text"]) == (
+        before["kind"],
+        before["time"],
+        before["text"],
+    )
+
+
+def test_a_new_world_drops_the_pins_and_says_so(client: TestClient) -> None:
+    make(client)
+    flood(client)
+    settings = settings_of(client)
+    settings["seed"] += 1
+    body = client.put("/api/planets/gaia", json=settings).json()
+    assert [d["kind"] for d in body["dropped_pins"]] == ["disaster"]
+    assert "regions are different" in body["dropped_pins"][0]["reason"]
+    assert pinned_events(client) == []
+
+
+def test_a_pin_naming_a_removed_people_is_dropped_with_its_reason(client: TestClient) -> None:
+    make(client)
+    a, b = (p["id"] for p in settings_of(client)["peoples"][:2])
+    assert (
+        client.post(
+            "/api/planets/gaia/hand", json={"order": "alliance", "time": 120.0, "actors": [a, b]}
+        ).status_code
+        == 201
+    )
+    settings = settings_of(client)
+    settings["peoples"] = [p for p in settings["peoples"] if p["id"] != a]
+    body = client.put("/api/planets/gaia", json=settings).json()
+    assert [d["kind"] for d in body["dropped_pins"]] == ["alliance"]
+    assert pinned_events(client) == []
+
+
+def test_several_pins_at_the_same_year_are_all_carried_over(client: TestClient) -> None:
+    make(client)
+    ids = [p["id"] for p in settings_of(client)["peoples"]]
+    region = a_region(client)
+    orders: list[dict[str, Any]] = [
+        {"order": "alliance", "time": 120.0, "actors": ids[:2]},
+        {"order": "alliance", "time": 120.0, "actors": ids[2:4]},
+        {
+            "order": "disaster",
+            "time": 120.0,
+            "region": region,
+            "disaster": "flood",
+            "severity": 0.8,
+        },
+    ]
+    for order in orders:
+        assert client.post("/api/planets/gaia/hand", json=order).status_code == 201
+    assert len(pinned_events(client)) == 3
+    settings = settings_of(client)
+    settings["sim"]["trade_chance"] = 0.05
+    body = client.put("/api/planets/gaia", json=settings).json()
+    assert body["dropped_pins"] == []
+    assert sorted(e["kind"] for e in pinned_events(client)) == ["alliance", "alliance", "disaster"]
+
+
+def test_too_many_pins_are_not_all_carried_and_the_rest_are_reported(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("cartulary.api.planets.MAX_CARRIED", 1)
+    make(client)
+    ids = [p["id"] for p in settings_of(client)["peoples"]]
+    client.post(
+        "/api/planets/gaia/hand", json={"order": "alliance", "time": 100.0, "actors": ids[:2]}
+    )
+    client.post(
+        "/api/planets/gaia/hand", json={"order": "alliance", "time": 110.0, "actors": ids[2:4]}
+    )
+    settings = settings_of(client)
+    settings["sim"]["trade_chance"] = 0.05
+    body = client.put("/api/planets/gaia", json=settings).json()
+    assert len(pinned_events(client)) == 1
+    assert [d["reason"] for d in body["dropped_pins"]] == [
+        "too many pinned events to carry over at once"
+    ]
+
+
+def test_a_put_reports_a_pin_that_no_longer_fits_once_not_twice(client: TestClient) -> None:
+    make(client)
+    a, b = (p["id"] for p in settings_of(client)["peoples"][:2])
+    client.post("/api/planets/gaia/hand", json={"order": "war", "time": 300.0, "actors": [a, b]})
+    client.post(
+        "/api/planets/gaia/hand", json={"order": "extinction", "time": 100.0, "actors": [a]}
+    )
+    # (the war now lives on only as a warning note: the settings change must not duplicate it)
+    body = client.put("/api/planets/gaia", json=settings_of(client)).json()
+    assert [d["kind"] for d in body["dropped_pins"]] == ["war_declared"]
+    reported = [w["event_id"] for w in body["edit_warnings"]]
+    assert len(reported) == len(set(reported))
+    assert sum(1 for e in log(client) if e["kind"] == "war_declared" and e["pinned"]) == 0
+
+
+def test_an_edit_may_not_point_an_event_at_a_region_the_planet_lacks(client: TestClient) -> None:
+    make(client)
+    flood(client)
+    (event,) = pinned_events(client)
+    saved = planet_path(client).read_bytes()
+    response = client.patch(
+        f"/api/planets/gaia/events/{event['id']}",
+        json={"patch": {"region": 10**6}, "mode": "record"},
+    )
+    assert response.status_code in (400, 409)
+    assert planet_path(client).read_bytes() == saved
+
+
+def test_settings_can_repair_an_unreadable_planet_and_a_missing_one_is_a_404(
+    client: TestClient,
+) -> None:
+    make(client)
+    settings = settings_of(client)
+    path = planet_path(client)
+    path.write_text("{ not json")
+    assert client.get("/api/planets/gaia").status_code == 400
+    assert client.put("/api/planets/gaia", json=settings).status_code == 200
+    assert client.get("/api/planets/gaia").status_code == 200
+    assert client.put("/api/planets/nope", json=settings).status_code == 404

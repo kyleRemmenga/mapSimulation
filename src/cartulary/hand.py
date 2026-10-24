@@ -12,8 +12,9 @@ from typing import Literal
 
 from pydantic import JsonValue
 
+from cartulary.edit import EditableWorld
 from cartulary.model import Event, EventKind
-from cartulary.project import Project, ProjectError
+from cartulary.project import ProjectError
 from cartulary.sim.engine import plan_disaster
 from cartulary.sim.state import (
     DISASTER_TYPES,
@@ -46,24 +47,24 @@ _PAIR_TEXT = {
 _ONE_PEOPLE_TEXT = "The {a} pass out of history."
 
 
-def world_at(project: Project, time: float) -> tuple[SimContext, WorldState]:
+def world_at(project: EditableWorld, time: float) -> tuple[SimContext, WorldState]:
     """The context and the world state after every event up to ``time``."""
     if not math.isfinite(time):
         msg = "time must be a finite number"
         raise ProjectError(msg)
-    # Only the DM's peoples: replay creates the born ones from their events (state.extra_peoples),
-    # so registering them here too would make a split's child "already exist".
-    ctx = SimContext(project.region_map(), {p.id: p for p in project.peoples}, project.config.sim)
+    # (only the DM's peoples: replay creates the born ones from their events, so registering them
+    # here too would make a split's child "already exist")
+    ctx = project.edit_context()
     events = [e for e in project.ordered_events() if e.time <= time]
     try:
-        return ctx, replay(ctx, events, project.config.start_year)
+        return ctx, replay(ctx, events, project.start_year)
     except InvalidEventError as exc:
         msg = f"the history does not replay cleanly: {exc}"
         raise ProjectError(msg) from exc
 
 
 def order_event(
-    project: Project,
+    project: EditableWorld,
     event_id: str,
     order: str,
     time: float,
