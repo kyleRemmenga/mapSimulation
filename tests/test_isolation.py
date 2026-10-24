@@ -5,8 +5,8 @@ import random
 import numpy as np
 
 from cartulary.mapgrid import Terrain
+from cartulary.model import Event, SimParams
 from cartulary.model import EventKind as K
-from cartulary.model import SimParams
 from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 from cartulary.sim.state import SimContext
 from sim_helpers import make_ctx, make_event, make_people
@@ -203,3 +203,132 @@ def test_a_conquered_foreign_capital_does_not_make_its_piece_the_core() -> None:
     assert seceded == {(region[poorer],)}, (
         "b's capital in a's land leaves the richest piece the core"
     )
+
+
+# ---- regional culture drift (a cut-off piece that stays) --------------------------------
+
+
+def drifting_realm(effect: float, seed: int) -> tuple[_Engine, dict[str, int]]:
+    engine, region = realm(effect, seed, ["PLAINS", "MOUNTAIN"])
+    engine.lrng = random.Random(seed)  # (the default lore stream is one fixed seed)
+    engine._new_culture("a", 0.5, "founding")  # pyright: ignore[reportPrivateUsage]
+    return engine, region
+
+
+def regional_events(engine: _Engine) -> list[Event]:
+    return [e for e in engine.events if e.kind == K.CULTURE and e.region is not None]
+
+
+def test_a_cut_off_piece_that_stays_may_drift_into_a_regional_culture() -> None:
+    drifted = 0
+    for seed in range(400):
+        engine, region = drifting_realm(1.0, seed)
+        before = engine.state.culture_of["a"]
+        engine._drift_region("a", [region["MOUNTAIN"]], 0.5, 1.0)  # pyright: ignore[reportPrivateUsage]
+        events = regional_events(engine)
+        if not events:
+            continue
+        drifted += 1
+        (event,) = events
+        assert event.payload["regions"] == [region["MOUNTAIN"]]
+        assert event.region == region["MOUNTAIN"]
+        assert engine.state.culture_of["a"] == before  # the people keeps its own culture
+        rid = engine.state.regional_culture_of(region["MOUNTAIN"])
+        assert rid is not None
+        assert rid != before
+        assert engine.state.cultures[rid].parent == before
+        assert engine.state.regional_culture_of(region["PLAINS"]) is None
+        for _ in range(50):  # a piece drifts once
+            engine._drift_region("a", [region["MOUNTAIN"]], 0.5, 2.0)  # pyright: ignore[reportPrivateUsage]
+        assert len(regional_events(engine)) == 1
+    assert 0 < drifted < 400
+
+
+def test_drift_text_lists_the_piece_and_no_drift_without_splitting() -> None:
+    from dataclasses import replace
+
+    engine, region = drifting_realm(1.0, 0)
+    for t in range(1, 200):
+        engine._drift_region("a", [region["MOUNTAIN"]], 1.0, float(t))  # pyright: ignore[reportPrivateUsage]
+    (event,) = regional_events(engine)
+    assert "taking" not in event.text
+    assert f"{{region:{region['MOUNTAIN']}}} grow into" in event.text
+    _, region = drifting_realm(1.0, 0)
+    off, _ = drifting_realm(1.0, 0)
+    off.ctx = replace(off.ctx, params=replace(off.ctx.params, split_chance=0.0))
+    for t in range(1, 200):
+        off._drift_region("a", [region["MOUNTAIN"]], 1.0, float(t))  # pyright: ignore[reportPrivateUsage]
+    assert not regional_events(off)
+
+
+def test_drift_draws_only_from_the_lore_stream() -> None:
+    engine, region = drifting_realm(1.0, 3)
+    states = (engine.rng.getstate(), engine.drng.getstate(), engine.frng.getstate())
+    for t in range(1, 200):
+        engine._drift_region("a", [region["MOUNTAIN"]], 0.5, float(t))  # pyright: ignore[reportPrivateUsage]
+    assert (engine.rng.getstate(), engine.drng.getstate(), engine.frng.getstate()) == states
+
+
+def test_no_drift_when_off_or_nothing_is_cut_off_or_there_is_no_culture() -> None:
+    cases = (
+        (0.0, ["PLAINS", "MOUNTAIN"], True),  # effect off
+        (1.0, ["FOREST", "PLAINS"], True),  # nothing cut off
+        (1.0, ["PLAINS", "MOUNTAIN"], False),  # no culture to drift from
+    )
+    for effect, held, has_culture in cases:
+        for seed in range(40):
+            engine, _ = realm(effect, seed, held)
+            engine.lrng = random.Random(seed)
+            if has_culture:
+                engine._new_culture("a", 0.5, "founding")  # pyright: ignore[reportPrivateUsage]
+            lore_state = engine.lrng.getstate()
+            engine._try_isolation("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+            assert not regional_events(engine)
+            if not [e for e in engine.events if e.kind == K.SPLIT]:  # (a split names its child)
+                assert engine.lrng.getstate() == lore_state
+
+
+def test_drift_never_changes_what_isolation_decides() -> None:
+    outcomes: list[list[tuple[bool, float]]] = []
+    for with_culture in (True, False):
+        row: list[tuple[bool, float]] = []
+        for seed in range(60):
+            engine, _ = realm(1.0, seed, ["PLAINS", "MOUNTAIN"])
+            engine.lrng = random.Random(seed)
+            if with_culture:
+                engine._new_culture("a", 0.5, "founding")  # pyright: ignore[reportPrivateUsage]
+            seceded = engine._try_isolation("a", 1.0)  # pyright: ignore[reportPrivateUsage]
+            row.append((seceded, engine.rng.random()))
+        outcomes.append(row)
+    assert outcomes[0] == outcomes[1]
+
+
+def test_a_simulated_history_with_regional_drift_replays_exactly() -> None:
+    from dataclasses import replace
+
+    from cartulary.lore import culture_history
+    from cartulary.mapgen import Template, generate_terrain
+    from cartulary.regions import build_regions
+    from cartulary.sim.engine import simulate
+    from cartulary.sim.setup import assign_homes
+    from cartulary.sim.state import replay
+
+    regions = build_regions(
+        generate_terrain(Template.MOUNTAINOUS, 70, 50, 4),
+        seed=4,
+        target_cells_per_region=25,
+        layout=2,
+    )
+    peoples = tuple(make_people(f"p{i}", belligerence=0.5, ambition=0.9) for i in range(4))
+    params = replace(SimParams(), isolation_effect=1.0, split_chance=0.5)
+    ctx = SimContext(regions, {p.id: p for p in peoples}, params)
+    homes = assign_homes(peoples, ctx, random.Random(2))
+    result = simulate(ctx, homes, rng=random.Random(2), start=0.0, end=1500.0)
+    drifts = [e for e in result.events if e.kind == K.CULTURE and e.region is not None]
+    assert drifts
+    assert replay(ctx, result.events, 0.0).snapshot() == result.state.snapshot()
+    for e in drifts:  # (a province's drift never enters its people's own culture line)
+        culture = e.payload["culture"]
+        assert isinstance(culture, dict)
+        line = culture_history(result.events, e.actors[0])
+        assert all(step["id"] != culture["id"] for step in line)

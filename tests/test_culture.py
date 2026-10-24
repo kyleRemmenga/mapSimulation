@@ -329,7 +329,7 @@ def test_a_child_takes_its_parents_culture_or_drifts_from_exactly_that_one() -> 
         }
         current: dict[str, str] = {}
         for e in events:
-            if e.kind != K.CULTURE:
+            if e.kind != K.CULTURE or e.region is not None:  # (a province's drift is not theirs)
                 continue
             pid, reason, found = e.actors[0], e.payload["reason"], body(e)
             if pid in parent_of and reason in ("birth", "drift"):
@@ -390,6 +390,7 @@ def test_rebels_drift_into_new_cultures_more_often_than_secessionists() -> None:
         for e in events:
             if (
                 e.kind == K.CULTURE
+                and e.region is None
                 and by_child.get(e.actors[0]) in total
                 and e.payload["reason"] in ("drift", "birth")
             ):

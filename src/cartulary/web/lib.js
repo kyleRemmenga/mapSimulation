@@ -378,6 +378,10 @@ export function describeCulture(culture, nameOf) {
   if (culture.customs?.length) lines.push(`Customs: ${culture.customs.join("; ")}`);
   if (culture.kindred?.length) lines.push(`Shared with ${culture.kindred.map(nameOf).join(", ")}`);
   if (culture.related?.length) lines.push(`Kin to the cultures of ${culture.related.map(nameOf).join(", ")}`);
+  for (const r of culture.regional ?? []) {
+    const n = r.regions?.length ?? 0;
+    lines.push(`Regional culture: the ${r.name} in ${n} cut-off ${n === 1 ? "province" : "provinces"}`);
+  }
   return { title: culture.name, lines };
 }
 

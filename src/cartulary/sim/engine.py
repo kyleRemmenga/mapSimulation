@@ -164,6 +164,7 @@ _SPREAD = {"trade": 0.06, "alliance": 0.10, "conquest": 0.35}  # chance a faith 
 _REFORM = {"usurpation": 0.15, "heir": 0.03}  # chance a new ruler leads a schism, by how they rose
 # Splitting (SimParams has the main knobs): fraction of a split's regions, who breaks away how.
 _DRIFT_ISOLATION = 0.45  # a province cut off from the realm drifts into a culture of its own
+_REGIONAL_DRIFT = 0.4  # chance scale (x isolation_effect x cut-off share) a cut-off piece drifts
 _HERESY_ISOLATION = 0.25  # ...and follows a heresy of its parent's faith more often
 # Plot armor (``People.favor``, 0..1): at full favour a people fights as if twice as strong, loses
 # half as many people in wars and disasters, and settles free land 50% more readily. Each is
@@ -365,7 +366,8 @@ class _Engine:
             lore_kinds = (EventKind.CULTURE, EventKind.SUCCESSION, EventKind.FAITH)
             # (a pinned capital stands in for the engine's own at that moment)
             capital = event.kind == EventKind.PLACE and lore.place_kind(event) == "capital"
-            if (event.kind in lore_kinds or capital) and event.actors:
+            regional = event.kind == EventKind.CULTURE and event.region is not None
+            if (event.kind in lore_kinds or capital) and event.actors and not regional:
                 self.pinned_lore.add((event.kind, event.actors[0], event.time))
         for pid in state.living():
             self._schedule_action(pid, from_time)
@@ -1392,10 +1394,11 @@ class _Engine:
         The core is the piece holding the capital (the richest, with several or none). The chance
         grows with the share of the realm that is cut off and shrinks with cohesion; it is only
         drawn when a piece is cut off, so an undivided realm (or ``isolation_effect`` 0) leaves
-        the random stream alone.
+        the random stream alone. A piece that stays may instead drift into a regional culture
+        (``_drift_region``, lore stream only, so it never changes a decision).
         """
         params = self.ctx.params
-        if params.isolation_effect <= 0.0 or not self._may_split(pid):
+        if params.isolation_effect <= 0.0:
             return False
         owned = sorted(self.state.regions_of.get(pid, ()))
         if len(owned) < 2:
@@ -1421,10 +1424,64 @@ class _Engine:
         leaving = max(cut_off, key=weight)  # the largest cut-off piece is the one that secedes
         away = weight(leaving)[0] / total
         parent = self.state.person(pid)
-        rate = params.split_chance * params.isolation_effect * away * (1.0 - 0.5 * parent.cohesion)
-        if self.rng.random() >= min(1.0, rate):
-            return False
-        return self._split(pid, parent, owned, time, civil_war=False, cut_off=leaving)
+        if self._may_split(pid):
+            rate = (
+                params.split_chance * params.isolation_effect * away * (1.0 - 0.5 * parent.cohesion)
+            )
+            if self.rng.random() < min(1.0, rate) and self._split(
+                pid, parent, owned, time, civil_war=False, cut_off=leaving
+            ):
+                return True
+        self._drift_region(pid, leaving, away, time)
+        return False
+
+    def _drift_region(self, pid: str, piece: list[int], away: float, time: float) -> None:
+        """A cut-off piece that stays in the realm may grow into a culture of its own.
+
+        The people keeps its culture; the piece's regions record a regional one (a ``culture``
+        event with ``event.region`` set and ``payload.regions``) drifted from it. Pure lore: the
+        roll and the names come from the lore stream and no rule reads the result, so it can never
+        change a war. A piece that already has one is left alone, and the roll is only taken for a
+        people that has a culture to drift from.
+        """
+        parent = self.state.culture_of.get(pid)
+        if (
+            self.ctx.params.split_chance
+            <= 0.0  # (isolation is a splitting rule: no splits, no drift)
+            or parent is None
+            or any(self.state.regional_culture_of(r) for r in piece)
+        ):
+            return
+        if self.lrng.random() >= min(
+            1.0, _REGIONAL_DRIFT * self.ctx.params.isolation_effect * away
+        ):
+            return
+        before = self.state.cultures[parent]
+        name = lore.drift_name(self.lrng, before.name, self.culture_names)
+        customs = lore.customs_for(self.lrng, before.customs)
+        culture: dict[str, JsonValue] = {
+            "id": self._next_culture_id(name),
+            "name": name,
+            "customs": list(customs),
+            "parent": parent,
+        }
+        shown = [_r(r) for r in piece[:_LISTED_REGIONS]]
+        listing = ", ".join(shown)
+        if len(piece) > len(shown):
+            rest = len(piece) - len(shown)
+            listing += f" and {rest} other region{'s' if rest > 1 else ''}"
+        elif len(shown) > 1:
+            listing = f"{', '.join(shown[:-1])} and {shown[-1]}"
+        self._emit(
+            time,
+            EventKind.CULTURE,
+            (pid,),
+            f"Cut off from the {before.name} heartland, {listing} grow "
+            f"into a culture of their own within the {_p(pid)} realm: the {name}, who keep "
+            f"{customs[0]}.",
+            region=piece[0],
+            payload={"culture": culture, "reason": "drift", "regions": list(piece)},
+        )
 
     def _split(
         self,

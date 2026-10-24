@@ -640,6 +640,7 @@ def culture_history(
         raw = event.payload.get("culture")
         if not isinstance(raw, dict):
             continue
+        regional = event.region is not None  # (a province's drift: the people keeps its culture)
         culture = cast("Mapping[str, object]", raw)
         ident = culture.get("id")
         if not isinstance(ident, str):
@@ -649,7 +650,7 @@ def culture_history(
             names[ident] = name
             parent = culture.get("parent")
             parents[ident] = parent if isinstance(parent, str) else None
-        if event.actors[:1] != (people_id,) or ident not in names:
+        if regional or event.actors[:1] != (people_id,) or ident not in names:
             continue
         if line and line[-1]["end"] is None:
             line[-1]["end"] = event.time
