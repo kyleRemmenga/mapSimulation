@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from mapsimulation.api import app as app_module
-from mapsimulation.api.app import create_app
-from mapsimulation.storage import load_project
+from cartulary.api import app as app_module
+from cartulary.api.app import create_app
+from cartulary.storage import load_project
 from test_sim_setup_run import map_png
 
 
@@ -766,7 +766,7 @@ def _claimed(state: dict[str, Any]) -> int:
 def test_the_ui_is_served_from_the_same_origin(client: TestClient) -> None:
     page = client.get("/")
     assert page.status_code == 200
-    assert "<title>mapSimulation</title>" in page.text
+    assert "<title>Cartulary</title>" in page.text
     for asset, kind in (("main.js", "javascript"), ("lib.js", "javascript"), ("style.css", "css")):
         response = client.get(f"/{asset}")
         assert response.status_code == 200
@@ -1290,7 +1290,7 @@ def test_details_carry_an_epithet_and_tales_and_the_export_repeats_them(client: 
 
 
 def test_markdown_to_html_escapes_everything_a_name_can_carry() -> None:
-    from mapsimulation.history import markdown_to_html
+    from cartulary.history import markdown_to_html
 
     page = markdown_to_html(
         '# <script>alert(1)</script> & "Co"\n\n'

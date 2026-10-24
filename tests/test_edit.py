@@ -9,7 +9,7 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from mapsimulation.edit import (
+from cartulary.edit import (
     EditConflictError,
     all_ids,
     delete_event,
@@ -19,12 +19,12 @@ from mapsimulation.edit import (
     reroll,
     warnings_in,
 )
-from mapsimulation.history import render_events
-from mapsimulation.model import Event, EventKind, People, ProjectConfig, SimParams
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.sim.run import fill_peoples, simulate_project
-from mapsimulation.sim.state import SimContext, replay
-from mapsimulation.storage import load_project, save_project
+from cartulary.history import render_events
+from cartulary.model import Event, EventKind, People, ProjectConfig, SimParams
+from cartulary.project import Project, ProjectError
+from cartulary.sim.run import fill_peoples, simulate_project
+from cartulary.sim.state import SimContext, replay
+from cartulary.storage import load_project, save_project
 from sim_helpers import make_event
 from test_sim_setup_run import project
 
@@ -878,7 +878,7 @@ def test_a_war_open_at_the_cut_is_not_ended_early_by_a_regenerated_resolution() 
 
 
 def test_the_engine_leaves_a_people_alone_whose_pinned_extinction_is_pending() -> None:
-    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+    from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 
     p = quiet()
     victim = pids(p)[0]
@@ -933,7 +933,7 @@ def test_engine_ids_never_collide_with_ids_kept_inside_warning_notes() -> None:
 def test_a_landless_people_awaiting_a_pinned_extinction_does_not_crash_the_engine() -> None:
     import random
 
-    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+    from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 
     p = quiet()
     victim = pids(p)[0]
@@ -973,7 +973,7 @@ def test_malformed_pinned_events_are_refused_not_crashed_on() -> None:
 
 
 def test_reroll_times_are_bounded_and_an_unknown_id_is_a_typed_error() -> None:
-    from mapsimulation.project import EventNotFoundError
+    from cartulary.project import EventNotFoundError
 
     p = quiet()
     for bad in (-1e300, 1e300):
@@ -999,7 +999,7 @@ def test_new_event_ids_are_not_reused_after_a_delete() -> None:
 def test_an_impossible_pinned_war_does_not_break_the_treaty_it_would_have_ended() -> None:
     import random
 
-    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+    from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 
     p = quiet()
     a, b, _ = pids(p)
@@ -1026,7 +1026,7 @@ def test_an_impossible_pinned_war_does_not_break_the_treaty_it_would_have_ended(
 def test_a_plague_with_only_landless_survivors_does_nothing_instead_of_crashing() -> None:
     import random
 
-    from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+    from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 
     p = quiet()
     ctx = SimContext(p.region_map(), {x.id: x for x in p.peoples}, p.config.sim)
@@ -1165,7 +1165,7 @@ def find_nested(project: Project, key: str) -> dict[str, object]:
 
 
 def test_renaming_a_place_rewrites_its_payload_and_every_text_that_mentions_it() -> None:
-    from mapsimulation.edit import rename_lore
+    from cartulary.edit import rename_lore
 
     project = lore_world()
     place = find_nested(project, "place")
@@ -1189,7 +1189,7 @@ def test_renaming_a_place_rewrites_its_payload_and_every_text_that_mentions_it()
 
 
 def test_renaming_a_war_changes_both_its_events_but_pins_nothing() -> None:
-    from mapsimulation.edit import rename_lore
+    from cartulary.edit import rename_lore
 
     project = lore_world()
     named = [e for e in project.ordered_events() if isinstance(e.payload.get("war_name"), str)]
@@ -1203,7 +1203,7 @@ def test_renaming_a_war_changes_both_its_events_but_pins_nothing() -> None:
 
 
 def test_rename_refuses_bad_names_duplicates_and_unknown_things() -> None:
-    from mapsimulation.edit import rename_lore
+    from cartulary.edit import rename_lore
 
     project = lore_world()
     place = find_nested(project, "place")
@@ -1220,7 +1220,7 @@ def test_rename_refuses_bad_names_duplicates_and_unknown_things() -> None:
 
 
 def test_a_name_with_a_line_break_is_stored_on_one_line() -> None:
-    from mapsimulation.edit import rename_lore
+    from cartulary.edit import rename_lore
 
     project = lore_world()
     ident = str(find_nested(project, "place")["id"])
@@ -1229,7 +1229,7 @@ def test_a_name_with_a_line_break_is_stored_on_one_line() -> None:
 
 
 def test_rename_only_replaces_whole_names_in_text() -> None:
-    from mapsimulation.edit import rename_lore
+    from cartulary.edit import rename_lore
 
     project = lore_world()
     place = find_nested(project, "place")

@@ -8,10 +8,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from mapsimulation.api.app import create_app
-from mapsimulation.history import touches_region
-from mapsimulation.model import EventKind
-from mapsimulation.storage import load_project, save_project
+from cartulary.api.app import create_app
+from cartulary.history import touches_region
+from cartulary.model import EventKind
+from cartulary.storage import load_project, save_project
 from sim_helpers import make_event
 from test_api import make, simulated
 
@@ -162,8 +162,8 @@ def test_a_peoples_history_can_be_narrowed_to_diplomacy(client: TestClient) -> N
 
 
 def test_event_regions_collects_every_way_an_event_names_a_region() -> None:
-    from mapsimulation.history import event_regions
-    from mapsimulation.model import Event, EventKind
+    from cartulary.history import event_regions
+    from cartulary.model import Event, EventKind
 
     event = Event(
         id="e1", time=1.0, kind=EventKind.WAR_ENDED, actors=("a", "b"), region=4,

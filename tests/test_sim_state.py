@@ -2,9 +2,9 @@ import math
 
 import pytest
 
-from mapsimulation.model import EventKind, SimParams
-from mapsimulation.model import EventKind as K
-from mapsimulation.sim.state import InvalidEventError, WorldState, pair_key
+from cartulary.model import EventKind, SimParams
+from cartulary.model import EventKind as K
+from cartulary.sim.state import InvalidEventError, WorldState, pair_key
 from sim_helpers import make_ctx, make_event, make_event_with, make_people, replay
 
 A, B = make_people("a"), make_people("b")

@@ -9,15 +9,15 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from numpy.typing import NDArray
 
-from mapsimulation.mapgen import (
+from cartulary.mapgen import (
     MAX_DIMENSION,
     MIN_DIMENSION,
     Template,
     generate_terrain,
     grid_to_png,
 )
-from mapsimulation.mapgrid import Terrain, grid_from_image_bytes
-from mapsimulation.regions import MAX_REGIONS, build_regions
+from cartulary.mapgrid import Terrain, grid_from_image_bytes
+from cartulary.regions import MAX_REGIONS, build_regions
 
 TEMPLATES = list(Template)
 sizes = st.integers(MIN_DIMENSION, 96)
@@ -121,7 +121,7 @@ def test_largest_size_is_fast_enough() -> None:
 def test_generation_is_independent_of_hash_randomization() -> None:
     code = (
         "import hashlib;"
-        "from mapsimulation.mapgen import Template, generate_terrain;"
+        "from cartulary.mapgen import Template, generate_terrain;"
         "print(*[hashlib.sha256(generate_terrain(t, 64, 64, 3).cells.tobytes()).hexdigest()"
         " for t in Template])"
     )
@@ -174,7 +174,7 @@ def test_continents_hold_lakes() -> None:
 
 
 def test_lakes_are_enclosed_and_never_split_a_landmass() -> None:
-    from mapsimulation.mapgen import _add_lakes, _components, fbm  # pyright: ignore[reportPrivateUsage]
+    from cartulary.mapgen import _add_lakes, _components, fbm  # pyright: ignore[reportPrivateUsage]
 
     rng = np.random.default_rng(1)
     land = np.zeros((64, 64), dtype=np.bool_)
@@ -190,7 +190,7 @@ def test_lakes_are_enclosed_and_never_split_a_landmass() -> None:
 def test_rugged_coasts_are_longer_than_smooth_ones(monkeypatch: pytest.MonkeyPatch) -> None:
     from dataclasses import replace
 
-    from mapsimulation import mapgen
+    from cartulary import mapgen
 
     def coast_cells(cells: NDArray[np.uint8]) -> int:
         land = cells != Terrain.WATER
@@ -208,7 +208,7 @@ def test_rugged_coasts_are_longer_than_smooth_ones(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.parametrize("template", TEMPLATES)
 def test_lakes_and_coasts_keep_landmasses_within_the_cap(template: Template) -> None:
-    from mapsimulation.mapgen import _components  # pyright: ignore[reportPrivateUsage]
+    from cartulary.mapgen import _components  # pyright: ignore[reportPrivateUsage]
 
     for seed in range(4):
         land = generate_terrain(template, 96, 96, seed).cells != Terrain.WATER

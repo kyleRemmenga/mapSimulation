@@ -7,15 +7,15 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from mapsimulation.model import Event, EventKind, SimParams
-from mapsimulation.sim.engine import (
+from cartulary.model import Event, EventKind, SimParams
+from cartulary.sim.engine import (
     SimResult,
     _Engine,  # pyright: ignore[reportPrivateUsage]
     _Scheduled,  # pyright: ignore[reportPrivateUsage]
     simulate,
 )
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import MAX_VASSALS, InvalidEventError, SimContext, WorldState, pair_key
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import MAX_VASSALS, InvalidEventError, SimContext, WorldState, pair_key
 from sim_helpers import make_ctx, make_event, make_event_with, make_people, replay
 from test_sim_diplomacy import engine_for, found
 from test_sim_engine import check_history
@@ -303,7 +303,7 @@ def test_a_lapse_frees_a_vassal_but_ignores_a_stale_one() -> None:
 def test_a_vassal_answers_its_suzerains_call_and_a_suzerain_defends_its_vassal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("mapsimulation.sim.engine._VASSAL_CALL", 1.0)
+    monkeypatch.setattr("cartulary.sim.engine._VASSAL_CALL", 1.0)
     ctx = lineup(3, intervention_chance=1.0)
     engine = engine_for(ctx, 1)
     found(engine.state, **homes(ctx))

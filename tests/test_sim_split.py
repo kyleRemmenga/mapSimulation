@@ -8,11 +8,11 @@ from typing import Any
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from mapsimulation.model import TRAIT_FIELDS, Event, EventKind, People, SimParams, derived_peoples
-from mapsimulation.model import EventKind as K
-from mapsimulation.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import InvalidEventError, WorldState, pair_key
+from cartulary.model import TRAIT_FIELDS, Event, EventKind, People, SimParams, derived_peoples
+from cartulary.model import EventKind as K
+from cartulary.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import InvalidEventError, WorldState, pair_key
 from sim_helpers import make_ctx, make_event, make_event_with, make_people, replay
 
 PEOPLE = TypeAdapter(People)
@@ -480,7 +480,7 @@ def test_a_new_people_cannot_take_an_existing_peoples_name() -> None:
 
 
 def test_a_world_cannot_hold_more_peoples_than_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    import mapsimulation.sim.state as state_module
+    import cartulary.sim.state as state_module
 
     monkeypatch.setattr(state_module, "MAX_TOTAL_PEOPLES", 2)  # a and b already fill it
     state, owned = realm()
@@ -492,7 +492,7 @@ def test_a_world_cannot_hold_more_peoples_than_the_limit(monkeypatch: pytest.Mon
 
 
 def test_collapse_successors_never_share_a_name_or_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    import mapsimulation.sim.engine as engine_module
+    import cartulary.sim.engine as engine_module
 
     def same_name(rng: random.Random) -> str:
         return "Samefolk"
@@ -516,7 +516,7 @@ def test_collapse_successors_never_share_a_name_or_id(monkeypatch: pytest.Monkey
 
 
 def test_a_long_name_cannot_trap_the_id_search(monkeypatch: pytest.MonkeyPatch) -> None:
-    import mapsimulation.sim.engine as engine_module
+    import cartulary.sim.engine as engine_module
 
     def long_name(rng: random.Random) -> str:
         return "X" * 40
@@ -584,7 +584,7 @@ def test_the_reducer_refuses_two_successors_with_the_same_name() -> None:
 def test_the_engine_stops_splitting_before_the_reducers_births_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import mapsimulation.sim.engine as engine_module
+    import cartulary.sim.engine as engine_module
 
     monkeypatch.setattr(engine_module, "MAX_TOTAL_PEOPLES", 2)  # a and b already fill it
     assert (

@@ -8,12 +8,12 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
-from mapsimulation.history import people_log
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import Event, EventKind, SimParams
-from mapsimulation.sim.engine import _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import (
+from cartulary.history import people_log
+from cartulary.mapgrid import Terrain
+from cartulary.model import Event, EventKind, SimParams
+from cartulary.sim.engine import _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import (
     DISASTER_TYPES,
     InvalidEventError,
     SimContext,
@@ -603,7 +603,7 @@ def test_plagues_travel_along_alliances() -> None:
 
 
 def test_the_sufferers_are_listed_by_name_up_to_three_then_counted() -> None:
-    from mapsimulation.sim.engine import _disaster_text  # pyright: ignore[reportPrivateUsage]
+    from cartulary.sim.engine import _disaster_text  # pyright: ignore[reportPrivateUsage]
 
     assert _disaster_text("flood", 7, 0.1, []).endswith("{region:7}.")
     assert _disaster_text("flood", 7, 0.1, ["a"]).endswith("; the {people:a} suffer.")

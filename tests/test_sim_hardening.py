@@ -15,15 +15,14 @@ from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 from pydantic import TypeAdapter
 
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import Event, EventKind, ProjectConfig, SimParams
-from mapsimulation.project import ProjectError
-from mapsimulation.regions import RegionMap
-from mapsimulation.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.run import MAX_SPAN_YEARS, fill_peoples, simulate_project
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, pair_key, replay
-from mapsimulation.storage import load_project, save_project
+from cartulary.mapgrid import Terrain
+from cartulary.model import Event, EventKind, ProjectConfig, SimParams
+from cartulary.project import ProjectError
+from cartulary.sim.engine import SimResult, _Engine, _Scheduled, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.run import MAX_SPAN_YEARS, fill_peoples, simulate_project
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import InvalidEventError, SimContext, WorldState, pair_key, replay
+from cartulary.storage import load_project, save_project
 from sim_helpers import make_ctx, make_event, make_people
 from test_sim_engine import check_history
 from test_sim_setup_run import map_png, project
@@ -431,8 +430,7 @@ def test_invariants_on_worlds_with_water(w: int, h: int, map_seed: int, seed: in
         make_people(f"p{i}", belligerence=0.5 + 0.1 * i, martial=0.5 + 0.1 * i) for i in range(n)
     )
     ctx = make_ctx(cells, target=5, peoples=peoples, splits=True)
-    regions: RegionMap = ctx.regions
-    assume(len(regions.regions) >= n)
+    assume(len(ctx.regions.regions) >= n)
     homes = assign_homes(peoples, ctx, random.Random(seed))
     result = simulate(ctx, homes, rng=random.Random(seed), start=0.0, end=300.0)
     check_history(ctx, result, 0.0, 300.0)

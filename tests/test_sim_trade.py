@@ -4,10 +4,10 @@ import random
 
 import pytest
 
-from mapsimulation.model import EventKind, SimParams
-from mapsimulation.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import (
+from cartulary.model import EventKind, SimParams
+from cartulary.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import (
     TRADE_ROUTE_CAP,
     InvalidEventError,
     SimContext,

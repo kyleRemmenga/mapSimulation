@@ -4,10 +4,10 @@ import random
 
 import pytest
 
-from mapsimulation.model import EventKind, SimParams
-from mapsimulation.sim.engine import _Engine, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import pair_key
+from cartulary.model import EventKind, SimParams
+from cartulary.sim.engine import _Engine, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import pair_key
 from sim_helpers import make_ctx, make_event, make_people
 from test_sim_diplomacy import engine_for, found
 from test_sim_engine import check_history

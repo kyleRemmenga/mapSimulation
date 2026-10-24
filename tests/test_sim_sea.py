@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import Event, EventKind, People, SimParams
-from mapsimulation.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState, replay
+from cartulary.mapgrid import Terrain
+from cartulary.model import Event, EventKind, People, SimParams
+from cartulary.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.state import InvalidEventError, SimContext, WorldState, replay
 from sim_helpers import make_ctx, make_event, make_people
 from test_sim_engine import check_history
 

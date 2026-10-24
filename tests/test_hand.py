@@ -6,11 +6,11 @@ from dataclasses import replace
 
 import pytest
 
-from mapsimulation.edit import insert_event, new_event_id
-from mapsimulation.hand import order_event, world_at
-from mapsimulation.model import Event, EventKind, ProjectConfig
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.sim.run import fill_peoples, simulate_project
+from cartulary.edit import insert_event, new_event_id
+from cartulary.hand import order_event, world_at
+from cartulary.model import Event, EventKind, ProjectConfig
+from cartulary.project import Project, ProjectError
+from cartulary.sim.run import fill_peoples, simulate_project
 from test_edit import QUIET
 from test_sim_setup_run import project
 

@@ -4,11 +4,11 @@ import random
 
 import numpy as np
 
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import EventKind as K
-from mapsimulation.model import SimParams
-from mapsimulation.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.state import SimContext
+from cartulary.mapgrid import Terrain
+from cartulary.model import EventKind as K
+from cartulary.model import SimParams
+from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.state import SimContext
 from sim_helpers import make_ctx, make_event, make_people
 
 P, M, F = Terrain.PLAINS, Terrain.MOUNTAIN, Terrain.FOREST
@@ -110,11 +110,11 @@ def test_a_piece_too_small_to_survive_does_not_secede() -> None:
 def test_a_whole_simulated_history_with_isolation_splits_replays_exactly() -> None:
     from dataclasses import replace
 
-    from mapsimulation.mapgen import Template, generate_terrain
-    from mapsimulation.regions import build_regions
-    from mapsimulation.sim.engine import simulate
-    from mapsimulation.sim.setup import assign_homes
-    from mapsimulation.sim.state import replay
+    from cartulary.mapgen import Template, generate_terrain
+    from cartulary.regions import build_regions
+    from cartulary.sim.engine import simulate
+    from cartulary.sim.setup import assign_homes
+    from cartulary.sim.state import replay
 
     regions = build_regions(
         generate_terrain(Template.MOUNTAINOUS, 70, 50, 4),

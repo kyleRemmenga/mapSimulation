@@ -6,12 +6,12 @@ from dataclasses import replace
 import pytest
 from pydantic import JsonValue
 
-from mapsimulation import lore
-from mapsimulation.edit import insert_event
-from mapsimulation.model import Event, EventKind, SimParams
-from mapsimulation.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import InvalidEventError, SimContext, WorldState
+from cartulary import lore
+from cartulary.edit import insert_event
+from cartulary.model import Event, EventKind, SimParams
+from cartulary.sim.engine import SimResult, _Engine, simulate  # pyright: ignore[reportPrivateUsage]
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import InvalidEventError, SimContext, WorldState
 from sim_helpers import make_ctx, make_event, make_event_with, make_people
 from test_edit import assert_consistent, busy, dm_event, living_at
 from test_sim_hardening import decisions_digest, digest

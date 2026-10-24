@@ -2,11 +2,11 @@
 
 import functools
 
-from mapsimulation.compare import timeline_stats
-from mapsimulation.hand import world_at
-from mapsimulation.model import Event, EventKind, ProjectConfig
-from mapsimulation.project import Project
-from mapsimulation.sim.run import fill_peoples, simulate_project
+from cartulary.compare import timeline_stats
+from cartulary.hand import world_at
+from cartulary.model import Event, EventKind, ProjectConfig
+from cartulary.project import Project
+from cartulary.sim.run import fill_peoples, simulate_project
 from test_edit import QUIET
 from test_sim_setup_run import project
 

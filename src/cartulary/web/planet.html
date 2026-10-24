@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cartulary: planets</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="planet.css">
+</head>
+<body class="planet-page">
+  <header class="topbar">
+    <h1>Cartulary</h1>
+    <nav class="switch" aria-label="Flat maps or planets">
+      <a href="index.html">Flat maps</a>
+      <a href="planet.html" aria-current="page">Planets</a>
+    </nav>
+    <label class="visually-hidden" for="planet-select">Planet</label>
+    <select id="planet-select"></select>
+    <button id="new-planet" type="button">New planet…</button>
+    <button id="setup-planet" type="button" hidden title="Peoples, rules and the world's settings">Setup…</button>
+    <a id="export-link" class="button-link" href="#" hidden title="The chronicle as a Markdown file">Export</a>
+    <a id="print-link" class="button-link" href="#" target="_blank" rel="noopener" hidden title="The chronicle as a page to print or save as PDF">Print chronicle</a>
+    <button id="delete-planet" type="button" class="danger" hidden>Delete…</button>
+    <span class="spacer"></span>
+    <span id="status" class="muted" role="status"></span>
+  </header>
+
+  <main id="planet-workspace" hidden>
+    <div class="planet-stage">
+    <section class="views" aria-label="The planet, two ways">
+      <figure class="view flat-view">
+        <figcaption>
+          <strong>Projection</strong>
+          <span class="muted">equirectangular; click a region</span>
+          <label class="inline"><input type="checkbox" id="show-borders" checked> Borders</label>
+          <label class="inline"><input type="checkbox" id="show-ties" checked> Vassal ties</label>
+          <label class="inline"><input type="checkbox" id="show-places" checked> Places</label>
+          <label class="inline">Colour by
+            <select id="color-by">
+              <option value="people">People</option>
+              <option value="culture">Culture</option>
+              <option value="faith">Faith</option>
+            </select>
+          </label>
+        </figcaption>
+        <div class="canvas-wrap">
+          <canvas id="flat" width="720" height="360" aria-label="Flat projection of the planet"></canvas>
+          <canvas id="flat-overlay" width="720" height="360" aria-hidden="true"></canvas>
+        </div>
+        <p id="flat-hover" class="hover muted">&nbsp;</p>
+        <div id="legend" class="legend" aria-label="Colour key"></div>
+      </figure>
+      <figure class="view globe-view">
+        <figcaption>
+          <strong>Globe</strong>
+          <span class="muted">drag to turn; click a region</span>
+          <button id="spin" type="button" aria-pressed="false">Spin</button>
+          <button id="centre" type="button" disabled>Face selection</button>
+        </figcaption>
+        <div class="canvas-wrap round">
+          <canvas id="globe" width="520" height="520" aria-label="The planet as a globe. Arrow keys turn it; Enter selects the region in the middle." tabindex="0"></canvas>
+        </div>
+        <p id="globe-hover" class="hover muted">&nbsp;</p>
+      </figure>
+    </section>
+
+    <section class="timeline" aria-label="Time">
+      <button id="play" type="button" class="primary" aria-pressed="false">Play</button>
+      <label class="visually-hidden" for="time">Year</label>
+      <input id="time" type="range" min="0" max="1000" step="1" value="1000">
+      <output id="year" for="time">Year 1000</output>
+      <label class="inline">Speed
+        <select id="speed">
+          <option value="1">1x</option>
+          <option value="2" selected>2x</option>
+          <option value="4">4x</option>
+          <option value="8">8x</option>
+        </select>
+      </label>
+    </section>
+    </div>
+
+    <aside class="side" aria-label="Details">
+      <details open data-fold="peoples"><summary>Peoples</summary><div id="peoples"></div></details>
+      <details open data-fold="region"><summary>Region</summary><div id="region"></div></details>
+      <details data-fold="relations"><summary>Relations</summary>
+        <label class="inline">Of <select id="relations-people"><option value="">everyone</option></select></label>
+        <div id="relations"></div></details>
+      <details data-fold="ages"><summary>Ages of the world</summary><div id="ages"></div></details>
+      <details data-fold="hand"><summary>The DM's hand</summary><div id="hand"></div></details>
+      <details open data-fold="log"><summary>Events</summary>
+        <label class="inline"><input type="checkbox" id="log-pinned"> Pinned and flagged only</label>
+        <label class="inline">Kind <select id="log-kind"><option value="">all</option></select></label>
+        <label class="inline">People <select id="log-people"><option value="">everyone</option></select></label>
+        <div id="log"></div></details>
+    </aside>
+  </main>
+
+  <p id="empty" class="muted empty">No planets yet. Make one with <em>New planet…</em>.</p>
+
+  <dialog id="new-dialog">
+    <form id="new-form" method="dialog">
+      <h2>New planet</h2>
+      <div class="new-planet-body">
+      <div class="new-fields">
+      <label>Name <input name="name" required maxlength="60" value="Gaia"></label>
+      <label>Kind
+        <select name="template">
+          <option value="continent">Continents</option>
+          <option value="islands">Islands</option>
+          <option value="archipelago">Archipelago</option>
+          <option value="mountainous">Mountainous</option>
+          <option value="river_valley">River valleys</option>
+          <option value="wastes">Wastes</option>
+          <option value="tundra">Tundra</option>
+        </select>
+      </label>
+      <label>Seed
+        <span class="seed-row"><input name="seed" type="number" min="0" max="2147483647" value="1">
+        <button type="button" id="reroll-seed" title="Try another world">Random</button></span>
+      </label>
+      <label>Detail (cells = 10 x detail² + 2) <input name="frequency" type="number" min="4" max="48" value="24"></label>
+      <label>Peoples <input name="peoples" type="number" min="1" max="24" value="8"></label>
+      <label>Years <input name="years" type="number" min="50" max="5000" value="1000"></label>
+      </div>
+      <div class="new-preview" aria-label="Preview of this planet">
+        <canvas id="preview-globe" width="240" height="240" aria-label="Preview globe: drag to turn"></canvas>
+        <canvas id="preview-flat" width="360" height="180" aria-label="Preview projection"></canvas>
+        <p id="preview-info" class="muted" role="status">&nbsp;</p>
+      </div>
+      </div>
+      <menu>
+        <button type="button" id="cancel-new">Cancel</button>
+        <button type="submit" class="primary">Make the planet</button>
+      </menu>
+    </form>
+  </dialog>
+  <dialog id="edit-dialog"></dialog>
+  <dialog id="details-dialog" aria-labelledby="details-title">
+    <div class="details-bar">
+      <strong id="details-title">A people's story</strong>
+      <button type="button" id="close-details">Close</button>
+    </div>
+    <div id="details-body"></div>
+  </dialog>
+  <dialog id="setup-dialog" aria-labelledby="setup-title">
+    <h2 id="setup-title">Set up this planet</h2>
+    <div class="setup-body"></div>
+    <p class="setup-error form-error" role="alert"></p>
+    <p class="muted">Applying runs the whole history again from the first year; the old history is replaced.</p>
+    <menu>
+      <button type="button" class="cancel-setup">Cancel</button>
+      <button type="button" class="apply-setup primary">Apply and run again</button>
+    </menu>
+  </dialog>
+  <div id="toasts" aria-live="polite"></div>
+  <script type="module" src="planet.js"></script>
+</body>
+</html>

@@ -7,7 +7,22 @@ Add one with `/todo <idea>` or by editing this file.
 ## Interface
 - [ ] Real maps, next steps: rivers and roads drawn on the picture as water/land features.
 
-- [ ] Planet mode, a separate feature entirely: simulate on a planet, shown on a sphere as well as projected onto a 2D map. Needs a decision on the grid (the current flat grid has edges and equal-area cells; a sphere needs wrapping and distortion-aware distances, adjacency and sea ranges) and on how it stays compatible with the layout versions and the history guard.
+- [ ] Planet mode (in progress, separate from the flat map): simulate on a sphere shown as a rotatable globe and a flat projection side by side, live while it plays. Built: sphere tiling, 3-D-noise terrain, regions, sea gaps, the engine on a `PlanetMap` through `RegionGraph`, saved planets with a setup dialog (peoples, rules, world), a preview, and the planet page. Still to do: the planet editing items below, plus rivers and area-weighted capacity (capacity ignores `Sphere.weight`).
+
+
+
+- [ ] Planets: freeze a year and preview other futures from it, and compare timelines (the flat map's variants and compare, on a planet). Re-rolling the future from an event already works.
+
+- [ ] Planets: paint terrain and drop stamps (mountains, lakes, rivers, forest, desert, island) on the sphere, saved as corrections that survive a re-simulation. Needs cell addressing for corrections on a sphere (today flat ones are x,y) and a brush that works in both views.
+
+- [ ] Planets: import a flat picture of a map onto a planet (resample an equirectangular picture onto the cells, using the same palette and detail reading as flat maps).
+
+- [ ] Planets: region names (generated and DM-editable, kept by position across layout changes) and named place labels on both views.
+
+
+- [ ] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Keep both themes working in light and dark and at phone width, and keep text legible and controls accessible; the two pages share `style.css`, so each style needs its own layer rather than a fork.
+
+- [ ] Many more map templates, and drier worlds: expand the generator (`mapgen._PROFILES`, and the planet generator that reuses them) well beyond today's seven so worlds look less alike and less like water-dominated Earth: land-heavy and desert worlds, ice worlds, ocean-poor planets with seas as the exception, rift and canyon worlds, supercontinents, moon-like cratered rock, jungle and swamp worlds. Give each template its own land share, climate bands and feature mix; new templates must not change the maps existing ones make (saved projects and the pinned fingerprints stay as they are).
 
 ## Lore
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
@@ -16,19 +31,30 @@ Add one with `/todo <idea>` or by editing this file.
 ## Export and sharing
 
 ## Simulation and tuning
-- [ ] Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
 
 - [ ] Disasters change the geography: a volcano, flood or meteor reshapes the terrain itself (new mountains, lakes, coast), not just ruins a region for a while. Needs a decision on how it stays event-sourced and derived (terrain changes recorded in the event payload, applied on read) and on its effect on region layout and the history guard.
+
+- [ ] Key figures: now and then a notable person (a conqueror, prophet, reformer, great ruler) appears in a people and shifts the world more than ordinary rulers do. Today rulers and commanders are lore only and decide nothing. Needs a decision on how they act on the rules (a temporary trait or strength boost, a war, a schism or a reform) without breaking determinism or the lore/fate stream split, and on how the DM can place or remove one.
+
+- [ ] Dead zones: the DM paints an area (regions, or cells on a flat map or planet) where living is difficult or impossible to some degree (a wasteland, a plague land, a barrier), to split a people or a realm in two, then re-simulates from there. Needs a decision on how it is stored (a recorded fact with a start year, like a disaster's ruins, so changing it later cannot invalidate saved history) and on how it acts on the rules (capacity, settlement, expansion odds, isolation splits).
+
+- [ ] Meteor aftermath: a meteor may turn some of the regions it hits into water (an impact lake or sea), or leave a resource-rich zone (a mining or ore bonanza) in its crater; a rich zone gets its own symbol on the map and in the key. A special case of the geography item above, and it needs the same decision on how a changed region stays event-sourced (recorded in the disaster's payload), plus a new region trait the rules can read (richer land value or capacity).
 
 ## Tooling
 - [ ] Rename the project to Cartulary: the Python package (`mapsimulation`), the repo and folder, the README and docs, the web UI title and header. Needs a decision on whether saved projects and existing imports keep working (a package rename touches every import and the `python -m mapsimulation.api` command).
 
 ## Inbox
+- [ ] Bug report: planets may not be saving (the DM's report; not reproduced yet). Check by creating a planet, restarting the server with the same `--root`, and reloading the page. Planets are stored in a hidden `<root>/.planets/<slug>/planet.json`, apart from the flat projects, so they may look missing if the server was started with a different `--root` or the folder is hidden; also check for a failure that the page only shows briefly as a toast, an old schema-1 planet file that is now refused, and the "unreadable" entries in the planet list.
+- [ ] Share the page code the planet page copied from `main.js` (`h`, `section`, `setChildren`, and the people-details builder in `planet_details.js`) so the flat and planet pages use one set; `main.js` has slightly different `h` semantics, so move it carefully.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
 - [x] Vassalage follow-ups: the DM's hand can order a vassalage (`vassalize`, suzerain first; refused up front when the pair is allied, at war, already bound or capped) and end one (`release_vassal`); the map draws gold borders between a suzerain's land and its vassal's (`lib.js vassalEdges`, Layers: "Vassal ties"); the timeline comparison counts vassalages (submissions only, `compare.timeline_stats`).
+- [x] Planets: a people's story (relationships, places, culture, faith, tales, rulers, wars, key events, from `GET /planets/{slug}/peoples/{id}/details`, opened from any people's name) and a region's story (every event that concerns it, from `GET /planets/{slug}/regions/{n}/story`). The details payload builder moved to `api/views.py` and is shared with the flat route.
+- [x] Planets: most reading views. Colour the map by people, culture or faith (with a key), a Relations panel (wars, treaties, trade, vassals), the ages of the world, Markdown export and a print page of the chronicle (regions named "Region N"), and log filters by kind and people. View builders moved from `create_app` into `api/views.py` and `history.py` is typed against a `HistoryWorld` protocol, so flat maps and planets read through the same code.
+- [x] Planets: the DM's hand and editing the history. `edit.py` and `hand.py` are generic over an `EditableWorld` protocol (a flat `Project` and a `Planet` both provide it), so a planet gets pinned events, the hand's orders, rewording/moving/deleting events and re-rolling the future through `/api/planets/{slug}/hand`, `/events/{id}` and `/reroll`; a settings change re-runs the history but carries the pins over (dropping them, with the reason, when the world itself changed). The planet page has a hand panel, Edit buttons and pinned/yours badges in the log, and a pinned-only filter.
+- [x] Renamed the project to Cartulary: the Python package is now `cartulary` (`python -m cartulary.api`), with the display name, UI title, docs and CI updated. Saved projects hold no package name, so they are unaffected. The GitHub repository and the local folder are still called `mapSimulation` (renaming those is the owner's step).
 - [x] Vassalization: on a decisive win (not a rout) the victor may bind the loser as a vassal instead of taking land (`SimParams.vassal_chance`, default 0.35; 0 = off; schema 8 zeroes it for saved projects). A `vassal` event kind (submit/release); a vassal pays `tribute_share` (0.15) of its capacity to its suzerain, answers its calls to war, picks no wars of its own, and may revolt (`revolt_chance`, a war with cause `rebellion`) or be released after about `vassal_years` (120). Balance, 36 worlds x 1000 years, `vassal_chance` 0 -> 0.35: 4 peoples wars/century 1.01 -> 1.01, extinct share 0.157 -> 0.130, 3.6 vassalages and 1.0 revolts per world; 8 peoples 1.84 -> 1.69, 0.295 -> 0.233, 7.1 and 1.8.
 - [x] Review follow-up: `_river_crossings` joined bays and lake slivers. Shipped as a new region layout (3, `LAYOUT_RIVERS`: only a thin line of water of at least 6 cells is a river) rather than a history change, so layouts 1 and 2 and `GOLDEN` are untouched.
 

@@ -6,7 +6,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from PIL import Image
 
-from mapsimulation.mapgrid import (
+from cartulary.mapgrid import (
     DEFAULT_PALETTE,
     MapImageError,
     Terrain,
@@ -74,7 +74,7 @@ def test_invalid_bytes_raise_map_image_error(data: bytes) -> None:
 
 
 def test_oversized_image_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("mapsimulation.mapgrid.MAX_SOURCE_PIXELS", 10)
+    monkeypatch.setattr("cartulary.mapgrid.MAX_SOURCE_PIXELS", 10)
     with pytest.raises(MapImageError, match="too large"):
         grid_from_image_bytes(solid((0, 0, 0), (4, 4)))
 
@@ -220,7 +220,7 @@ def test_classification_chunking_matches_unchunked(monkeypatch: pytest.MonkeyPat
     rng = np.random.default_rng(1)
     rgb = rng.integers(0, 256, size=(37, 11, 3), dtype=np.uint8)
     whole = classify_pixels(rgb)
-    monkeypatch.setattr("mapsimulation.mapgrid._CLASSIFY_CHUNK_PIXELS", 25)
+    monkeypatch.setattr("cartulary.mapgrid._CLASSIFY_CHUNK_PIXELS", 25)
     assert np.array_equal(classify_pixels(rgb), whole)
 
 
@@ -236,7 +236,7 @@ def test_classification_matches_brute_force_nearest(r: int, g: int, b: int) -> N
 
 
 def test_a_custom_palette_is_laid_over_the_default() -> None:
-    from mapsimulation.mapgrid import DEFAULT_PALETTE, detection_palette
+    from cartulary.mapgrid import DEFAULT_PALETTE, detection_palette
 
     palette = detection_palette({"water": "#010203"})
     assert palette[Terrain.WATER] == (1, 2, 3)
@@ -249,7 +249,7 @@ def test_suggest_palette_names_the_terrains_a_picture_uses() -> None:
 
     from PIL import Image
 
-    from mapsimulation.mapgrid import suggest_palette
+    from cartulary.mapgrid import suggest_palette
 
     img = Image.new("RGB", (60, 40), (0, 0, 200))  # a sea close to the default water
     for x in range(10, 50):
@@ -267,7 +267,7 @@ def test_suggest_palette_is_empty_when_no_colour_stands_out() -> None:
 
     from PIL import Image
 
-    from mapsimulation.mapgrid import suggest_palette
+    from cartulary.mapgrid import suggest_palette
 
     img = Image.new("RGB", (64, 64))
     for x in range(64):

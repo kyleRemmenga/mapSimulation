@@ -5,11 +5,11 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import TRAIT_FIELDS, Event, EventKind, People, SimParams
-from mapsimulation.sim.engine import SimResult, simulate
-from mapsimulation.sim.setup import assign_homes
-from mapsimulation.sim.state import MAX_VASSALS, SimContext, pair_key
+from cartulary.mapgrid import Terrain
+from cartulary.model import TRAIT_FIELDS, Event, EventKind, People, SimParams
+from cartulary.sim.engine import SimResult, simulate
+from cartulary.sim.setup import assign_homes
+from cartulary.sim.state import MAX_VASSALS, SimContext, pair_key
 from sim_helpers import make_ctx, make_people, replay
 
 K = EventKind

@@ -5,13 +5,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mapsimulation.history import render_events
-from mapsimulation.mapgrid import Terrain
-from mapsimulation.model import EventKind, ProjectConfig, SimParams, TerrainOverride
-from mapsimulation.project import Project, ProjectError
-from mapsimulation.regions import RegionMap, build_regions
-from mapsimulation.sim.run import fill_peoples, simulate_project
-from mapsimulation.storage import load_project, save_project
+from cartulary.history import render_events
+from cartulary.mapgrid import Terrain
+from cartulary.model import EventKind, ProjectConfig, SimParams, TerrainOverride
+from cartulary.project import Project, ProjectError
+from cartulary.regions import RegionMap, build_regions
+from cartulary.sim.run import fill_peoples, simulate_project
+from cartulary.storage import load_project, save_project
 from sim_helpers import make_event
 from test_sim_setup_run import map_png, project
 
@@ -41,7 +41,7 @@ def test_fingerprint_is_stable_and_identifies_the_layout() -> None:
 
 def test_fingerprint_depends_on_shape_and_cells() -> None:
     cells = np.full((6, 8), int(Terrain.PLAINS), dtype=np.uint8)
-    from mapsimulation.mapgrid import TerrainGrid
+    from cartulary.mapgrid import TerrainGrid
 
     def layout(c: np.ndarray) -> RegionMap:
         return build_regions(TerrainGrid(c), seed=0, target_cells_per_region=100)
@@ -389,7 +389,7 @@ def test_layout_preserving_edits_reuse_the_expensive_caches() -> None:
 
 def test_a_terrain_tweak_that_moves_no_border_keeps_history_replayable() -> None:
     """Documented trade-off: ids stay valid, derived populations recompute from new terrain."""
-    from mapsimulation.sim.state import SimContext, replay
+    from cartulary.sim.state import SimContext, replay
 
     done = simulated()
     harmless, _ = _terrain_corrections(done)
