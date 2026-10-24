@@ -66,7 +66,15 @@ def culture_view(state: WorldState, pid: str) -> dict[str, Any] | None:
         return None
     culture = state.cultures[ident]
     others = [p for p in sorted(state.culture_of) if p != pid and state.peoples[p].alive]
+    regional: dict[str, list[int]] = {}  # provinces that have drifted into their own culture
+    for region in sorted(state.regions_of.get(pid, ())):
+        rid = state.regional_culture_of(region)
+        if rid is not None:
+            regional.setdefault(rid, []).append(region)
     return {
+        "regional": [
+            {"id": c, "name": state.cultures[c].name, "regions": rs} for c, rs in regional.items()
+        ],
         "id": ident,
         "name": culture.name,
         "customs": list(culture.customs),

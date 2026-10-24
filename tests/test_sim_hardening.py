@@ -62,10 +62,12 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 
 # ---- determinism ------------------------------------------------------------------------
 
-# (The reference run holds no isolation split either; tests/test_isolation.py covers that rule.)
+# (The reference run holds no isolation split either; tests/test_isolation.py covers that rule.
+# Its digest last changed when regional drift began rolling on the lore stream: no event added,
+# but later lore names shifted; the decisions are identical, as DECISIONS shows.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "f0166d54655fc2266815933a90fcdd1822ca9cca0089a12fdd4e7d9584de64bf"
+GOLDEN = "ae2513d0dd8d04fedb87c7e5b96453956a81fc8800539090dbcedb1486620b2b"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander", "treaty"})

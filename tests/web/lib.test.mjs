@@ -290,6 +290,14 @@ test("describeRelation tags how close two peoples' cultures are", () => {
   assert.equal(describeRelation(base, String).kin, null);
 });
 
+test("describeCulture mentions a regional culture inside the realm", () => {
+  const { lines } = describeCulture(
+    { name: "Aldori", customs: [], lineage: [], regional: [{ id: "r", name: "Noraldori", regions: [3, 4] }] },
+    String,
+  );
+  assert.deepEqual(lines, ["Regional culture: the Noraldori in 2 cut-off provinces"]);
+});
+
 test("describeCulture lists lineage, customs and who shares or is akin to it", () => {
   const name = (id) => id.toUpperCase();
   const culture = {
