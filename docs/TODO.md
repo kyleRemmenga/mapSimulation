@@ -21,6 +21,8 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
 - [ ] Ask questions across the whole history: index the events (RAG over the chronicle, lore and state) so the DM can prompt about details anywhere in the sim and get answers that cite events. Shares the open model/key question with the AI summaries above.
 
+- [ ] Name places after great rulers and key figures: monuments already take their ruler's name ("Tower of Doric II"), but cities, settlements and holy sites do not. A great ruler or a key figure (a gifted ruler, see Done) could have a city or other place named after them, drawn on the lore stream only so it never changes a decision, and shown in the Gazetteer and on their Details page.
+
 ## Export and sharing
 
 ## Simulation and tuning
