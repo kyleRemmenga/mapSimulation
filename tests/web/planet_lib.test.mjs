@@ -157,6 +157,10 @@ test("a hand order becomes a request body, or says what is missing", () => {
   assert.deepEqual(handRequest({ ...base, order: "extinction", second: null }).json, { order: "extinction", time: 120, actors: ["a"] });
   assert.match(handRequest({ ...base, order: "extinction", first: "" }).error, /living people/);
   assert.match(handRequest({ ...base, time: Number.NaN }).error, /year/);
+  assert.deepEqual(handRequest({ ...base, order: "crown_figure", second: null, gift: "prophet", name: "  Ira " }).json, { order: "crown_figure", time: 120, actors: ["a"], gift: "prophet", name: "Ira" });
+  assert.equal(handRequest({ ...base, order: "crown_figure", second: null, gift: "builder", name: " " }).json.name, undefined);
+  assert.match(handRequest({ ...base, order: "crown_figure", second: null }).error, /gift/);
+  assert.deepEqual(handRequest({ ...base, order: "end_figure", second: null }).json, { order: "end_figure", time: 120, actors: ["a"] });
   assert.match(handRequest({ ...base, order: "disaster" }).error, /Select a region/);
   assert.deepEqual(handRequest({ ...base, order: "disaster", region: 7 }).json, { order: "disaster", time: 120, region: 7, disaster: "flood", severity: 0.5 });
   assert.deepEqual(handRequest({ ...base, order: "disaster", region: 0 }).json.region, 0); // (region 0 is a region)

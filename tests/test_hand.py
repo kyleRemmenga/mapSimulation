@@ -34,6 +34,8 @@ def order(
     region: int | None = None,
     disaster: str = "earthquake",
     severity: float = 0.5,
+    gift: str | None = None,
+    name: str | None = None,
 ) -> Event:
     return order_event(
         p,
@@ -44,6 +46,8 @@ def order(
         region=region,
         disaster=disaster,
         severity=severity,
+        gift=gift,
+        name=name,
     )
 
 
@@ -156,6 +160,55 @@ def test_vassalage_orders_that_cannot_happen_are_refused() -> None:
         order(bound, "vassalize", 200.5, actors=(a, b))
     with pytest.raises(ProjectError, match="not a vassal"):
         order(bound, "release_vassal", 200.5, actors=(b, a))  # (the wrong way round)
+
+
+def test_the_dm_can_crown_a_key_figure_and_end_their_reign() -> None:
+    p = world()
+    a = p.peoples[0].id
+    crown = order(p, "crown_figure", 200.0, actors=(a,), gift="prophet", name="Ira")
+    assert crown.kind is K.SUCCESSION
+    assert crown.actors == (a,)
+    figure: dict[str, object] = crown.payload["figure"]  # type: ignore[assignment]
+    assert (figure["name"], figure["gift"], figure["renown"]) == ("Ira", "prophet", 0.8)
+    assert crown.payload["reason"] == "heir"
+    crowned = insert_event(p, crown).project
+    placed = next(e for e in crowned.events if e.id == crown.id)
+    assert placed.pinned
+    ruler = world_at(crowned, 200.0)[1].rulers[a]
+    assert (ruler.gift, ruler.name) == ("prophet", "Ira")
+    # the figure's reign ends at the DM's order, with an ordinary heir
+    end = order(crowned, "end_figure", 210.0, actors=(a,))
+    heir: dict[str, object] = end.payload["figure"]  # type: ignore[assignment]
+    assert "gift" not in heir
+    assert end.payload["predecessor"] == ruler.id
+    after = insert_event(crowned, end).project
+    assert world_at(after, 210.0)[1].rulers[a].gift is None
+
+
+def test_a_crowned_figure_gets_a_name_from_the_people_when_none_is_given() -> None:
+    p = world()
+    a = p.peoples[0].id
+    first = order(p, "crown_figure", 200.0, actors=(a,), gift="builder")
+    again = order_event(p, first.id, "crown_figure", 200.0, actors=(a,), gift="builder")
+    assert first == again  # (no dice: the same order gives the same event)
+    figure: dict[str, object] = first.payload["figure"]  # type: ignore[assignment]
+    assert isinstance(figure["name"], str)
+    assert figure["epithet"] in ("the Builder", "the Mason", "the Great", "the Founder of Cities")
+
+
+def test_figure_orders_that_cannot_happen_are_refused() -> None:
+    p = world()
+    a, b = (x.id for x in p.peoples[:2])
+    with pytest.raises(ProjectError, match="gift"):
+        order(p, "crown_figure", 200.0, actors=(a,))
+    with pytest.raises(ProjectError, match="gift"):
+        order(p, "crown_figure", 200.0, actors=(a,), gift="wizard")
+    with pytest.raises(ProjectError, match="one people"):
+        order(p, "crown_figure", 200.0, actors=(a, b), gift="builder")
+    with pytest.raises(ProjectError, match="no key figure"):
+        order(p, "end_figure", 200.0, actors=(a,))  # (an ordinary ruler sits)
+    with pytest.raises(ProjectError, match="name"):
+        order(p, "crown_figure", 200.0, actors=(a,), gift="builder", name="x" * 200)
 
 
 def test_bad_orders_are_refused() -> None:

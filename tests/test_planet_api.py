@@ -595,6 +595,43 @@ def test_a_planet_file_from_before_peoples_were_stored_is_refused(tmp_path: Path
         load_planet(tmp_path / "p")
 
 
+def test_a_version_2_planet_keeps_its_stored_rules_with_key_figures_off(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from cartulary.model import SimParams
+
+    stored = replace(
+        config(),
+        sim=SimParams(sea_range=5.0, sea_bridge=10.0, figure_chance=0.0, figure_effect=0.0),
+    )
+    save_planet(simulate_planet(stored), tmp_path / "p")
+    path = tmp_path / "p" / PLANET_FILE
+    document = json.loads(path.read_text())
+    document["schema_version"] = 2
+    for name in ("figure_chance", "figure_effect"):
+        del document["config"]["sim"][name]  # (a file written before key figures existed)
+    path.write_text(json.dumps(document))
+    sim = load_planet(tmp_path / "p").config.sim
+    assert sim is not None
+    assert (sim.figure_chance, sim.figure_effect) == (0.0, 0.0)
+    assert sim.sea_range == 5.0
+
+
+def test_a_version_2_planet_with_default_rules_loads_and_gets_the_new_defaults(
+    tmp_path: Path,
+) -> None:
+    from cartulary.model import SimParams
+
+    save_planet(simulate_planet(config()), tmp_path / "p")
+    path = tmp_path / "p" / PLANET_FILE
+    document = json.loads(path.read_text())
+    document["schema_version"] = 2
+    path.write_text(json.dumps(document))
+    planet = load_planet(tmp_path / "p")
+    assert planet.config.sim is None
+    assert planet.config.params().figure_chance == SimParams().figure_chance > 0.0
+
+
 def test_a_new_detail_rescales_the_seas_unless_the_rules_were_set(client: TestClient) -> None:
     make(client)
     settings = settings_of(client)

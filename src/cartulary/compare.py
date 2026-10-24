@@ -43,6 +43,14 @@ def timeline_stats(project: StatsWorld, state: WorldState, at: float) -> dict[st
         for e in project.events
         if e.kind == EventKind.VASSAL and e.payload.get("action") == "submit"
     )
+    # (a key figure is a gifted ruler: count the successions that carry a gift)
+    figures = sum(
+        1
+        for e in project.events
+        if e.kind == EventKind.SUCCESSION
+        and isinstance(e.payload.get("figure"), dict)
+        and e.payload["figure"].get("gift") is not None  # type: ignore[union-attr]  # (a dict)
+    )
     total = max(1, len(state.owner))
     peoples = [
         {
@@ -57,7 +65,11 @@ def timeline_stats(project: StatsWorld, state: WorldState, at: float) -> dict[st
     ]
     return {
         "events": len(project.events),
-        "counts": {**{label: seen[kind] for label, kind in _COUNTED}, "vassalages": vassalages},
+        "counts": {
+            **{label: seen[kind] for label, kind in _COUNTED},
+            "vassalages": vassalages,
+            "key figures": figures,
+        },
         "alive": sum(1 for p in peoples if p["alive"]),
         "peoples": peoples,
     }

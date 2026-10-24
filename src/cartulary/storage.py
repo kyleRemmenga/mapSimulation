@@ -38,7 +38,7 @@ from cartulary.mapgrid import ALLOWED_FORMATS
 from cartulary.model import Event, People, ProjectConfig
 from cartulary.project import Project, ProjectError
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 PROJECT_FILE = "project.json"
 MAX_MAP_BYTES = 50 * 1024 * 1024
 MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -142,6 +142,12 @@ def _migrate_7_to_8(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+# Schema 9 added ``sim.figure_chance`` and ``sim.figure_effect`` (key figures): off when saved.
+def _migrate_8_to_9(data: dict[str, Any]) -> dict[str, Any]:
+    _switch_off(data, ("figure_chance", "figure_effect"))
+    return data
+
+
 # version -> function upgrading a parsed document from that version to the next.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _migrate_1_to_2,
@@ -151,6 +157,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     5: _migrate_5_to_6,
     6: _migrate_6_to_7,
     7: _migrate_7_to_8,
+    8: _migrate_8_to_9,
 }
 
 

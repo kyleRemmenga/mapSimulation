@@ -76,7 +76,7 @@ from cartulary.planet.service import (
     PLANET_FILE,
     RASTER_HEIGHT,
     RASTER_WIDTH,
-    SCHEMA_VERSION,
+    READABLE_VERSIONS,
     Planet,
     PlanetConfig,
     generated_peoples,
@@ -202,7 +202,7 @@ class PlanetStore:
         try:
             document = json.loads((self.path(slug) / PLANET_FILE).read_text(encoding="utf-8"))
             c = document["config"]
-            if document["schema_version"] != SCHEMA_VERSION:
+            if document["schema_version"] not in READABLE_VERSIONS:
                 raise ValueError  # (an older file: listed as unreadable, so it can be deleted)
             return {
                 "slug": slug,
@@ -559,6 +559,8 @@ def planet_router(root: Path) -> APIRouter:
                 region=body.region,
                 disaster=body.disaster,
                 severity=body.severity,
+                gift=body.gift,
+                name=body.name,
             )
             return insert_event(p, event, mode="resimulate")
 

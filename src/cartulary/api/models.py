@@ -21,6 +21,8 @@ class HandBody(BaseModel):
     region: Annotated[int, Field(ge=0, le=10**6)] | None = None
     disaster: Annotated[str, Field(max_length=40)] = "earthquake"
     severity: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = 0.5
+    gift: Annotated[str, Field(max_length=20)] | None = None  # crown_figure: a lore.GIFTS gift
+    name: Annotated[str, Field(max_length=120)] | None = None  # crown_figure: the figure's name
 
 
 class RerollBody(BaseModel):

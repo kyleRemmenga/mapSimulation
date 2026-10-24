@@ -169,6 +169,8 @@ _HERESY_ISOLATION = 0.25  # ...and follows a heresy of its parent's faith more o
 # Plot armor (``People.favor``, 0..1): at full favour a people fights as if twice as strong, loses
 # half as many people in wars and disasters, and settles free land 50% more readily. Each is
 # exactly neutral at 0 and takes no extra draw.
+_FIGURE_REASONS = ("heir", "usurpation")  # coronations that may raise a key figure
+_REFORM_OF_FAITH = 0.5  # a reformer with a faith reforms it this often (else the culture)
 _FAVOR_STRENGTH = 1.0
 _FAVOR_SHELTER = 0.5
 _FAVOR_GROWTH = 0.5
@@ -492,8 +494,19 @@ class _Engine:
     def _next_culture_id(self, name: str) -> str:
         return _lore_id("cul", name, self.culture_ids)
 
-    def _new_culture(self, pid: str, time: float, reason: str, parent: str | None = None) -> None:
-        """``pid`` founds a culture (or drifts from ``parent``'s). Lore: only the lore stream."""
+    def _new_culture(
+        self,
+        pid: str,
+        time: float,
+        reason: str,
+        parent: str | None = None,
+        *,
+        deed: str | None = None,
+    ) -> None:
+        """``pid`` founds a culture (or drifts from ``parent``'s). Lore: only the lore stream.
+
+        ``deed`` is the id of the key figure whose reform this is (recorded in the payload).
+        """
         if not self.state.is_alive(pid) or (EventKind.CULTURE, pid, time) in self.pinned_lore:
             return
         if parent is not None and parent in self.state.cultures:
@@ -511,16 +524,22 @@ class _Engine:
         }
         if parent is not None:
             culture["parent"] = parent
-        if before is None:
+        if reason == "reform":
+            text = (
+                f"A reformer remakes the ways of the {_p(pid)}: they become the {name}, "
+                f"who keep {customs[0]}."
+            )
+        elif before is None:
             text = f"The {_p(pid)} hold to the {name} way of life, known for {customs[0]}."
         else:
             text = (
                 f"Cut off from the {before.name} ways, the {_p(pid)} grow into a culture of their "
                 f"own: the {name}, who keep {customs[0]}."
             )
-        self._emit(
-            time, EventKind.CULTURE, (pid,), text, payload={"culture": culture, "reason": reason}
-        )
+        payload: dict[str, JsonValue] = {"culture": culture, "reason": reason}
+        if deed is not None:
+            payload["deed"] = deed
+        self._emit(time, EventKind.CULTURE, (pid,), text, payload=payload)
 
     def _join_culture(self, pid: str, time: float, culture_id: str, reason: str) -> None:
         culture = self.state.cultures.get(culture_id)
@@ -570,6 +589,7 @@ class _Engine:
         *,
         name: str | None = None,
         moved_from: Place | None = None,
+        deed: str | None = None,
     ) -> None:
         """``pid`` founds a named place of ``kind`` in ``region`` (lore stream only).
 
@@ -605,6 +625,8 @@ class _Engine:
             else f"The {_p(pid)} {what} in {_r(region)}."
         )
         payload: dict[str, JsonValue] = {"action": "found", "place": place}
+        if deed is not None:
+            payload["deed"] = deed
         if moved_from is not None:
             text = (
                 f"With {moved_from.name} lost, the {_p(pid)} raise {chosen} in {_r(region)} "
@@ -690,8 +712,19 @@ class _Engine:
     def _next_faith_id(self, name: str) -> str:
         return _lore_id("fai", name, self.faith_ids)
 
-    def _new_faith(self, pid: str, time: float, via: str, parent: str | None = None) -> None:
-        """``pid`` founds a faith, or (with ``parent``) breaks from one. Lore stream only."""
+    def _new_faith(
+        self,
+        pid: str,
+        time: float,
+        via: str,
+        parent: str | None = None,
+        *,
+        deed: str | None = None,
+    ) -> None:
+        """``pid`` founds a faith, or (with ``parent``) breaks from one. Lore stream only.
+
+        ``deed`` is the id of the key figure whose deed this is (recorded in the payload).
+        """
         if not self.state.is_alive(pid) or (EventKind.FAITH, pid, time) in self.pinned_lore:
             return
         before = self.state.faiths.get(parent) if parent is not None else None
@@ -708,20 +741,24 @@ class _Engine:
         }
         if before is not None and parent is not None:
             faith["parent"] = parent
-        if before is None:
+        if via == "prophecy" and before is None:
+            text = (
+                f"A prophet rises among the {_p(pid)} and proclaims {name}, "
+                f"which holds that {tenets[0]}."
+            )
+        elif via == "prophecy" and before is not None:
+            text = f"A prophet leads the {_p(pid)} out of {before.name} into {name}."
+        elif before is None:
             text = f"The {_p(pid)} follow {name}, which holds that {tenets[0]}."
         elif via == "reform":
             text = f"A reforming ruler leads the {_p(pid)} out of {before.name} into {name}."
         else:
             text = f"A heresy takes hold among the {_p(pid)}: {name} breaks from {before.name}."
         action = "schism" if before is not None else "found"
-        self._emit(
-            time,
-            EventKind.FAITH,
-            (pid,),
-            text,
-            payload={"action": action, "via": via, "faith": faith},
-        )
+        payload: dict[str, JsonValue] = {"action": action, "via": via, "faith": faith}
+        if deed is not None:
+            payload["deed"] = deed
+        self._emit(time, EventKind.FAITH, (pid,), text, payload=payload)
         owned = sorted(self.state.regions_of.get(pid, ()))
         if owned and self.frng.random() < _HOLY_SITE:
             self._new_place(pid, self.frng.choice(owned), time, "holy_site")
@@ -862,6 +899,10 @@ class _Engine:
         }
         if number > 1:
             figure["number"] = number
+        gift = self._roll_gift(reason)
+        if gift is not None:  # a key figure: the fate stream decided it; only the words are lore
+            figure["gift"], figure["renown"] = gift
+            figure["epithet"] = lore.gift_epithet(self.lrng, gift[0])
         title = lore.figure_title(figure)
         before = self.state.rulers.get(pid)
         was = (
@@ -874,7 +915,9 @@ class _Engine:
         payload: dict[str, JsonValue] = {"figure": figure, "reason": reason}
         if before:
             payload["predecessor"] = before.id
-        if reason == "founding":
+        if gift is not None:
+            text = f"{title}, {lore.GIFT_NOUNS[gift[0]]}, takes the rule of the {_p(pid)}."
+        elif reason == "founding":
             text = f"{title} is the first ruler of the {_p(pid)}."
         elif reason == "secession":
             text = f"{title} leads the breakaway {_p(pid)}."
@@ -886,6 +929,53 @@ class _Engine:
             text = f"{title} takes the rule of the {_p(pid)}."
         self._emit(time, EventKind.SUCCESSION, (pid,), text, payload=payload)
         self._push(time + self.frng.uniform(*_REIGN), "reign", people=pid, war_started=time)
+        if gift is not None:
+            self._deeds(pid, time, str(figure["id"]), gift[0])
+
+    def _roll_gift(self, reason: str) -> tuple[str, float] | None:
+        """Whether a new ruler is a key figure, and with what gift and renown (fate stream).
+
+        One roll per coronation of an heir or usurper, and none at all when ``figure_chance`` is 0.
+        """
+        chance = self.ctx.params.figure_chance
+        if chance <= 0.0 or reason not in _FIGURE_REASONS or self.frng.random() >= chance:
+            return None
+        gift = self.frng.choice(lore.GIFTS)
+        return gift, round(self.frng.uniform(*lore.RENOWN_RANGE), 2)
+
+    def _gift_factor(self, pid: str, gift: str) -> float:
+        """The lingering boost of ``pid``'s sitting ruler if they have ``gift`` (else exactly 1)."""
+        effect = self.ctx.params.figure_effect
+        ruler = self.state.rulers.get(pid)
+        if effect <= 0.0 or ruler is None or ruler.gift != gift:
+            return 1.0
+        return 1.0 + effect * ruler.renown
+
+    def _deeds(self, pid: str, time: float, figure: str, gift: str) -> None:
+        """What a key figure does on taking power, by gift. Each deed that cannot happen is skipped.
+
+        A conqueror forces a war on a rival, a prophet founds a faith (or breaks from the people's
+        own), a reformer reforms the faith or else remakes the culture, a builder raises a
+        monument. Every outcome goes in the event payload (``deed`` = the figure's id).
+        """
+        if not self.state.is_alive(pid):
+            return
+        if gift == "conqueror":
+            if self.ctx.params.war_chance <= 0.0:
+                return  # (a world with wars switched off has none, a conqueror's included)
+            self._maybe_declare_war(pid, time, cause="key_figure", deed=figure)
+        elif gift == "prophet":
+            faith = self.state.faith_of.get(pid)
+            self._new_faith(pid, time, "prophecy", parent=faith, deed=figure)
+        elif gift == "reformer":
+            faith = self.state.faith_of.get(pid)
+            if faith is not None and self.frng.random() < _REFORM_OF_FAITH:
+                self._new_faith(pid, time, "reform", parent=faith, deed=figure)
+            else:
+                culture = self.state.culture_of.get(pid)
+                self._new_culture(pid, time, "reform", parent=culture, deed=figure)
+        else:
+            self._maybe_monument(pid, time, deed=figure)
 
     def _reign(self, item: _Scheduled) -> None:
         """A reign ends: an heir (or, among the dishonourable, a usurper) takes over."""
@@ -896,21 +986,28 @@ class _Engine:
         usurped = self.frng.random() < _USURPATION * (1.0 - honor)
         reason = "usurpation" if usurped else "heir"
         self._crown(item.people, item.time, reason)
+        sitting = self.state.rulers.get(item.people)
+        if sitting is not None and sitting.gift is not None and sitting.since == item.time:
+            return  # (a key figure's deeds stand in for the ordinary monument and reform rolls)
         self._maybe_monument(item.people, item.time)
         faith = self.state.faith_of.get(item.people)
         if faith is not None and self.frng.random() < _REFORM[reason]:
             self._new_faith(item.people, item.time, "reform", parent=faith)  # a reformer rises
 
-    def _maybe_monument(self, pid: str, time: float) -> None:
-        """A new ruler may raise a monument in a region of their people, named for them."""
+    def _maybe_monument(self, pid: str, time: float, *, deed: str | None = None) -> None:
+        """A new ruler may raise a monument in a region of their people, named for them.
+
+        A builder (``deed``, the figure's id) always does, without the roll.
+        """
         ruler = self.state.rulers.get(pid)
         owned = sorted(self.state.regions_of.get(pid, ()))
-        if ruler is None or not owned or self.frng.random() >= _MONUMENT:
+        if ruler is None or not owned or (deed is None and self.frng.random() >= _MONUMENT):
             return
         title = lore.figure_title({"name": ruler.name, "number": ruler.number})
         if title:  # (a ruler whose name cannot be read raises nothing)
             name = lore.monument_name(self.lrng, title)
-            self._new_place(pid, self.frng.choice(owned), time, "monument", name=name)
+            region = self.frng.choice(owned)
+            self._new_place(pid, region, time, "monument", name=name, deed=deed)
 
     def _next_figure_id(self) -> str:
         n = len(self.figure_ids)
@@ -1074,6 +1171,11 @@ class _Engine:
             self._push(
                 time + self.frng.uniform(*_REIGN), "reign", people=event.actors[0], war_started=time
             )
+            ruler = self.state.rulers.get(event.actors[0])
+            if (
+                ruler is not None and ruler.gift is not None
+            ):  # (an order is a fact: acts even at chance 0)
+                self._deeds(event.actors[0], time, ruler.id, ruler.gift)  # (the DM's figure acts)
         elif event.kind == EventKind.WAR_DECLARED:
             duration = max(1.0, self.rng.expovariate(1.0 / self.ctx.params.war_duration))
             key = pair_key(*event.actors)
@@ -1311,6 +1413,7 @@ class _Engine:
             return
 
         war_odds = params.war_chance * _WAR_SCALE * people.belligerence * self._crusade(pid)
+        war_odds *= self._gift_factor(pid, "conqueror")
         if (crowded or not free) and self.rng.random() < war_odds:
             self._maybe_declare_war(pid, time)
 
@@ -1346,7 +1449,8 @@ class _Engine:
             return False
         parent = self.state.person(pid)
         held = len(owned) / len(self.ctx.regions.regions)
-        overextension = held / (params.cohesion_share * (0.5 + parent.cohesion))
+        bound = params.cohesion_share * (0.5 + parent.cohesion) * self._gift_factor(pid, "builder")
+        overextension = held / bound
         if overextension <= 1.0:
             return False
         if self.rng.random() >= min(1.0, params.split_chance * (overextension - 1.0)):
@@ -2153,7 +2257,12 @@ class _Engine:
         if self.rng.random() < odds:
             self._maybe_declare_war(pid, time)
 
-    def _maybe_declare_war(self, pid: str, time: float) -> None:
+    def _maybe_declare_war(
+        self, pid: str, time: float, *, cause: str | None = None, deed: str | None = None
+    ) -> None:
+        """``pid`` picks a rival and declares war; ``cause`` and ``deed`` are a key figure's."""
+        if deed is not None and self.state.at_war(pid) and not self._may_take_front(pid):
+            return  # (a conqueror cannot take on another front: silently skipped)
         rivals = self._rival_peoples(pid, time)
         if not rivals:
             return
@@ -2174,16 +2283,19 @@ class _Engine:
         target = self.rng.choices(candidates, weights=weights)[0]
         naval = rivals[target]
         how = " across the sea" if naval else ""
-        cause = lore.war_cause(
-            self.state.person(pid),
-            target,
-            self._recent(),
-            by_sea=naval,
-            kinship=self.state.kinship(pid, target),
-            bond=self.state.bond(pid, target),
-        )
+        if cause is None:
+            cause = lore.war_cause(
+                self.state.person(pid),
+                target,
+                self._recent(),
+                by_sea=naval,
+                kinship=self.state.kinship(pid, target),
+                bond=self.state.bond(pid, target),
+            )
         name = lore.war_name(self.lrng, cause, self.war_names)
         payload: dict[str, JsonValue] = {"war_name": name, "cause": cause}
+        if deed is not None:
+            payload["deed"] = deed
         if naval:
             payload["by_sea"] = True
         self._declare(
@@ -2225,6 +2337,7 @@ class _Engine:
         people: People = self.state.person(pid)
         base = self.state.population_at(pid, time) * (0.6 + 0.8 * people.martial)
         base *= 1.0 + _FAVOR_STRENGTH * people.favor
+        base *= self._gift_factor(pid, "conqueror")
         bonus = self.ctx.params.defender_bonus if defending else 1.0
         # each war beyond the first divides the might a people can bring to any one of them
         spread = 1.0 + self.ctx.params.front_strain * max(0, self._fronts(pid) - 1)

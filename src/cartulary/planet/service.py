@@ -46,7 +46,11 @@ from cartulary.sim.state import InvalidEventError, SimContext, WorldState, repla
 from cartulary.storage import MAX_JSON_BYTES
 
 PLANET_FILE = "planet.json"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+# Schema 3 added ``sim.figure_chance`` and ``sim.figure_effect`` (key figures). A schema 2 file with
+# its own stored ``sim`` keeps the rules it was made under (both 0); one with no ``sim`` (the
+# defaults) takes the current defaults, like any new planet.
+READABLE_VERSIONS = (2, SCHEMA_VERSION)
 RASTER_WIDTH, RASTER_HEIGHT = 720, 360
 MAX_SPAN_YEARS = 5_000
 MAX_PEOPLES = 24
@@ -307,12 +311,15 @@ def load_planet(folder: Path) -> Planet:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
         version = document["schema_version"]
-        if version != SCHEMA_VERSION:
+        if version not in READABLE_VERSIONS:
             msg = (
                 f"unsupported planet file version {version!r} (an older version made it; "
                 "it cannot be opened, but it can be deleted)"
             )
             raise ProjectError(msg)
+        if version == 2 and isinstance(document["config"].get("sim"), dict):
+            for name in ("figure_chance", "figure_effect"):
+                document["config"]["sim"].setdefault(name, 0.0)
         # (JSON mode: strict validation wants strings for enums and lists for tuples)
         config = _CONFIG.validate_json(json.dumps(document["config"]))
         events = _EVENTS.validate_json(json.dumps(document["events"]))
