@@ -6,6 +6,16 @@ import { h } from "./dom.js";
 const KINDS = [
   ["continent", "Continents"], ["islands", "Islands"], ["archipelago", "Archipelago"], ["mountainous", "Mountainous"],
   ["river_valley", "River valleys"], ["wastes", "Wastes"], ["tundra", "Tundra"],
+  ["pangaea", "Pangaea"],
+  ["steppe", "Steppe"],
+  ["highlands", "Highlands"],
+  ["desert_world", "Desert world"],
+  ["dry_world", "Dry world"],
+  ["ice_world", "Ice world"],
+  ["rift", "Rift"],
+  ["cratered", "Cratered"],
+  ["jungle", "Jungle"],
+  ["marsh", "Marsh"],
 ];
 const MAX_PEOPLES = 24;
 const SWATCHES = ["#c0504d", "#4f81bd", "#9bbb59", "#8064a2", "#f79646", "#2c9fab", "#c9a227", "#6d8764"];

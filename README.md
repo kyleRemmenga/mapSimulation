@@ -39,7 +39,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
    forest, mountains, desert and snow are told apart by colour; once a file is chosen you can set the detail
    (cells across the longest side), see your picture beside the terrain it will be read as, and change the colours it
    looks for, typing one or pressing **Pick** and clicking that terrain on the picture; any cell can still be corrected
-   afterwards in Settings) or choose **Generate one** (continent, islands, mountainous, river valley, archipelago, wastes or tundra; preview and re-roll
+   afterwards in Settings) or choose **Generate one** (continent, islands, mountainous, river valley, archipelago, wastes, tundra, pangaea, steppe, highlands, desert world, dry world, ice world, rift, cratered, jungle or marsh; preview and re-roll
    before you commit; coasts are ragged with bays and peninsulas, and most templates hold a few inland lakes and rivers).
 2. Add peoples by hand, or use **Or add random peoples** to roll a set with their own temperaments.
 3. Press **Simulate history**, then drag the timeline to watch the map change.
@@ -144,7 +144,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 ## Typical flow (HTTP)
 
 1. `POST /api/projects` (multipart: `slug`, `name`, then either a `map` image or a `template`
-   (`continent`, `islands`, `mountainous`, `river_valley`, `archipelago`, `wastes`, `tundra`) with optional `width`, `height`,
+   (`continent`, `islands`, `mountainous`, `river_valley`, `archipelago`, `wastes`, `tundra`, `pangaea`, `steppe`, `highlands`, `desert_world`, `dry_world`, `ice_world`, `rift`, `cratered`, `jungle`, `marsh`) with optional `width`, `height`,
    `map_seed`; optional `seed`; for an image, optional `detail` and a `palette` JSON object such as `{"water": "#346eaa"}`). A new map's
    `sea_range` and `sea_bridge` are set from its size. `POST /api/map-templates/preview` shows a template without saving, and `POST /api/map-preview` (`map`, optional `detail`, `palette`) shows the terrain a picture would be read as, and `POST .../map-reading` (`detail`, `palette`) does the same for a saved project's stored picture (nothing saved; saving is `PUT .../config`); `POST /api/map-palette` (`map`) and `GET .../map-palette` suggest a palette from a picture's dominant colours (nothing saved);
    `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.

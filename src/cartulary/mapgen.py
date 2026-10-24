@@ -43,6 +43,16 @@ class Template(StrEnum):
     ARCHIPELAGO = "archipelago"
     WASTES = "wastes"
     TUNDRA = "tundra"
+    PANGAEA = "pangaea"
+    STEPPE = "steppe"
+    HIGHLANDS = "highlands"
+    DESERT_WORLD = "desert_world"
+    DRY_WORLD = "dry_world"
+    ICE_WORLD = "ice_world"
+    RIFT = "rift"
+    CRATERED = "cratered"
+    JUNGLE = "jungle"
+    MARSH = "marsh"
 
 
 @dataclass(frozen=True)
@@ -59,6 +69,12 @@ class _Profile:
     rivers: int
     coast: float = 0.0  # amplitude of fine noise on the height field: bays, capes, peninsulas
     lakes: int = 0  # inland lakes dropped into the lowest interior ground
+    # Later additions. Each is off by default and only draws when on, so the original
+    # templates' noise streams (and maps) are untouched.
+    craters: int = 0  # impact craters: a bowl (low ground, may flood) ringed by a raised rim
+    rift: float = 0.0  # depth of trenches (rift valleys, canyons) along a noise contour
+    polar: float | None = None  # cold toward the poles; None = planet default, flat none
+    belt: float | None = None  # dry subtropical belts; None = planet default, flat none
 
 
 _PROFILES: dict[Template, _Profile] = {
@@ -72,6 +88,40 @@ _PROFILES: dict[Template, _Profile] = {
     Template.WASTES: _Profile(0.6, 0.45, True, 0.0, 4, 0.15, 0.02, 0.5, 0.05, 1, 0.15, 0),
     # cold land: heavy snow and mountain, thin forest, little desert
     Template.TUNDRA: _Profile(0.5, 0.7, True, 0.0, 4, 0.3, 0.3, 0.0, 0.2, 2, 0.25, 2),
+    # one great landmass: few, huge noise features and a strong pull to the middle
+    Template.PANGAEA: _Profile(0.58, 0.95, False, 0.0, 3, 0.14, 0.02, 0.1, 0.3, 3, 0.3, 3),
+    # open grassland: mostly plains, thin forest, soft relief
+    Template.STEPPE: _Profile(0.8, 0.5, False, 0.0, 3, 0.05, 0.01, 0.12, 0.08, 3, 0.15, 1),
+    # high, ridged country with little lowland
+    Template.HIGHLANDS: _Profile(0.7, 0.5, True, 0.0, 5, 0.5, 0.15, 0.02, 0.3, 3, 0.2, 2),
+    # a sea of dunes with ridges and dry belts; water is scarce
+    Template.DESERT_WORLD: _Profile(
+        0.85, 0.3, True, 0.0, 4, 0.08, 0.0, 0.75, 0.02, 1, 0.15, 0, 0, 0.0, 0.1, 0.25
+    ),
+    # land fills almost everything; the sea is the exception, a few inland seas and gulfs
+    Template.DRY_WORLD: _Profile(
+        0.95, 0.1, False, 0.0, 4, 0.14, 0.02, 0.3, 0.12, 2, 0.3, 0, 0, 0.0, 0.1, 0.3
+    ),
+    # frozen over: snow and bare mountain, only a little forest at the equator
+    Template.ICE_WORLD: _Profile(
+        0.55, 0.4, False, 0.0, 4, 0.22, 0.5, 0.0, 0.06, 1, 0.25, 1, 0, 0.0, 0.7, 0.0
+    ),
+    # land split by long narrow rift valleys that flood into seas and canyons
+    Template.RIFT: _Profile(
+        0.7, 0.4, True, 0.0, 3, 0.25, 0.03, 0.2, 0.15, 1, 0.1, 0, 0, 0.8, None, None
+    ),
+    # airless rock: craters with raised rims, bare ground, no forest
+    Template.CRATERED: _Profile(
+        0.92, 0.1, True, 0.0, 5, 0.3, 0.0, 0.4, 0.0, 0, 0.1, 0, 26, 0.0, 0.0, 0.0
+    ),
+    # hot, wet and green: forest over most of it, many rivers and lakes
+    Template.JUNGLE: _Profile(
+        0.52, 0.5, False, 0.0, 5, 0.06, 0.0, 0.0, 0.7, 5, 0.35, 5, 0, 0.0, 0.0, 0.0
+    ),
+    # flat drowned country: plains and wood broken up by lakes and waterways
+    Template.MARSH: _Profile(
+        0.55, 0.3, False, 0.0, 6, 0.02, 0.0, 0.0, 0.5, 4, 0.45, 8, 0, 0.3, 0.0, 0.0
+    ),
 }
 
 
@@ -105,6 +155,29 @@ def fbm(
         norm += amplitude
         amplitude *= 0.5
     return total / norm
+
+
+def crater_field(
+    coords: NDArray[np.float64],
+    centres: NDArray[np.float64],
+    radii: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Relief of impact craters at ``coords`` (N x k): a bowl inside each, a raised rim at its edge.
+
+    ``centres`` is (M x k) in the same space as ``coords``; ``radii`` has length M. Works in any
+    dimension (flat map: cell units; planet: unit-sphere chords). Bowl depth is negative.
+    """
+    out = np.zeros(len(coords))
+    for centre, radius in zip(centres, radii, strict=True):
+        d = np.sqrt(((coords - centre) ** 2).sum(axis=1)) / float(radius)
+        out += np.where(d < 1.0, -0.5 * (1.0 - d * d), 0.0)
+        out += 0.25 * np.exp(-(((d - 1.0) / 0.18) ** 2))
+    return out
+
+
+def trench_field(noise: NDArray[np.float64], width: float = 0.05) -> NDArray[np.float64]:
+    """1 along the 0.5 contour of ``noise`` (long winding lines), falling to 0 within ``width``."""
+    return np.exp(-(((noise - 0.5) / width) ** 2))
 
 
 def _components(land: NDArray[np.bool_]) -> tuple[NDArray[np.int32], list[int]]:
@@ -272,6 +345,15 @@ def generate_terrain(template: Template, width: int, height: int, seed: int) -> 
         noise = 1.0 - np.abs(2.0 * noise - 1.0)
     moisture = fbm(rng, height, width, profile.base_scale + 1)
     coast_noise = fbm(rng, height, width, profile.base_scale * 4, octaves=3)
+    # Draws for later templates come after every original draw (and only when asked for).
+    rift_noise = (
+        fbm(rng, height, width, profile.base_scale * 2, octaves=3) if profile.rift else None
+    )
+    crater_centres = crater_radii = None
+    if profile.craters:
+        side = float(min(width, height))
+        crater_centres = rng.random((profile.craters, 2)) * np.array([width / side, height / side])
+        crater_radii = 0.04 + 0.12 * rng.random(profile.craters) ** 2
 
     yy, xx = np.mgrid[0:height, 0:width]
     u = (xx + 0.5) / width
@@ -282,6 +364,14 @@ def generate_terrain(template: Template, width: int, height: int, seed: int) -> 
     )
     elevation = elevation + profile.tilt * (0.5 - u)
     elevation = elevation + profile.coast * (coast_noise - 0.5)
+    if rift_noise is not None:
+        elevation = elevation - profile.rift * trench_field(rift_noise)
+    if crater_centres is not None and crater_radii is not None:
+        side = float(min(width, height))
+        pts = np.stack([(xx.ravel() + 0.5) / side, (yy.ravel() + 0.5) / side], axis=1)
+        elevation = elevation + crater_field(pts, crater_centres, crater_radii).reshape(
+            height, width
+        )
 
     # Open ocean around the edge so landmasses never touch the border.
     margin = max(1, min(width, height) // 16)
@@ -302,6 +392,11 @@ def generate_terrain(template: Template, width: int, height: int, seed: int) -> 
     cells[land] = Terrain.PLAINS
     heights = elevation[land]
     moist = moisture[land]
+    lat = np.abs(2.0 * v - 1.0)[land]  # 0 at the middle row, 1 at the top and bottom edges
+    if profile.polar:
+        heights = heights + profile.polar * lat**3
+    if profile.belt:
+        moist = moist - profile.belt * np.exp(-(((lat - 0.28) / 0.13) ** 2))
     high = np.quantile(heights, 1.0 - profile.mountain)
     peak = np.quantile(heights, 1.0 - profile.snow)
     dry = np.quantile(moist, profile.desert)
