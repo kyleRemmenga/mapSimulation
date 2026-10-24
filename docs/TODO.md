@@ -28,7 +28,6 @@ Add one with `/todo <idea>` or by editing this file.
 ## Export and sharing
 
 ## Simulation and tuning
-- [ ] Vassalage follow-ups: DM-hand orders to bind or release a vassal, vassal borders drawn on the map, and a vassalage count in the timeline comparison.
 
 - [ ] Disasters change the geography: a volcano, flood or meteor reshapes the terrain itself (new mountains, lakes, coast), not just ruins a region for a while. Needs a decision on how it stays event-sourced and derived (terrain changes recorded in the event payload, applied on read) and on its effect on region layout and the history guard.
 
@@ -39,16 +38,17 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Meteor aftermath: a meteor may turn some of the regions it hits into water (an impact lake or sea), or leave a resource-rich zone (a mining or ore bonanza) in its crater; a rich zone gets its own symbol on the map and in the key. A special case of the geography item above, and it needs the same decision on how a changed region stays event-sourced (recorded in the disaster's payload), plus a new region trait the rules can read (richer land value or capacity).
 
 ## Tooling
+- [ ] Rename the project to Cartulary: the Python package (`mapsimulation`), the repo and folder, the README and docs, the web UI title and header. Needs a decision on whether saved projects and existing imports keep working (a package rename touches every import and the `python -m mapsimulation.api` command).
 
 ## Inbox
 - [ ] Bug report: planets may not be saving (the DM's report; not reproduced yet). Check by creating a planet, restarting the server with the same `--root`, and reloading the page. Planets are stored in a hidden `<root>/.planets/<slug>/planet.json`, apart from the flat projects, so they may look missing if the server was started with a different `--root` or the folder is hidden; also check for a failure that the page only shows briefly as a toast, an old schema-1 planet file that is now refused, and the "unreadable" entries in the planet list.
-- [ ] Share the page code the planet page copied from `main.js` (`h`, `section`, `setChildren`, and the people-details builder in `planet_details.js`) so the flat and planet pages use one set; `main.js` has slightly different `h` semantics, so move it carefully.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
-
 - [x] Planets: region names (generated per region, DM-renamable from the region panel, anchored to a lat/lon so they follow their place when the region size changes) and name labels on the globe and flat views (a Names toggle; the most important place name is written beneath).
+- [x] Shared page code: `h`, `section`, `setChildren`, `readFold` now live in `web/dom.js` and the people-details builder in `web/details.js`, used by both the flat and planet pages (one `h`: properties when the element has one, else attributes; listener names lowercased). No behaviour change; `tests/web/dom.test.mjs`.
+- [x] Vassalage follow-ups: the DM's hand can order a vassalage (`vassalize`, suzerain first; refused up front when the pair is allied, at war, already bound or capped) and end one (`release_vassal`); the map draws gold borders between a suzerain's land and its vassal's (`lib.js vassalEdges`, Layers: "Vassal ties"); the timeline comparison counts vassalages (submissions only, `compare.timeline_stats`).
 - [x] Planets: a people's story (relationships, places, culture, faith, tales, rulers, wars, key events, from `GET /planets/{slug}/peoples/{id}/details`, opened from any people's name) and a region's story (every event that concerns it, from `GET /planets/{slug}/regions/{n}/story`). The details payload builder moved to `api/views.py` and is shared with the flat route.
 - [x] Planets: most reading views. Colour the map by people, culture or faith (with a key), a Relations panel (wars, treaties, trade, vassals), the ages of the world, Markdown export and a print page of the chronicle (regions named "Region N"), and log filters by kind and people. View builders moved from `create_app` into `api/views.py` and `history.py` is typed against a `HistoryWorld` protocol, so flat maps and planets read through the same code.
 - [x] Planets: the DM's hand and editing the history. `edit.py` and `hand.py` are generic over an `EditableWorld` protocol (a flat `Project` and a `Planet` both provide it), so a planet gets pinned events, the hand's orders, rewording/moving/deleting events and re-rolling the future through `/api/planets/{slug}/hand`, `/events/{id}` and `/reroll`; a settings change re-runs the history but carries the pins over (dropping them, with the reason, when the world itself changed). The planet page has a hand panel, Edit buttons and pinned/yours badges in the log, and a pinned-only filter.

@@ -2,7 +2,7 @@
 // the event editor (reword, move, pin, delete, re-roll). Every change runs on the server and the
 // page reloads the planet afterwards; nothing here decides what is possible.
 import { DISASTERS, HAND_ORDERS, formatYear } from "./lib.js";
-import { h } from "./planet_dom.js";
+import { h } from "./dom.js";
 
 /** The request body for a hand order, or `{ error }` saying what is missing. */
 export function handRequest({ order, time, first, second, region, disaster, severity }) {
@@ -56,7 +56,7 @@ export function renderHand(container, ctx) {
       : `Epicentre: ${ctx.regionName(selected)} (the selected region).`));
   const pairBox = h("div", {}, pick("first", "First people"), pick("second", "Second people"));
   const [firstLabel, second] = [pairBox.firstElementChild, pairBox.lastElementChild];
-  const roles = { war: ["Aggressor", "Defender"] };
+  const roles = { war: ["Aggressor", "Defender"], vassalize: ["Suzerain", "Vassal"], release_vassal: ["Suzerain", "Vassal"] };
   const show = () => {
     const disaster = order.value === "disaster";
     disasterBox.hidden = !disaster;

@@ -1,21 +1,26 @@
-// A people's page on the planet: relationships, places, culture, faith, tales, rulers, wars and key
-// events, built from `GET /planets/{slug}/peoples/{id}/details`. The wording comes from the shared
-// `describe*` helpers in lib.js, so a planet's page reads exactly like a flat map's.
+// A people's Details page, shared by the flat page (Details tab) and the planet page (dialog):
+// relationships, places, culture, faith, tales, rulers, wars and key events, built from
+// `GET .../peoples/{id}/details`. The wording comes from the `describe*` helpers in lib.js.
 import {
   describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation,
   describeRuler, describeWar, formatYear,
 } from "./lib.js";
-import { h, section, setChildren } from "./planet_dom.js";
+import { h, section, setChildren } from "./dom.js";
 
 /**
- * Fills `panel` with the page for `detail`. `ctx`: `nameOf(id)`, `regionName(n)`, `openPeople(id)`,
- * `showRegion(n)` and `textOf(event)`.
+ * Fills `panel` with the page for `detail`; `status` is the line under the name. `ctx`:
+ * - `nameOf(id)`, `regionName(n)`, `link(id, name)` (a button that opens that people), `eventRow(event)`;
+ * - `foldPrefix` (fold ids are `<prefix>-relations` and so on, so each page keeps its own fold memory);
+ * - optional: `headExtra` (nodes after the status), `mythClass`, and `extras`, an object of functions
+ *   returning a node or null to add to a card: `place(place)`, `war(war)`, `culture(culture)`, `faith(faith)`.
  */
 export function renderPeopleDetails(panel, detail, person, status, ctx) {
-  const { nameOf, regionName, openPeople, showRegion } = ctx;
+  const { nameOf, regionName, link, eventRow, foldPrefix } = ctx;
+  const extras = ctx.extras ?? {};
   const head = [
     h("h3", {}, h("span", { className: "swatch", style: `background:${person.color}` }), ` ${person.name}`),
     h("p", { className: "muted" }, status),
+    ...(ctx.headExtra ?? []),
   ];
   const rulers = detail.rulers ?? [];
   const places = detail.places ?? { held: [], ruins: [], founded: [] };
@@ -28,7 +33,6 @@ export function renderPeopleDetails(panel, detail, person, status, ctx) {
   const reigning = rulers.find((r) => r.end === null || r.end === undefined);
   if (reigning) head.splice(2, 0, h("p", {}, `Ruled by ${reigning.title} since ${formatYear(reigning.start)}.`));
 
-  const link = (id, name) => h("button", { type: "button", className: "link", onclick: () => openPeople(id) }, name);
   const described = (detail.relations ?? []).map((rel) => {
     const other = rel.a === person.id ? rel.b : rel.a;
     return { rel, other, ...describeRelation(rel, nameOf) };
@@ -49,7 +53,7 @@ export function renderPeopleDetails(panel, detail, person, status, ctx) {
       return h("div", { className: `relation place-${kind}` },
         h("strong", { className: kind === "ruin" ? "dead" : "" }, title),
         ...lines.map((line) => h("span", { className: "stats" }, line)),
-        h("button", { type: "button", className: "small", onclick: () => showRegion(place.region) }, "Show"));
+        extras.place?.(place));
     });
   };
   const steps = (list) => list.map((step) => h("div", { className: "relation" },
@@ -61,38 +65,39 @@ export function renderPeopleDetails(panel, detail, person, status, ctx) {
   };
   const warCard = (war) => {
     const { title, status: kind, lines } = describeWar(war, person.id, nameOf, regionName);
-    return h("div", { className: `relation war-${kind}` }, h("strong", {}, title), ...lines.map((line) => h("span", { className: "stats" }, line)));
+    return h("div", { className: `relation war-${kind}` }, h("strong", {}, title), ...lines.map((line) => h("span", { className: "stats" }, line)),
+      extras.war?.(war));
   };
-  const eventRow = (e) => h("div", { className: "relation" },
-    h("span", { className: "stats" }, formatYear(e.time)), h("span", {}, e.rendered ?? ctx.textOf(e)));
 
   setChildren(panel,
     ...head,
-    section("pd-relations", "Relationships now", [
+    section(`${foldPrefix}-relations`, "Relationships now", [
       ...(current.length ? current.map(relationRow) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
       past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(relationRow)) : null,
     ], { count: current.length }),
-    section("pd-places", "Places", [
+    section(`${foldPrefix}-places`, "Places", [
       ...(places.held.length
         ? [h("p", { className: "muted" }, `Holds ${places.held.length} named place${places.held.length === 1 ? "" : "s"}; founded ${places.founded.length} in all.`), ...placeRows(places.held)]
         : [h("p", { className: "muted" }, "Holds no named places.")]),
       places.ruins.length ? h("details", {}, h("summary", {}, `Ruins in its lands or of its making (${places.ruins.length})`), ...placeRows(places.ruins)) : null,
     ], { count: places.held.length }),
-    section("pd-culture", "Culture", [
+    section(`${foldPrefix}-culture`, "Culture", [
       h("strong", {}, culture.title),
+      extras.culture?.(detail.culture),
       ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
       cultureSteps.length > 1 ? h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...steps(cultureSteps)) : null,
     ]),
-    section("pd-faith", "Faith", [
+    section(`${foldPrefix}-faith`, "Faith", [
       h("strong", {}, faith.title),
+      extras.faith?.(detail.faith),
       ...faith.lines.map((line) => h("p", { className: "muted" }, line)),
       faithSteps.length > 1 ? h("details", {}, h("summary", {}, `Religious history (${faithSteps.length} steps)`), ...steps(faithSteps)) : null,
     ]),
-    myths.length ? section("pd-myths", "Tales", myths.map((m) =>
-      h("div", { className: "relation" }, h("strong", {}, m.war), h("span", { className: "stats" }, formatYear(m.year)), h("p", { className: "muted" }, m.text))),
+    myths.length ? section(`${foldPrefix}-myths`, "Tales", myths.map((m) =>
+      h("div", { className: "relation" }, h("strong", {}, m.war), h("span", { className: "stats" }, formatYear(m.year)), h("p", { className: `muted${ctx.mythClass ? ` ${ctx.mythClass}` : ""}` }, m.text))),
     { open: false, count: myths.length }) : null,
-    section("pd-rulers", "Rulers", rulers.length ? [...rulers].reverse().map(rulerRow) : [h("p", { className: "muted" }, "No rulers are recorded.")], { open: false, count: rulers.length }),
-    section("pd-wars", "Wars", (detail.wars ?? []).length ? detail.wars.map(warCard) : [h("p", { className: "muted" }, "No wars yet.")], { open: false, count: (detail.wars ?? []).length }),
-    section("pd-events", "Key events", (detail.key_events ?? []).length ? detail.key_events.map(eventRow) : [h("p", { className: "muted" }, "Nothing notable yet.")], { open: false, count: (detail.key_events ?? []).length }),
+    section(`${foldPrefix}-rulers`, "Rulers", rulers.length ? [...rulers].reverse().map(rulerRow) : [h("p", { className: "muted" }, "No rulers are recorded.")], { open: false, count: rulers.length }),
+    section(`${foldPrefix}-wars`, "Wars", (detail.wars ?? []).length ? detail.wars.map(warCard) : [h("p", { className: "muted" }, "No wars yet.")], { open: false, count: (detail.wars ?? []).length }),
+    section(`${foldPrefix}-events`, "Key events", (detail.key_events ?? []).length ? detail.key_events.map(eventRow) : [h("p", { className: "muted" }, "Nothing notable yet.")], { open: false, count: (detail.key_events ?? []).length }),
   );
 }

@@ -4,8 +4,8 @@
 import {
   EVENT_CATEGORIES, TERRAIN_COLORS, decodeRle, describeRelation, drawPlaceMark, formatYear, hexToRgb, placeLabel, placeMark,
 } from "./lib.js";
-import { h } from "./planet_dom.js";
-import { renderPeopleDetails } from "./planet_details.js";
+import { h } from "./dom.js";
+import { renderPeopleDetails } from "./details.js";
 import { eventBadges, nameForm, openEventEditor, renderHand } from "./planet_edit.js";
 import { openSetup } from "./planet_setup.js";
 import {
@@ -749,8 +749,14 @@ function renderDetails() {
     return;
   }
   renderPeopleDetails(body, S.detail, person, status, {
-    nameOf: peopleName, regionName, textOf, openPeople,
-    showRegion: (n) => { $("#details-dialog").close(); select(n, true); },
+    nameOf: peopleName, regionName, foldPrefix: "pd",
+    link: (id, name) => h("button", { type: "button", className: "link", onclick: () => openPeople(id) }, name),
+    eventRow: (e) => h("div", { className: "relation" },
+      h("span", { className: "stats" }, formatYear(e.time)), h("span", {}, e.rendered ?? textOf(e))),
+    extras: {
+      place: (place) => h("button", { type: "button", className: "small",
+        onclick: () => { $("#details-dialog").close(); select(place.region, true); } }, "Show"),
+    },
   });
 }
 
