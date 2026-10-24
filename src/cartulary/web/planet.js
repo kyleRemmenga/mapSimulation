@@ -758,7 +758,7 @@ function setupControls() {
     createPlanet(event.target);
   });
   $("#delete-planet").addEventListener("click", async () => {
-    const slug = S.slug;
+    const slug = $("#planet-select").value; // (not S.slug: an unreadable planet never becomes the loaded one)
     if (!slug || !window.confirm(`Delete the planet "${slug}" and its history?`)) return;
     await guard(() => api(`/planets/${slug}?confirm=${encodeURIComponent(slug)}`, { method: "DELETE" }));
     S.slug = null;

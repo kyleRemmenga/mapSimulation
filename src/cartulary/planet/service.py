@@ -270,7 +270,10 @@ def load_planet(folder: Path) -> Planet:
         document = json.loads(path.read_text(encoding="utf-8"))
         version = document["schema_version"]
         if version != SCHEMA_VERSION:
-            msg = f"unsupported planet file version {version!r}"
+            msg = (
+                f"unsupported planet file version {version!r} (an older version made it; "
+                "it cannot be opened, but it can be deleted)"
+            )
             raise ProjectError(msg)
         # (JSON mode: strict validation wants strings for enums and lists for tuples)
         config = _CONFIG.validate_json(json.dumps(document["config"]))
