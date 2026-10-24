@@ -67,9 +67,11 @@ place      event.region (a region on the map) and payload.action (one of lore.PL
            region and payload.cause (one of lore.PLACE_CAUSES); it becomes a ruin. Places are
            lore, except that a standing one raises its region's capacity by SimParams.place_effect
            (``place_boost``). Who holds one is whoever owns its region now.
-succession actors=(people,), alive; payload.figure {id, name, number?, epithet?} (the new ruler)
-           and payload.reason (one of lore.SUCCESSION_REASONS). Replaces the people's ruler;
-           the rules never read it (rulers are lore), and an extinction clears it.
+succession actors=(people,), alive; payload.figure {id, name, number?, epithet?, gift?, renown?}
+           (the new ruler; a gift, one of lore.GIFTS, makes them a key figure and needs a renown
+           of 0.5..1) and payload.reason (one of lore.SUCCESSION_REASONS). Replaces the people's
+           ruler. Only a gift and renown reach the rules (``SimParams.figure_effect``); the rest is
+           lore. An extinction clears it.
 vassal     actors=(suzerain, vassal), payload.action "submit" (both alive, not at war or allied; the
            vassal has no suzerain and no vassals, the suzerain is no vassal and has fewer than
            MAX_VASSALS) or "release" (the vassal must serve that suzerain); optional payload.reason
@@ -99,6 +101,7 @@ from cartulary.lore import (
     CULTURE_REASONS,
     FAITH_ACTIONS,
     FAITH_VIAS,
+    GIFTS,
     MAX_CUSTOMS,
     MAX_PLACES_PER_REGION,
     MAX_TENETS,
@@ -106,6 +109,7 @@ from cartulary.lore import (
     PLACE_CAUSES,
     PLACE_KINDS,
     SUCCESSION_REASONS,
+    clean_gift,
     clean_name,
 )
 from cartulary.mapgrid import Terrain
@@ -234,6 +238,8 @@ class Ruler:
     number: int
     epithet: str | None
     since: float
+    gift: str | None = None  # a key figure's gift (lore.GIFTS); None for an ordinary ruler
+    renown: float = 0.0  # a key figure's renown (0.5..1); 0 for an ordinary ruler
 
 
 @dataclass(frozen=True)
@@ -784,7 +790,15 @@ class WorldState:
         if epithet is not None and kept is None:
             msg = f"event {e.id}: the figure's epithet must be short text"
             raise InvalidEventError(msg)
-        self.rulers[pid] = Ruler(ident, name, number, kept, e.time)
+        gift, renown = figure.get("gift"), figure.get("renown")
+        if gift is None and renown is None:
+            self.rulers[pid] = Ruler(ident, name, number, kept, e.time)
+            return
+        gifted = clean_gift(gift, renown)
+        if gifted is None:
+            msg = f"event {e.id}: a key figure needs a gift from {GIFTS} and a renown of 0.5 to 1"
+            raise InvalidEventError(msg)
+        self.rulers[pid] = Ruler(ident, name, number, kept, e.time, gifted[0], gifted[1])
 
     def _culture(self, e: Event) -> None:
         (pid,) = self._actors(e, 1)

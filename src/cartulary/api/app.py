@@ -1131,6 +1131,8 @@ def create_app(
                 region=body.region,
                 disaster=body.disaster,
                 severity=body.severity,
+                gift=body.gift,
+                name=body.name,
             )
             return insert_event(p, event, mode="resimulate")
 

@@ -1,21 +1,28 @@
 // Editing a planet's history from the page: the DM's hand (orders that become pinned events) and
 // the event editor (reword, move, pin, delete, re-roll). Every change runs on the server and the
 // page reloads the planet afterwards; nothing here decides what is possible.
-import { DISASTERS, HAND_ORDERS, formatYear } from "./lib.js";
+import { DISASTERS, GIFTS, HAND_ORDERS, ONE_PEOPLE_ORDERS, formatYear } from "./lib.js";
 import { h } from "./dom.js";
 
 /** The request body for a hand order, or `{ error }` saying what is missing. */
-export function handRequest({ order, time, first, second, region, disaster, severity }) {
+export function handRequest({ order, time, first, second, region, disaster, severity, gift, name }) {
   if (!Number.isFinite(time)) return { error: "Choose a year." };
   if (order === "disaster") {
     if (region === null || region === undefined) return { error: "Select a region on the planet first: it is where the disaster strikes." };
     return { json: { order, time, region, disaster, severity } };
   }
-  const one = order === "extinction";
+  const one = ONE_PEOPLE_ORDERS.includes(order);
   if (!first || (!one && (!second || first === second))) {
     return { error: one ? "Choose a living people." : "Choose two different living peoples." };
   }
-  return { json: { order, time, actors: one ? [first] : [first, second] } };
+  const json = { order, time, actors: one ? [first] : [first, second] };
+  if (order === "crown_figure") {
+    if (!gift) return { error: "Choose the figure's gift." };
+    json.gift = gift;
+    const trimmed = typeof name === "string" ? name.trim() : "";
+    if (trimmed) json.name = trimmed;
+  }
+  return { json };
 }
 
 /** The badges to show on an event row. */
@@ -56,12 +63,16 @@ export function renderHand(container, ctx) {
       : `Epicentre: ${ctx.regionName(selected)} (the selected region).`));
   const pairBox = h("div", {}, pick("first", "First people"), pick("second", "Second people"));
   const [firstLabel, second] = [pairBox.firstElementChild, pairBox.lastElementChild];
-  const roles = { war: ["Aggressor", "Defender"], vassalize: ["Suzerain", "Vassal"], release_vassal: ["Suzerain", "Vassal"] };
+  const figureBox = h("div", {},
+    h("label", {}, "Gift", h("select", { name: "gift", onchange: remember("gift") }, GIFTS.map(([value, label]) => h("option", { value, selected: kept.gift === value }, label)))),
+    h("label", {}, "Name (optional)", h("input", { name: "figure_name", type: "text", maxlength: "120", value: kept.figure_name ?? "", oninput: remember("figure_name") })));
+  const roles = { war: ["Aggressor", "Defender"], vassalize: ["Suzerain", "Vassal"], release_vassal: ["Suzerain", "Vassal"], crown_figure: ["People whose ruler it is", ""], end_figure: ["People whose ruler it is", ""] };
   const show = () => {
     const disaster = order.value === "disaster";
     disasterBox.hidden = !disaster;
     pairBox.hidden = disaster;
-    second.hidden = order.value === "extinction";
+    second.hidden = ONE_PEOPLE_ORDERS.includes(order.value);
+    figureBox.hidden = order.value !== "crown_figure";
     const [one, two] = roles[order.value] ?? ["First people", "Second people"];
     firstLabel.firstChild.textContent = one;
     second.firstChild.textContent = two;
@@ -76,6 +87,7 @@ export function renderHand(container, ctx) {
       const request = handRequest({
         order: data.get("order"), time: Number(data.get("time")), first: data.get("first"), second: data.get("second"),
         region: selected, disaster: data.get("disaster"), severity: Number(data.get("severity")),
+        gift: data.get("gift"), name: data.get("figure_name"),
       });
       if (request.error) { ctx.toast(request.error, "error"); return; }
       if (!window.confirm(`Make this happen in ${formatYear(request.json.time)} and run everything after it again? Your pinned events stay.`)) return;
@@ -96,6 +108,7 @@ export function renderHand(container, ctx) {
   h("label", { className: "inline" }, "Year", year),
   disasterBox,
   pairBox,
+  figureBox,
   h("button", { type: "submit" }, "Make it so"));
   container.replaceChildren(form);
 }

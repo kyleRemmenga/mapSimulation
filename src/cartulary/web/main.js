@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, vassalEdges, cellAt, correctionCount, debounce,
-  decodeRle, describePlace, describeRelation, PLACE_LABELS, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, SIM_LABELS, HAND_ORDERS, DISASTERS, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  decodeRle, describePlace, describeRelation, PLACE_LABELS, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, SIM_LABELS, HAND_ORDERS, DISASTERS, GIFTS, ONE_PEOPLE_ORDERS, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 import { h, readFold, section, setChildren } from "./dom.js";
 import { renderPeopleDetails } from "./details.js";
@@ -1394,16 +1394,20 @@ function handForm() {
       : "Select a region on the map to be its epicentre."));
   const pairBox = h("div", {}, pick("first", "First people"), pick("second", "Second people"));
   const [firstLabel, second] = [pairBox.firstElementChild, pairBox.lastElementChild];
+  const figureBox = h("div", {},
+    h("label", {}, "Gift", h("select", { name: "gift", onchange: remember("gift") }, GIFTS.map(([value, label]) => h("option", { value, selected: kept.gift === value }, label)))),
+    h("label", {}, "Name (optional)", h("input", { name: "figure_name", type: "text", maxlength: "120", value: kept.figure_name ?? "", oninput: remember("figure_name") })));
   // (who is "first" and "second" depends on the order; the label's text is its first child node)
-  const roles = { war: ["Aggressor", "Defender"], vassalize: ["Suzerain", "Vassal"], release_vassal: ["Suzerain", "Vassal"] };
+  const roles = { war: ["Aggressor", "Defender"], vassalize: ["Suzerain", "Vassal"], release_vassal: ["Suzerain", "Vassal"], crown_figure: ["People whose ruler it is", ""], end_figure: ["People whose ruler it is", ""] };
   const show = () => {
     const [one, two] = roles[order.value] ?? ["First people", "Second people"];
+    figureBox.hidden = order.value !== "crown_figure";
     if (firstLabel?.firstChild) firstLabel.firstChild.textContent = one;
     if (second?.firstChild) second.firstChild.textContent = two;
     const disaster = order.value === "disaster";
     disasterBox.hidden = !disaster;
     pairBox.hidden = disaster;
-    second.hidden = order.value === "extinction"; // (one people only)
+    second.hidden = ONE_PEOPLE_ORDERS.includes(order.value); // (one people only)
   };
   order.addEventListener("change", show);
   show();
@@ -1418,9 +1422,14 @@ function handForm() {
         Object.assign(json, { region: S.selected, disaster: form.get("disaster"), severity: Number(form.get("severity")) });
       } else {
         const [first, other] = [form.get("first"), form.get("second")];
-        const one = form.get("order") === "extinction";
+        const one = ONE_PEOPLE_ORDERS.includes(form.get("order"));
         if (!first || (!one && (!other || first === other))) { toast(one ? "Choose a living people." : "Choose two different living peoples.", "error"); return; }
         Object.assign(json, { actors: one ? [first] : [first, other] });
+        if (json.order === "crown_figure") {
+          json.gift = form.get("gift");
+          const figureName = String(form.get("figure_name") ?? "").trim();
+          if (figureName) json.name = figureName;
+        }
       }
       if (!(await ask(`Make this happen in ${formatYear(json.time)} and re-simulate everything after it? Your pinned events stay.`, "Do it"))) return;
       await mutate("/hand", { method: "POST", json }, "It happens. The future was re-simulated from there.");
@@ -1430,6 +1439,7 @@ function handForm() {
     h("label", { className: "inline" }, "Year", h("input", { name: "time", type: "number", step: "any", value: kept.time ?? Math.round(S.time), required: true, style: "width:6rem", oninput: remember("time") })),
     disasterBox,
     pairBox,
+    figureBox,
     h("button", { type: "submit" }, "Make it so"),
   ], { open: false }));
 }

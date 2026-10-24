@@ -340,13 +340,19 @@ const REIGN_NOTES = {
   secession: "Led the breakaway",
 };
 
+const GIFT_NOTES = { conqueror: "a conqueror", prophet: "a prophet", reformer: "a reformer", builder: "a builder" };
+
 /**
  * One reign from `GET .../details` `rulers`: `title` ("Doric II the Bold"), `span` ("Year 12 to
- * Year 40", or "... to the present") and `note` (how they came to power; "" when unknown).
+ * Year 40", or "... to the present") and `note` (how they came to power, and the gift of a key figure; "" when unknown) and `deeds`
+ * (what a key figure did, as plain texts).
  */
 export function describeRuler(ruler) {
   const to = ruler.end === null || ruler.end === undefined ? "the present" : formatYear(ruler.end);
-  return { title: ruler.title, span: `${formatYear(ruler.start)} to ${to}`, note: REIGN_NOTES[ruler.reason] ?? "" };
+  const gift = GIFT_NOTES[ruler.gift];
+  const note = [REIGN_NOTES[ruler.reason], gift ? `Key figure: ${gift}` : ""].filter(Boolean).join(". ");
+  const deeds = gift && Array.isArray(ruler.deeds) ? ruler.deeds.filter((d) => typeof d === "string") : [];
+  return { title: ruler.title, span: `${formatYear(ruler.start)} to ${to}`, note, deeds };
 }
 
 const CULTURE_NOTES = {
@@ -354,6 +360,7 @@ const CULTURE_NOTES = {
   birth: "Born into it",
   drift: "Drifted into it",
   adoption: "Adopted it",
+  reform: "Remade by a reformer",
 };
 
 /**
@@ -393,6 +400,7 @@ const FAITH_VIAS = {
   conquest: "was made to take it up by conquest",
   heresy: "broke away as a heresy",
   reform: "followed a reforming ruler",
+  prophecy: "followed a prophet",
 };
 
 /**
@@ -528,7 +536,17 @@ export const SIM_LABELS = {
   vassal_chance: "Chance a decisive victor binds the loser as a vassal instead of taking land (0 = never)",
   tribute_share: "Share of a vassal's capacity paid to its suzerain", revolt_chance: "Vassal revolt chance",
   vassal_years: "Vassalage length (years)",
+  figure_chance: "Chance a new ruler is a key figure: a conqueror, prophet, reformer or builder who acts at once (0 = never)",
+  figure_effect: "Lingering boost of a conqueror's strength and war odds, or a builder's hold on a large realm (0 = none)",
 };
+
+/** The gifts a key figure can have (value, label), for the hand's "crown a figure" order. */
+export const GIFTS = [
+  ["conqueror", "Conqueror (makes war)"],
+  ["prophet", "Prophet (founds a faith)"],
+  ["reformer", "Reformer (reforms a faith or culture)"],
+  ["builder", "Builder (raises a monument)"],
+];
 
 /** What the DM's hand can order (value, label), and the kinds of disaster it can send. */
 export const HAND_ORDERS = [
@@ -540,8 +558,12 @@ export const HAND_ORDERS = [
   ["close_trade", "A trade route closes"],
   ["vassalize", "A people bows to another as its vassal"],
   ["release_vassal", "A vassal is released"],
+  ["crown_figure", "A key figure takes the throne"],
+  ["end_figure", "A key figure's reign ends"],
   ["extinction", "A people dies out"],
 ];
+/** Hand orders that name one people (not two). */
+export const ONE_PEOPLE_ORDERS = ["extinction", "crown_figure", "end_figure"];
 export const DISASTERS = ["flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor"];
 
 export const SIDE_MIN_REM = 24;

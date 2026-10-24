@@ -32,6 +32,7 @@ CAUSES: tuple[str, ...] = (
     "conquest",
     "border",
     "ally_call",
+    "key_figure",
     "secession",
     "rebellion",
 )
@@ -47,6 +48,7 @@ CAUSE_PHRASES: dict[str, str] = {
     "conquest": "to widen their borders",
     "border": "over a disputed border",
     "ally_call": "in answer to the call of an ally",
+    "key_figure": "at the urging of a conqueror risen among them",
     "secession": "to hold the realm together",
     "rebellion": "to throw off the yoke of tribute",
 }
@@ -122,6 +124,13 @@ _WAR_NAMES: dict[str, tuple[str, ...]] = {
         "War of the Sworn Allies",
         "War of Answered Calls",
         "War of Many Banners",
+    ),
+    "key_figure": (
+        "Conqueror's War",
+        "War of the Rising Banner",
+        "War of the Iron Crown",
+        "Great Host's War",
+        "War of the Warlord's Oath",
     ),
     "secession": (
         "War of Severance",
@@ -408,6 +417,42 @@ def wars_of(
 # people that broke away from another.
 SUCCESSION_REASONS: tuple[str, ...] = ("founding", "heir", "usurpation", "secession")
 
+# A key figure is a gifted ruler: the gift says what they do (a conqueror makes war, a prophet
+# founds or splits a faith, a reformer remakes a faith or culture, a builder raises a
+# monument), and their renown (0.5..1) how much the lingering boost, when
+# SimParams.figure_effect is on, is worth.
+GIFTS: tuple[str, ...] = ("conqueror", "prophet", "reformer", "builder")
+GIFT_NOUNS: dict[str, str] = {
+    "conqueror": "a conqueror",
+    "prophet": "a prophet",
+    "reformer": "a reformer",
+    "builder": "a builder",
+}
+RENOWN_RANGE = (0.5, 1.0)
+_GIFT_EPITHETS: dict[str, tuple[str, ...]] = {
+    "conqueror": ("the Conqueror", "the Iron-Handed", "the Warlord", "the Scourge"),
+    "prophet": ("the Prophet", "the Seer", "the Voice", "the Anointed"),
+    "reformer": ("the Reformer", "the Lawgiver", "the Remaker", "the Wise"),
+    "builder": ("the Builder", "the Mason", "the Great", "the Founder of Cities"),
+}
+
+
+def gift_epithet(rng: random.Random, gift: str) -> str:
+    """An epithet for a ruler with ``gift`` (lore stream)."""
+    return rng.choice(_GIFT_EPITHETS[gift])
+
+
+def clean_gift(gift: object, renown: object) -> tuple[str, float] | None:
+    """``(gift, renown)`` from a figure payload, or None unless both are well formed."""
+    if not (isinstance(gift, str) and gift in GIFTS):
+        return None
+    if isinstance(renown, bool) or not isinstance(renown, int | float):
+        return None
+    if not (RENOWN_RANGE[0] <= renown <= RENOWN_RANGE[1]):  # (also false for NaN)
+        return None
+    return gift, float(renown)
+
+
 _ONSETS: tuple[str, ...] = (
     "Al", "Bran", "Cael", "Dor", "Eld", "Fen", "Gar", "Hal", "Iv", "Jor", "Kar", "Lor", "Mar",
     "Nor", "Os", "Per", "Quen", "Rhy", "Sig", "Thor", "Ul", "Vor", "Wyn", "Yar", "Zan", "Ar",
@@ -512,17 +557,54 @@ def figure_title(figure: Mapping[str, object]) -> str:
     return " ".join(parts)
 
 
+def _deeds_by_figure(events: Sequence[Event], people_id: str) -> dict[str, list[str]]:
+    """Plain-text deeds of ``people_id``'s key figures, by figure id (events tagged ``deed``)."""
+    found: dict[str, list[str]] = {}
+    for event in events:
+        ident = event.payload.get("deed")
+        if not isinstance(ident, str) or event.actors[:1] != (people_id,):
+            continue
+        payload = event.payload
+        text: str | None = None
+        if event.kind == EventKind.WAR_DECLARED:
+            name = clean_name(payload.get("war_name"))
+            text = f"Led the {name}" if name else "Led a war"
+        elif event.kind == EventKind.FAITH:
+            faith = payload.get("faith")
+            name = clean_name(faith.get("name")) if isinstance(faith, dict) else None
+            verb = (
+                "Broke from the old faith to found"
+                if payload.get("action") == "schism"
+                else "Founded"
+            )
+            text = f"{verb} {name}" if name else "Remade the faith"
+        elif event.kind == EventKind.CULTURE:
+            culture = payload.get("culture")
+            name = clean_name(culture.get("name")) if isinstance(culture, dict) else None
+            text = f"Remade the ways of the people as the {name}" if name else "Remade the culture"
+        elif event.kind == EventKind.PLACE:
+            place = payload.get("place")
+            name = clean_name(place.get("name")) if isinstance(place, dict) else None
+            text = f"Raised {name}" if name else "Raised a monument"
+        if text:
+            found.setdefault(ident, []).append(text)
+    return found
+
+
 def rulers_of(
     events: Sequence[Event], people_id: str, death: float | None = None
 ) -> list[dict[str, object]]:
     """The line of rulers of ``people_id``, oldest first, folded from ``succession`` events.
 
     Each record has the figure's ``id``, ``name``, ``title`` (with number and epithet), ``reason``
-    it began, ``start`` and ``end`` (None while ruling). A reign ends when the next begins, or
+    it began, ``start`` and ``end`` (None while ruling), and for a key figure (a gifted ruler) the
+    ``gift``, ``renown`` and ``deeds`` (plain texts of the events tagged with their id). A reign
+    ends when the next begins, or
     when the people dies out (an ``extinction`` event, or ``death``: the time the replayed state
     says it ceased to exist). Nothing is stored; events that are not well formed are skipped.
     """
     line: list[dict[str, object]] = []
+    deeds = _deeds_by_figure(events, people_id)
     for event in events:
         if event.kind == EventKind.EXTINCTION and event.actors[:1] == (people_id,):
             if line and line[-1]["end"] is None:
@@ -540,15 +622,20 @@ def rulers_of(
         if line and line[-1]["end"] is None:
             line[-1]["end"] = event.time
         reason = event.payload.get("reason")
+        ident = entry.get("id") if isinstance(entry.get("id"), str) else None
+        gifted = clean_gift(entry.get("gift"), entry.get("renown"))
         line.append(
             {
                 "event": event.id,
-                "id": entry.get("id") if isinstance(entry.get("id"), str) else None,
+                "id": ident,
                 "name": clean_name(entry.get("name")),
                 "title": title,
                 "reason": reason if reason in SUCCESSION_REASONS else None,
                 "start": event.time,
                 "end": None,
+                "gift": gifted[0] if gifted else None,
+                "renown": gifted[1] if gifted else None,
+                "deeds": list(deeds.get(ident, [])) if gifted and isinstance(ident, str) else [],
             }
         )
     if death is not None and line and line[-1]["end"] is None:
@@ -560,7 +647,7 @@ def rulers_of(
 
 # How a people came to its culture: founded it with itself, was born into its parent's, broke
 # from the parent's into a related one, or (a DM override) was placed in one.
-CULTURE_REASONS: tuple[str, ...] = ("founding", "birth", "drift", "adoption")
+CULTURE_REASONS: tuple[str, ...] = ("founding", "birth", "drift", "adoption", "reform")
 MAX_CUSTOMS = 8  # customs kept per culture
 
 _CULTURE_SUFFIXES = ("ar", "ani", "ish", "ic", "ene", "ori", "an", "ite")
@@ -679,7 +766,7 @@ FAITH_ACTIONS: tuple[str, ...] = ("found", "adopt", "schism", "forsake")
 # How it came about: with the people, by birth into its parent's faith, through trade, an
 # alliance or conquest, as a heresy of a rebel people, or as a ruler's reform.
 FAITH_VIAS: tuple[str, ...] = (
-    "founding", "birth", "trade", "alliance", "conquest", "heresy", "reform",
+    "founding", "birth", "trade", "alliance", "conquest", "heresy", "reform", "prophecy",
 )  # fmt: skip
 MAX_TENETS = 6  # tenets kept per faith
 

@@ -93,9 +93,12 @@ def is_key_event(event: Event) -> bool:
     if event.kind == EventKind.VASSAL:  # a people bowing, or rising up (a lapse is routine)
         return event.payload.get("action") == "submit" or event.payload.get("reason") == "revolt"
     if event.kind == EventKind.SUCCESSION:
-        return event.payload.get("reason") == "usurpation"  # (the others have their own section)
+        figure = event.payload.get("figure")
+        gifted = isinstance(figure, dict) and figure.get("gift") is not None
+        # (a key figure is a highlight; the other rulers have their own section)
+        return gifted or event.payload.get("reason") == "usurpation"
     if event.kind == EventKind.CULTURE:
-        return event.payload.get("reason") == "drift"  # founding and birth are routine
+        return event.payload.get("reason") in ("drift", "reform")  # founding and birth are routine
     if event.kind == EventKind.PLACE:  # the founding of a capital or holy site, or any fall
         place = event.payload.get("place")
         kind = place.get("kind") if isinstance(place, dict) else None

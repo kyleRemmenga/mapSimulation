@@ -36,6 +36,7 @@ QUIET = SimParams(
     betrayal_chance=0.0,
     disaster_rate=0.0,
     split_chance=0.0,
+    figure_chance=0.0,
 )
 
 
@@ -1125,6 +1126,23 @@ def test_a_dm_ruler_takes_the_throne_and_the_old_reigns_timer_does_nothing() -> 
     assert 20.0 <= after[0].time - 100.0 <= 60.0
     assert state.rulers[a].since >= 100.0
     assert_consistent(edited)
+
+
+def test_editing_a_succession_makes_a_key_figure_and_the_engine_leaves_it_be() -> None:
+    p = quiet_with(figure_chance=1.0)
+    a = pids(p)[0]
+    line = [e for e in p.events if e.kind == K.SUCCESSION and e.actors[0] == a]
+    target = line[1]
+    figure = {**target.payload["figure"], "gift": "builder", "renown": 0.9}  # type: ignore[dict-item]
+    patch: dict[str, object] = {"payload": {**target.payload, "figure": figure}}
+    edited = edit_event(p, target.id, patch, mode="record").project
+    kept = next(e for e in edited.events if e.id == target.id)
+    assert kept.pinned
+    assert kept.payload["figure"]["gift"] == "builder"  # type: ignore[index]
+    moved = edit_event(edited, kept.id, {"time": kept.time + 0.5}, mode="resimulate").project
+    here = [e for e in moved.events if e.kind == K.SUCCESSION and e.actors[0] == a]
+    assert sum(1 for e in here if abs(e.time - (kept.time + 0.5)) < 1e-9) == 1  # (not crowned over)
+    assert_consistent(moved)
 
 
 def test_adding_a_ruler_does_not_change_the_wars_that_follow() -> None:

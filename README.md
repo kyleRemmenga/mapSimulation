@@ -118,6 +118,10 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
   land. A vassal keeps its land but pays the suzerain a share of its capacity (`tribute_share`), answers the
   suzerain's calls to war, and may revolt (`revolt_chance`) or be freed after about `vassal_years`. Projects saved
   earlier keep it off.
+- `figure_chance`, `figure_effect`: now and then a new ruler is a key figure (a conqueror, prophet, reformer or builder
+  of some renown) who acts at once (a war, a faith or schism, a reform, a monument); `figure_effect` adds a small
+  boost while they reign (a conqueror's strength and war odds, a builder's hold on a large realm). The Details page lists
+  their gift and deeds, and the DM's hand can crown one or end a reign. Projects and planets saved with their own rules keep both off (a planet saved with default rules takes the new defaults when it is run again).
 
 **Editing and comparing**
 - Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating
@@ -155,7 +159,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `pinned`, `start`, `end`; `touched=true` adds per-region counts of the chosen events),
    `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
-   `POST .../hand` (`order`, `time`, plus `actors` for a war, alliance, trade, vassalage (`vassalize`, `release_vassal`; suzerain first) or extinction order (one people), or `region`, `disaster`, `severity` for a disaster) inserts a pinned order and re-simulates what follows.
+   `POST .../hand` (`order`, `time`, plus `actors` for a war, alliance, trade, vassalage (`vassalize`, `release_vassal`; suzerain first), extinction or key-figure order (`crown_figure` with a `gift` and optional `name`, `end_figure`; one people), or `region`, `disaster`, `severity` for a disaster) inserts a pinned order and re-simulates what follows.
    `GET .../eras` (named ages), `POST .../rename` (`kind`, `id`, `name`), `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
    relationships and a people's page (key events, rulers, wars with their names, causes and commanders, culture, faith, places).
    `POST .../compare` (`variant`) returns the current history and a re-rolled one side by side without saving; `POST .../variant-state` (`from_time`, `variant`, optional `time`) returns the world at that time in a re-rolled future, in the shape of `GET .../state` plus `variant`, `from_time`, `end_year`, `stats` and `warnings`, also without saving; `GET .../export.md` and `GET .../print.html` export the chronicle.

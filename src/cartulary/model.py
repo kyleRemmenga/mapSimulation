@@ -396,6 +396,13 @@ class SimParams:
     tribute_share: _Fraction = 0.15
     revolt_chance: _Fraction = 0.15
     vassal_years: _Positive = 120.0
+    # Key figures: at a coronation (an heir or a usurper) the new ruler is gifted with chance
+    # ``figure_chance`` (0 = off: no figures, no draw): a conqueror, prophet, reformer or builder
+    # of renown 0.5..1 who acts on the world at once (a war, a faith, a reform, a monument).
+    # ``figure_effect`` (0 = off) adds a lingering boost for the reign: a conqueror's strength
+    # and war odds, a builder's hold on a large realm, each scaled by 1 + effect x renown.
+    figure_chance: _Fraction = 0.03
+    figure_effect: _Fraction = 0.15
 
 
 @dataclass(frozen=True, config=_STRICT_SHAPE)

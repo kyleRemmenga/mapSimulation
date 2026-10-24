@@ -545,6 +545,21 @@ def test_the_dms_hand_binds_and_frees_a_vassal(client: TestClient) -> None:
     assert client.post(url, json=nonsense).status_code == 400  # (the wrong way round)
 
 
+def test_the_dms_hand_crowns_a_key_figure(client: TestClient) -> None:
+    simulated(client)
+    state = client.get("/api/projects/aldoria/state?time=100").json()
+    pid = next(pid for pid, p in state["peoples"].items() if p["alive"])
+    url = "/api/projects/aldoria/hand"
+    missing = {"order": "crown_figure", "time": 100.0, "actors": [pid]}
+    assert client.post(url, json=missing).status_code == 400  # (a figure needs its gift)
+    order = {**missing, "gift": "reformer", "name": "Vessa"}
+    assert client.post(url, json=order).status_code == 201
+    details = client.get(f"/api/projects/aldoria/peoples/{pid}/details").json()
+    mine = next(r for r in details["rulers"] if r["gift"] == "reformer")
+    assert mine["name"] == "Vessa"
+    assert mine["start"] == 100.0
+
+
 def test_the_dms_hand_orders_a_disaster_and_a_war(client: TestClient) -> None:
     body = simulated(client)
     alive = [
@@ -1159,7 +1174,13 @@ def test_compare_shows_the_current_history_beside_a_re_rolled_one_and_saves_noth
     for side in ("current", "alternate"):
         stats = body[side]
         assert stats["events"] > 0
-        assert set(stats["counts"]) >= {"wars", "alliances", "peoples lost", "vassalages"}
+        assert set(stats["counts"]) >= {
+            "wars",
+            "alliances",
+            "peoples lost",
+            "vassalages",
+            "key figures",
+        }
         assert stats["alive"] == sum(1 for p in stats["peoples"] if p["alive"])
         assert all(0.0 <= p["share"] <= 1.0 for p in stats["peoples"])
     assert [p["id"] for p in body["current"]["peoples"]][:8] == [

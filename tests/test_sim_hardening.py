@@ -54,6 +54,7 @@ def reference_run(params: SimParams | None = None) -> SimResult:
         disasters=True,
         splits=True,
         vassals=True,
+        figures=True,
         params=params,
     )
     homes = assign_homes(peoples, ctx, random.Random(11))
@@ -62,12 +63,14 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 
 # ---- determinism ------------------------------------------------------------------------
 
+# (Key figures are on in the reference run: it holds a builder, two reformers and two conquerors,
+# so GOLDEN changed when they arrived; DECISIONS, with figures off, did not.)
 # (The reference run holds no isolation split either; tests/test_isolation.py covers that rule.
 # Its digest last changed when regional drift began rolling on the lore stream: no event added,
 # but later lore names shifted; the decisions are identical, as DECISIONS shows.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "ae2513d0dd8d04fedb87c7e5b96453956a81fc8800539090dbcedb1486620b2b"
+GOLDEN = "be2db401c873f365f91faa0749d55904c69755831d9e3109b13cbcc849eadf8c"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander", "treaty"})
@@ -85,6 +88,8 @@ NO_LORE_RULES = SimParams(
     sea_bridge=0.0,
     front_strain=0.0,
     vassal_chance=0.0,
+    figure_chance=0.0,
+    figure_effect=0.0,
 )
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never
