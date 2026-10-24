@@ -7,7 +7,7 @@ Add one with `/todo <idea>` or by editing this file.
 ## Interface
 - [ ] Real maps: roads drawn on the picture (rivers are done). Roads need a rule to mean something, e.g. easing the border barrier between the regions they join (a new `SimParams` effect, schema migration, re-pinned `GOLDEN`).
 
-- [ ] Planet mode (in progress, separate from the flat map): simulate on a sphere shown as a rotatable globe and a flat projection side by side, live while it plays. Built: sphere tiling, 3-D-noise terrain, regions, sea gaps, the engine on a `PlanetMap` through `RegionGraph`, saved planets with a setup dialog (peoples, rules, world), a preview, and the planet page. Still to do: the planet editing items below, plus rivers and area-weighted capacity (capacity ignores `Sphere.weight`).
+- [ ] Planet mode, what is left: rivers on the sphere and area-weighted capacity (capacity ignores `Sphere.weight`; cells are within about 15% of equal area). The editing items are listed separately.
 
 
 
@@ -34,7 +34,6 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Meteor aftermath: a meteor may turn some of the regions it hits into water (an impact lake or sea), or leave a resource-rich zone (a mining or ore bonanza) in its crater; a rich zone gets its own symbol on the map and in the key. A special case of the geography item above, and it needs the same decision on how a changed region stays event-sourced (recorded in the disaster's payload), plus a new region trait the rules can read (richer land value or capacity).
 
 ## Tooling
-- [ ] Rename the project to Cartulary: the Python package (`mapsimulation`), the repo and folder, the README and docs, the web UI title and header. Needs a decision on whether saved projects and existing imports keep working (a package rename touches every import and the `python -m mapsimulation.api` command).
 
 ## Inbox
 - [ ] A province that secedes after drifting regionally should take its regional culture as its inherited one, and a regional culture could feed `kinship` (today it is lore only).
