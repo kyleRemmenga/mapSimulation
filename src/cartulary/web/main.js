@@ -2,59 +2,12 @@
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, SIM_LABELS, HAND_ORDERS, DISASTERS, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  decodeRle, describePlace, describeRelation, PLACE_LABELS, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, SIM_LABELS, HAND_ORDERS, DISASTERS, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
+import { h, readFold, section, setChildren } from "./dom.js";
+import { renderPeopleDetails } from "./details.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
-
-/** Tiny element builder: h("button", {className: "x", onclick: fn}, "text", child...). */
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value === undefined || value === null || value === false) continue;
-    if (key.startsWith("on") && typeof value === "function") el.addEventListener(key.slice(2), value);
-    else if (key === "className") el.className = value;
-    else if (key in el && key !== "list") el[key] = value;
-    else el.setAttribute(key, value === true ? "" : value);
-  }
-  for (const child of children.flat()) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
-
-/** `parent.replaceChildren(...)` that, like h(), skips null, undefined and false (rather than
- *  writing the text "null"), so a panel can list `condition ? element : null`. */
-function setChildren(parent, ...children) {
-  parent.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
-}
-
-/** Whether the fold `id` was left open (`fallback` if it was never toggled or storage is unavailable). */
-const foldMemory = new Map(); // (kept too, so folds hold their state for the page even if storage is unavailable)
-function readFold(id, fallback) {
-  try {
-    const stored = localStorage.getItem(`fold:${id}`);
-    if (stored !== null) return stored === "1";
-  } catch { /* storage unavailable */ }
-  return foldMemory.has(id) ? foldMemory.get(id) : fallback;
-}
-
-/**
- * A foldable section: a native `<details>` whose summary is the heading (with a count when given).
- * Whether it is open is remembered per `id`, so it survives re-renders and reloads. `children`
- * may contain null (skipped). Headings keep their text, so tests and screen readers find them.
- */
-function section(id, title, children, { open = true, count = null } = {}) {
-  const el = h("details", { className: "fold", open: readFold(id, open), "data-fold": id },
-    h("summary", {}, h("h3", {}, title), count === null ? null : h("span", { className: "count" }, String(count))),
-    h("div", { className: "fold-body" }, ...children));
-  el.addEventListener("toggle", () => {
-    foldMemory.set(id, el.open);
-    try { localStorage.setItem(`fold:${id}`, el.open ? "1" : "0"); } catch { /* storage unavailable */ }
-  });
-  return el;
-}
 
 // ---- talking to the server ------------------------------------------------------------------------
 
@@ -1482,15 +1435,6 @@ async function showPeopleDetails(id) {
   renderDetails();
 }
 
-function rulerRow(ruler) {
-  const { title, span, note } = describeRuler(ruler);
-  return h("div", { className: "relation" },
-    h("strong", {}, title),
-    h("span", { className: "stats" }, span),
-    note ? h("span", { className: "stats" }, note) : null,
-  );
-}
-
 /** Cards for places (standing first, then ruins), or a note when there are none. */
 function placeRows(places) {
   if (!places.length) return [h("p", { className: "muted" }, "No named places.")];
@@ -1518,17 +1462,6 @@ function renameButton(kind, id, current) {
   return h("button", { className: "small", type: "button", title: `Rename ${current}`, onclick: () => renameLore(kind, id, current) }, "Rename…");
 }
 
-function warCard(war) {
-  const names = peopleById();
-  const regionName = (r) => S.regions?.regions[r]?.name ?? `region ${r}`;
-  const { title, status, lines } = describeWar(war, S.detailId, (id) => names.get(id)?.name ?? id, regionName);
-  return h("div", { className: `relation war-${status}` },
-    h("strong", {}, title),
-    ...lines.map((line) => h("span", { className: "stats" }, line)),
-    war.name ? renameButton("war", war.name, war.name) : null,
-  );
-}
-
 function renderDetails() {
   const panel = $("#panel-details");
   if (!S.summary || panel.hidden) return;
@@ -1554,73 +1487,20 @@ function renderDetails() {
     setChildren(panel, ...head, h("p", { className: "muted" }, "Loading…"));
     return;
   }
-  const rulers = S.detail.rulers ?? [];
-  const places = S.detail.places ?? { held: [], ruins: [], founded: [] };
-  const culture = describeCulture(S.detail.culture, nameOf);
-  const cultureSteps = (S.detail.culture_history ?? []).map(describeCultureStep);
-  const faith = describeFaith(S.detail.faith, nameOf);
-  const faithSteps = (S.detail.faith_history ?? []).map(describeFaithStep);
-  if (S.detail.epithet) {
-    head.splice(1, 0, h("p", { className: "epithet", title: `Because it ${S.detail.epithet.because}` }, `Known as ${S.detail.epithet.epithet}`));
-  }
-  const myths = S.detail.myths ?? [];
-  const reigning = rulers.find((r) => r.end === null || r.end === undefined);
-  if (reigning) head.splice(2, 0, h("p", {}, `Ruled by ${reigning.title} since ${formatYear(reigning.start)}.`));
-  const described = S.detail.relations.map((rel) => {
-    const other = rel.a === people.id ? rel.b : rel.a;
-    return { rel, other, ...describeRelation(rel, nameOf) };
+  const status2 = `${people.temperament ?? ""} · ${status} · at ${formatYear(S.time)}`;
+  renderPeopleDetails(panel, S.detail, people, status2, {
+    nameOf, regionName: (r) => S.regions?.regions[r]?.name ?? `region ${r}`, foldPrefix: "details",
+    link: (id, name) => nameButton({ id, name }),
+    eventRow: eventCard,
+    mythClass: "legend-text",
+    headExtra: [h("button", { className: "small", type: "button", onclick: () => showPeopleHistory(people.id) }, "Full history")],
+    extras: {
+      place: (place) => (place.id && place.name ? renameButton("place", place.id, place.name) : null),
+      war: (war) => (war.name ? renameButton("war", war.name, war.name) : null),
+      culture: (culture) => (culture ? renameButton("culture", culture.id, culture.name) : null),
+      faith: (faith) => (faith ? renameButton("faith", faith.id, faith.name) : null),
+    },
   });
-  const current = described.filter((d) => d.rel.at_war || d.rel.allied || d.rel.trading || d.rel.suzerain);
-  const past = described.filter((d) => !current.includes(d));
-  const row = (d) => h("div", { className: "relation" },
-    h("strong", {}, nameButton({ id: d.other, name: nameOf(d.other) })),
-    h("span", { className: "stats" }, d.status),
-    d.war ? h("span", { className: "stats" }, `The ${d.war}`) : null,
-    d.kin ? h("span", { className: "stats" }, d.kin) : null,
-    d.faith ? h("span", { className: "stats" }, d.faith) : null,
-    h("span", { className: "stats" }, d.history.join(" · ") || "—"),
-  );
-  setChildren(panel, 
-    ...head,
-    section("details-relations", "Relationships now", [
-      ...(current.length ? current.map(row) : [h("p", { className: "muted" }, "No wars, treaties or trade routes at this moment.")]),
-      past.length ? h("details", {}, h("summary", {}, `Past dealings (${past.length})`), ...past.map(row)) : null,
-    ], { count: current.length }),
-    section("details-places", "Places", [
-      ...(places.held.length ? [h("p", { className: "muted" }, `Holds ${places.held.length} named place${places.held.length === 1 ? "" : "s"}; founded ${places.founded.length} in all.`), ...placeRows(places.held)] : [h("p", { className: "muted" }, "Holds no named places.")]),
-      ...(places.ruins.length ? [h("details", {}, h("summary", {}, `Ruins in its lands or of its making (${places.ruins.length})`), ...placeRows(places.ruins))] : []),
-    ], { count: places.held.length }),
-    section("details-culture", "Culture", [
-      h("strong", {}, culture.title),
-      S.detail.culture ? renameButton("culture", S.detail.culture.id, S.detail.culture.name) : null,
-      ...culture.lines.map((line) => h("p", { className: "muted" }, line)),
-      ...(cultureSteps.length > 1
-        ? [h("details", {}, h("summary", {}, `Cultural history (${cultureSteps.length} steps)`), ...cultureSteps.map((step) => h("div", { className: "relation" },
-            h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
-        : []),
-    ]),
-    section("details-faith", "Faith", [
-      h("strong", {}, faith.title),
-      S.detail.faith ? renameButton("faith", S.detail.faith.id, S.detail.faith.name) : null,
-      ...faith.lines.map((line) => h("p", { className: "muted" }, line)),
-      ...(faithSteps.length > 1
-        ? [h("details", {}, h("summary", {}, `Religious history (${faithSteps.length} steps)`), ...faithSteps.map((step) => h("div", { className: "relation" },
-            h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null)))]
-        : []),
-    ]),
-    myths.length ? section("details-myths", "Tales", myths.map((m) =>
-      h("div", { className: "relation" }, h("strong", {}, m.war), h("span", { className: "stats" }, formatYear(m.year)), h("p", { className: "muted legend-text" }, m.text))),
-    { open: false, count: myths.length }) : null,
-    section("details-rulers", "Rulers", rulers.length
-      ? [...rulers].reverse().map(rulerRow) // newest first
-      : [h("p", { className: "muted" }, "No rulers are recorded.")], { open: false, count: rulers.length }),
-    section("details-wars", "Wars", S.detail.wars.length
-      ? S.detail.wars.map(warCard)
-      : [h("p", { className: "muted" }, "No wars yet.")], { open: false, count: S.detail.wars.length }),
-    section("details-events", "Key events", S.detail.key_events.length
-      ? S.detail.key_events.map(eventCard)
-      : [h("p", { className: "muted" }, "Nothing notable yet.")], { open: false, count: S.detail.key_events.length }),
-  );
 }
 
 function renderRelations() {
