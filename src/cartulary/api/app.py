@@ -122,6 +122,22 @@ Slug = Annotated[str, PathParam(pattern=SLUG_PATTERN)]
 Mode = Literal["record", "resimulate"]
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
+
+class WebFiles(StaticFiles):
+    """The browser UI's files, which a browser must revalidate on every load.
+
+    Without a ``Cache-Control`` header a browser may reuse a page's scripts from its heuristic
+    cache for a while, so after an update it would run old code against the new API. ``no-cache``
+    still lets it reuse a file the ETag says is unchanged.
+    """
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 MAX_JSON_BODY = 5 * 1024 * 1024
 MAX_UPLOAD_BODY = MAX_MAP_BYTES + 1024 * 1024  # the file plus its form fields
 TERRAIN_CHARS = {
@@ -1149,5 +1165,5 @@ def create_app(
     app.include_router(router)
     app.state.store = store  # (exposed so tests can reach the store)
     # The browser UI (plain files, no build step) is served from the same origin as the API.
-    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    app.mount("/", WebFiles(directory=WEB_DIR, html=True), name="web")
     return app
