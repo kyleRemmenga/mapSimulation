@@ -1,7 +1,7 @@
 // The planet's setup dialog: the world's kind and size, the rules of the simulation, and its peoples.
 // It edits a draft; "Apply and run again" sends the whole thing, and the planet's history is rerun.
 import { FAVOR, SIM_LABELS, TRAIT_GROUPS, slugify, tabAfterKey } from "./lib.js";
-import { h } from "./planet_dom.js";
+import { h } from "./dom.js";
 
 const KINDS = [
   ["continent", "Continents"], ["islands", "Islands"], ["archipelago", "Archipelago"], ["mountainous", "Mountainous"],

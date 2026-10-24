@@ -589,7 +589,7 @@ class WorldState:
         if action == "submit":
             self._require_alive(suzerain, e)
             self._require_alive(vassal, e)
-            problem = self._cannot_submit(suzerain, vassal)
+            problem = self.submit_refusal(suzerain, vassal)
             if problem:
                 msg = f"event {e.id}: {problem}"
                 raise InvalidEventError(msg)
@@ -613,9 +613,10 @@ class WorldState:
         ``war_over`` judges it as if their own war had just ended (the engine asks this while
         resolving that war).
         """
-        return self._cannot_submit(suzerain, vassal, war_over=war_over) is None
+        return self.submit_refusal(suzerain, vassal, war_over=war_over) is None
 
-    def _cannot_submit(self, suzerain: str, vassal: str, *, war_over: bool = False) -> str | None:
+    def submit_refusal(self, suzerain: str, vassal: str, *, war_over: bool = False) -> str | None:
+        """Why ``vassal`` could not bow to ``suzerain`` now, or None if it could."""
         key = pair_key(suzerain, vassal)
         if vassal in self.vassals:
             return f"{vassal} already serves a suzerain"

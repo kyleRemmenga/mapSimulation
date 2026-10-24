@@ -28,6 +28,13 @@ from cartulary.model import (
     derived_peoples,
     scaled_sea,
 )
+from cartulary.planet.names import (
+    PlanetRegionName,
+    anchor_for,
+    orphaned,
+    resolve_names,
+    resolve_region,
+)
 from cartulary.planet.regions import PlanetMap, build_planet_regions
 from cartulary.planet.render import cell_raster
 from cartulary.planet.sphere import Sphere, make_sphere
@@ -44,6 +51,7 @@ RASTER_WIDTH, RASTER_HEIGHT = 720, 360
 MAX_SPAN_YEARS = 5_000
 MAX_PEOPLES = 24
 MAX_EVENTS = 200_000
+MAX_REGION_NAMES = 2_000
 
 
 @pydantic_dataclass(frozen=True, config=_STRICT_SHAPE)
@@ -58,6 +66,8 @@ class PlanetConfig:
     start_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] = 0.0
     end_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] = 1000.0
     sim: SimParams | None = None  # None: the defaults, with a sea range that fits this planet
+    # the DM's region names, each anchored to a point on the sphere (see planet.names); flavour only
+    region_names: Annotated[tuple[PlanetRegionName, ...], Field(max_length=MAX_REGION_NAMES)] = ()
 
     @model_validator(mode="after")
     def _distinct_peoples(self) -> "PlanetConfig":
@@ -111,9 +121,37 @@ class Planet:
 
     # ---- what reading a history needs (see ``history.HistoryWorld``) -----------------------
 
+    @cached_property
+    def _names(self) -> tuple[str, ...]:
+        return resolve_names(self.map, self.config.seed, self.config.region_names)
+
     def region_names(self) -> tuple[str, ...]:
-        """Planet regions are called "Region N", as the page shows them."""
-        return tuple(f"Region {r.id}" for r in self.map.regions)
+        """Display name of every region: the DM's names over generated ones."""
+        return self._names
+
+    def orphaned_region_names(self) -> tuple[PlanetRegionName, ...]:
+        """DM names whose spot is now sea (kept, but naming nothing right now)."""
+        return orphaned(self.map, self.config.region_names)
+
+    def rename_region(self, region: int, name: str | None) -> "Planet":
+        """Name ``region`` (``None`` restores its generated name). Flavour: events are untouched."""
+        if not 0 <= region < len(self.map.regions):
+            msg = f"region {region} does not exist on this planet"
+            raise ProjectError(msg)
+        kept = tuple(o for o in self.config.region_names if resolve_region(self.map, o) != region)
+        if name is not None:
+            lat, lon = anchor_for(self.map, region)
+            try:
+                kept = (*kept, PlanetRegionName(lat, lon, name))
+            except ValueError as exc:
+                msg = "that is not a valid region name"
+                raise ProjectError(msg) from exc
+        try:
+            config = replace(self.config, region_names=kept)
+        except ValueError as exc:
+            msg = "too many region names; reset some or remove orphaned ones"
+            raise ProjectError(msg) from exc
+        return replace(self, config=config)
 
     def layout_status(self) -> str:
         # (the regions are rebuilt from the settings and checked against the saved fingerprint on
@@ -270,7 +308,10 @@ def load_planet(folder: Path) -> Planet:
         document = json.loads(path.read_text(encoding="utf-8"))
         version = document["schema_version"]
         if version != SCHEMA_VERSION:
-            msg = f"unsupported planet file version {version!r}"
+            msg = (
+                f"unsupported planet file version {version!r} (an older version made it; "
+                "it cannot be opened, but it can be deleted)"
+            )
             raise ProjectError(msg)
         # (JSON mode: strict validation wants strings for enums and lists for tuples)
         config = _CONFIG.validate_json(json.dumps(document["config"]))

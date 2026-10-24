@@ -2,7 +2,7 @@
 // the event editor (reword, move, pin, delete, re-roll). Every change runs on the server and the
 // page reloads the planet afterwards; nothing here decides what is possible.
 import { DISASTERS, HAND_ORDERS, formatYear } from "./lib.js";
-import { h } from "./planet_dom.js";
+import { h } from "./dom.js";
 
 /** The request body for a hand order, or `{ error }` saying what is missing. */
 export function handRequest({ order, time, first, second, region, disaster, severity }) {
@@ -56,7 +56,7 @@ export function renderHand(container, ctx) {
       : `Epicentre: ${ctx.regionName(selected)} (the selected region).`));
   const pairBox = h("div", {}, pick("first", "First people"), pick("second", "Second people"));
   const [firstLabel, second] = [pairBox.firstElementChild, pairBox.lastElementChild];
-  const roles = { war: ["Aggressor", "Defender"] };
+  const roles = { war: ["Aggressor", "Defender"], vassalize: ["Suzerain", "Vassal"], release_vassal: ["Suzerain", "Vassal"] };
   const show = () => {
     const disaster = order.value === "disaster";
     disasterBox.hidden = !disaster;
@@ -149,4 +149,26 @@ export function openEventEditor(dialog, event, ctx) {
     await finish(`/planets/${slug()}/events/${event.id}`, { method: "PATCH", json: { patch, mode: mode.value || null } }, "Saved.");
   }, { once: true });
   dialog.showModal();
+}
+
+/**
+ * A region's name box: save a new name, or restore the generated one. Names are flavour, so the
+ * server does not re-run the history; the page only reloads to pick the name up. `ctx`: `api`,
+ * `guard`, `toast`, `summary()`, `reload()`.
+ */
+export function nameForm(info, ctx) {
+  const input = h("input", { name: "region-name", type: "text", maxlength: 60, value: info.name, "aria-label": "Region name" });
+  const send = async (name, message) => {
+    const result = await ctx.guard(() => ctx.api(`/planets/${ctx.summary().slug}/regions/${info.id}/name`, { method: "PUT", json: { name } }));
+    if (!result) return;
+    await ctx.guard(ctx.reload);
+    ctx.toast(message);
+  };
+  return h("form", { className: "name-form", onsubmit: (event) => {
+    event.preventDefault();
+    if (input.value.trim() && input.value.trim() !== info.name) send(input.value.trim(), "Renamed.");
+  } },
+  input,
+  h("button", { type: "submit" }, "Rename"),
+  h("button", { type: "button", title: "Use the generated name again", onclick: () => send(null, "Name restored.") }, "Reset"));
 }

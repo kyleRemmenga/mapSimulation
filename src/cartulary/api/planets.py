@@ -138,6 +138,12 @@ class PlanetUpdate(BaseModel):
     sim: dict[str, Any] | None = None
 
 
+class RegionNameBody(BaseModel):
+    """A region's new name; ``null`` (or blank) restores the generated one."""
+
+    name: Annotated[str | None, Field(max_length=60)] = None
+
+
 class NewPeoplesBody(BaseModel):
     count: Annotated[int, Field(ge=1, le=8)] = 1
     seed: Annotated[int, Field(ge=0, lt=2**31)] = 0
@@ -319,12 +325,14 @@ def globe_payload(planet: Planet) -> dict[str, Any]:
     """The geometry a client needs to draw the planet, once: terrain and region per raster pixel."""
     raster = raster_of(planet)
     pm = planet.map
+    names = planet.region_names()
     regions: list[dict[str, Any]] = []
     for region in pm.regions:
         x, y, z = region.centroid
         regions.append(
             {
                 "id": region.id,
+                "name": names[region.id],
                 "landmass": region.landmass,
                 "cells": region.cell_count,
                 "lat": round(math.degrees(math.asin(max(-1.0, min(1.0, z)))), 3),
@@ -341,6 +349,9 @@ def globe_payload(planet: Planet) -> dict[str, Any]:
         "terrain_rle": _rle(planet.cells[raster]),
         "region_rle": _rle(pm.labels[raster]),
         "regions": regions,
+        "orphaned_names": [
+            {"name": o.name, "lat": o.lat, "lon": o.lon} for o in planet.orphaned_region_names()
+        ],
     }
 
 
@@ -507,6 +518,8 @@ def planet_router(root: Path) -> APIRouter:
                 old: Planet | None = store.load(slug)
             except ProjectError:
                 old = None  # (an unreadable planet can still be overwritten with fresh settings)
+            if old is not None:  # (names are flavour anchored to place: they survive new settings)
+                config = replace(config, region_names=old.config.region_names)
             with store.heavy():
                 planet = simulate_planet(config)
                 warnings: tuple[EditWarning, ...] = ()
@@ -558,6 +571,18 @@ def planet_router(root: Path) -> APIRouter:
     @router.delete("/{slug}/events/{event_id}")
     def remove_event(slug: Slug, event_id: str, mode: Mode = "resimulate") -> dict[str, Any]:
         return edited(slug, lambda p: delete_event(p, event_id, mode=mode))
+
+    @router.put("/{slug}/regions/{region}/name")
+    def name_region(
+        slug: Slug, region: Annotated[int, PathParam(ge=0, le=10**9)], body: RegionNameBody
+    ) -> dict[str, Any]:
+        """Name a region (a blank name restores the generated one). Names are flavour, so the
+        history is not re-run."""
+        with store.lock(slug):
+            current = store.load(slug)
+            renamed = current.rename_region(region, (body.name or "").strip() or None)
+            store.replace(slug, renamed)
+        return summary(slug, renamed)
 
     @router.post("/{slug}/reroll")
     def reroll_future(slug: Slug, body: RerollBody) -> dict[str, Any]:

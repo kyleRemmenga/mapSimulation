@@ -37,6 +37,12 @@ def timeline_stats(project: StatsWorld, state: WorldState, at: float) -> dict[st
     so two timelines of one project line up by people.
     """
     seen = Counter(e.kind for e in project.events)
+    # (a release is the end of a vassalage, not another one, so only the submissions count)
+    vassalages = sum(
+        1
+        for e in project.events
+        if e.kind == EventKind.VASSAL and e.payload.get("action") == "submit"
+    )
     total = max(1, len(state.owner))
     peoples = [
         {
@@ -51,7 +57,7 @@ def timeline_stats(project: StatsWorld, state: WorldState, at: float) -> dict[st
     ]
     return {
         "events": len(project.events),
-        "counts": {label: seen[kind] for label, kind in _COUNTED},
+        "counts": {**{label: seen[kind] for label, kind in _COUNTED}, "vassalages": vassalages},
         "alive": sum(1 for p in peoples if p["alive"]),
         "peoples": peoples,
     }
