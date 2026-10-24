@@ -513,6 +513,83 @@ export function drawPlaceMark(ctx, kind, ruin, x, y, r) {
   ctx.restore();
 }
 
+// ---- scars: a time-stamped trait laid over a region (a meteor's crater lake, rich ore) -------------------------------
+// The terrain and region borders never change; `GET /state` lists the scars standing at the year shown.
+
+export const SCAR_LABELS = { lake: "Crater lake", rich: "Rich ore", mountain: "Raised ground", dead: "Dead land" };
+const SCAR_TINTS = { lake: [58, 112, 176], dead: [112, 98, 84] };
+
+/** The [r, g, b] a scar tints its region toward (water-blue for a lake), or null when it only gets a symbol. */
+export function scarTint(scar) {
+  return SCAR_TINTS[scar?.kind] ?? null;
+}
+
+/** How strongly a tinting scar colours its region (0..1; a full-strength lake is mostly water). */
+export function scarTintAmount(scar) {
+  const strength = Number.isFinite(scar?.strength) ? Math.min(1, Math.max(0, scar.strength)) : 0;
+  return 0.8 * strength;
+}
+
+/** The scars of `GET /state` as a sorted list of `{ region, kind, scar }` (unknown kinds and junk are left out). */
+export function scarMarks(scars) {
+  return Object.entries(scars ?? {})
+    .filter(([key, scar]) => /^\d+$/.test(key) && scar && typeof scar.kind === "string" && scar.kind in SCAR_LABELS)
+    .map(([key, scar]) => ({ region: Number(key), kind: scar.kind, scar }))
+    .sort((a, b) => a.region - b.region);
+}
+
+/** One scar in plain words: `title` and `lines` (what it is, since when, and when the land recovers). */
+export function describeScar(scar, regionName = (r) => `region ${r}`, region = null) {
+  const label = SCAR_LABELS[scar.kind] ?? "Scar";
+  const lines = [region === null ? label : `${label} in ${regionName(region)}`];
+  lines.push(`Since ${formatYear(scar.from)}`);
+  lines.push(scar.until === null || scar.until === undefined ? "Lasts for ever" : `Recovers in ${formatYear(scar.until)}`);
+  return { title: label, lines };
+}
+
+/** Draws one scar marker of `kind` centred on (x, y): a lake is a blue pool with ripples, rich ground a gold gem. */
+export function drawScarMark(ctx, kind, x, y, r) {
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "#111";
+  ctx.beginPath();
+  if (kind === "lake") {
+    ctx.ellipse(x, y, r * 1.4, r * 0.95, 0, 0, 2 * Math.PI);
+    ctx.fillStyle = "#6fa8e6";
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath(); // ripples
+    ctx.moveTo(x - r * 0.8, y - r * 0.2); ctx.quadraticCurveTo(x - r * 0.4, y - r * 0.6, x, y - r * 0.2); ctx.quadraticCurveTo(x + r * 0.4, y + r * 0.2, x + r * 0.8, y - r * 0.2);
+    ctx.moveTo(x - r * 0.5, y + r * 0.35); ctx.quadraticCurveTo(x - r * 0.2, y + r * 0.05, x + r * 0.1, y + r * 0.35);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "#fff";
+    ctx.stroke();
+  } else if (kind === "rich") {
+    ctx.moveTo(x - r, y - r * 0.4); ctx.lineTo(x - r * 0.5, y - r); ctx.lineTo(x + r * 0.5, y - r); ctx.lineTo(x + r, y - r * 0.4); ctx.lineTo(x, y + r); ctx.closePath();
+    ctx.fillStyle = "#f0c64a";
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath(); // facets
+    ctx.moveTo(x - r, y - r * 0.4); ctx.lineTo(x + r, y - r * 0.4); ctx.moveTo(x - r * 0.5, y - r); ctx.lineTo(x, y + r); ctx.moveTo(x + r * 0.5, y - r); ctx.lineTo(x, y + r);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  } else if (kind === "mountain") {
+    ctx.moveTo(x - r * 1.2, y + r * 0.8); ctx.lineTo(x, y - r); ctx.lineTo(x + r * 1.2, y + r * 0.8); ctx.closePath();
+    ctx.fillStyle = "#b9b29c";
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.arc(x, y, r, 0, 2 * Math.PI); // dead land: a crossed circle
+    ctx.fillStyle = "#8a7a68";
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.6, y - r * 0.6); ctx.lineTo(x + r * 0.6, y + r * 0.6); ctx.moveTo(x + r * 0.6, y - r * 0.6); ctx.lineTo(x - r * 0.6, y + r * 0.6);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** What each rule setting (`SimParams` field) is called on the settings forms. */
 export const SIM_LABELS = {
   people_per_cell: "People per plains cell", growth_rate: "Growth rate / year", action_interval: "Years between decisions",
@@ -537,6 +614,8 @@ export const SIM_LABELS = {
   tribute_share: "Share of a vassal's capacity paid to its suzerain", revolt_chance: "Vassal revolt chance",
   vassal_years: "Vassalage length (years)",
   figure_chance: "Chance a new ruler is a key figure: a conqueror, prophet, reformer or builder who acts at once (0 = never)",
+  scar_effect: "How often a meteor leaves a crater lake or rich ore in the regions it hits (0 = never)",
+  scar_lake_years: "Years before a crater lake dries up and the land recovers (0 = never)",
   figure_effect: "Lingering boost of a conqueror's strength and war odds, or a builder's hold on a large realm (0 = none)",
 };
 

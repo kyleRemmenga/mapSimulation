@@ -22,6 +22,12 @@ import {
   describeFaithStep,
   describePlace,
   placeMark,
+  SCAR_LABELS,
+  describeScar,
+  drawScarMark,
+  scarMarks,
+  scarTint,
+  scarTintAmount,
   clampSideWidth,
   clampZoom,
   scaleBar,
@@ -563,4 +569,38 @@ test("freezeFraction places the mark along the slider", () => {
   assert.equal(freezeFraction(500, 0, 100), 1);
   assert.equal(freezeFraction(null, 0, 100), null);
   assert.equal(freezeFraction(5, 10, 10), null);
+});
+
+const LAKE = { kind: "lake", from: 440, until: 740, strength: 1 };
+const ORE = { kind: "rich", from: 440, until: null, strength: 0.8 };
+
+test("a lake tints its region water-blue and rich ore only gets a symbol", () => {
+  assert.deepEqual(scarTint(LAKE), [58, 112, 176]);
+  assert.equal(scarTint(ORE), null);
+  assert.equal(scarTint(undefined), null);
+  assert.equal(scarTintAmount(LAKE), 0.8);
+  assert.equal(scarTintAmount({ kind: "lake", strength: 5 }), 0.8, "strength is clamped to 0..1");
+  assert.equal(scarTintAmount({ kind: "lake", strength: "x" }), 0, "junk is no tint");
+});
+
+test("scarMarks lists the scars in region order and drops unknown kinds and junk keys", () => {
+  const marks = scarMarks({ 12: ORE, 3: LAKE, 5: { kind: "swamp" }, x: LAKE, 7: null });
+  assert.deepEqual(marks.map((m) => [m.region, m.kind]), [[3, "lake"], [12, "rich"]]);
+  assert.deepEqual(scarMarks(undefined), []);
+});
+
+test("describeScar says what it is, since when, and when the land recovers", () => {
+  const lake = describeScar(LAKE, (r) => `Region ${r}`, 3);
+  assert.equal(lake.title, SCAR_LABELS.lake);
+  assert.deepEqual(lake.lines, ["Crater lake in Region 3", "Since Year 440", "Recovers in Year 740"]);
+  assert.equal(describeScar(ORE).lines[2], "Lasts for ever");
+});
+
+test("every scar kind draws a mark, and the key and the map share the one drawing", () => {
+  for (const kind of [...Object.keys(SCAR_LABELS), "unknown"]) {
+    let calls = 0;
+    const ctx = new Proxy({}, { get: (_, name) => (name === "save" || name === "restore" || typeof name === "symbol" ? () => {} : () => { calls += 1; }), set: () => true });
+    drawScarMark(ctx, kind, 10, 10, 5);
+    assert.ok(calls > 0, `${kind} drew nothing`);
+  }
 });

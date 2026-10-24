@@ -653,6 +653,39 @@ def test_world_state_reports_regions_still_in_ruins(client: TestClient) -> None:
     assert ruin_of_three(160.0) is None
 
 
+def test_world_state_reports_the_scars_standing_at_that_time(client: TestClient) -> None:
+    simulated(client, peoples=2)
+    scars = {
+        "3": {"kind": "lake", "from": 100.0, "until": 160.0, "strength": 1.0},
+        "4": {"kind": "rich", "from": 100.0, "until": None, "strength": 0.8},
+    }
+    disaster: dict[str, Any] = {
+        "time": 100.0,
+        "kind": "disaster",
+        "actors": [],
+        "region": 3,
+        "payload": {
+            "type": "meteor",
+            "severity": 0.9,
+            "regions": [3, 4],
+            "ruins": {"3": 160.0},
+            "scars": scars,
+        },
+    }
+    assert client.post("/api/projects/aldoria/events", json=disaster).status_code == 201
+
+    def standing(time: float) -> dict[str, Any]:
+        view: dict[str, Any] = client.get(f"/api/projects/aldoria/state?time={time}").json()
+        return view["scars"]
+
+    assert standing(99.0) == {}
+    assert standing(100.0) == scars
+    assert set(standing(159.0)) == {"3", "4"}
+    assert standing(160.0) == {"4": scars["4"]}  # (the lake has dried up; ore is for ever)
+    assert "4" in standing(5000.0)
+    assert "3" not in standing(5000.0)
+
+
 def test_world_state_at_any_time(client: TestClient) -> None:
     body = simulated(client)
     ids = [p["id"] for p in body["peoples"]]

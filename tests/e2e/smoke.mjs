@@ -382,7 +382,11 @@ assert.equal(await page.isVisible("#show-places"), false, "moving focus out clos
 await page.click("#layers > summary");
 await page.uncheck("#show-places");
 assert.ok(await page.locator("#place-key").isHidden(), "the key hides with the markers");
-assert.ok(await page.locator("#place-key-wrap").isHidden(), "and so does its heading");
+assert.ok(await page.locator("#scar-key").isVisible(), "the scar key stays while scars are shown");
+assert.equal(await page.locator("#scar-key canvas").count(), 2, "one drawn mark each for a lake and rich ore");
+await page.uncheck("#show-scars");
+assert.ok(await page.locator("#place-key-wrap").isHidden(), "the heading goes when neither is shown");
+await page.check("#show-scars");
 await page.check("#show-places");
 assert.ok(await page.locator("#show-places").isChecked(), "places toggle");
 

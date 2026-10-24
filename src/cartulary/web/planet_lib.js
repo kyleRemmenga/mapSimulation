@@ -6,7 +6,7 @@
 // equirectangular image (row 0 at the north pole, column 0 at longitude -180), a pixel's position
 // is its top-left corner, and the globe is a `size` x `size` square with the disc inscribed.
 
-import { EVENT_CATEGORIES, borderMasks, formatYear, groupColor, hexToRgb, mix, usesVariant } from "./lib.js";
+import { EVENT_CATEGORIES, borderMasks, formatYear, groupColor, hexToRgb, mix, scarTint, usesVariant } from "./lib.js";
 
 const RAD = Math.PI / 180;
 const DEG = 180 / Math.PI;
@@ -189,6 +189,16 @@ export function regionTints(world, colorBy) {
   (world?.owners ?? []).forEach((owner, region) => {
     if (owner !== null && owner !== undefined) out[region] = hexToRgb(colorOf(world, owner, colorBy));
   });
+  return out;
+}
+
+/** The [r, g, b] each region with a tinting scar (a crater lake: water-blue) is painted, by region id; they win over owners. */
+export function scarTints(scars) {
+  const out = {};
+  for (const [key, scar] of Object.entries(scars ?? {})) {
+    const tint = scarTint(scar);
+    if (tint && /^\d+$/.test(key)) out[Number(key)] = tint;
+  }
   return out;
 }
 

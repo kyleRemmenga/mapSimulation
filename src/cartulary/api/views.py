@@ -90,6 +90,17 @@ def group_ref(pid: str, held: Mapping[str, str], names: Mapping[str, str]) -> di
     return None if ident is None or ident not in names else {"id": ident, "name": names[ident]}
 
 
+def scars_view(state: WorldState, at: float) -> dict[str, dict[str, Any]]:
+    """The scars standing at ``at``, by region: a time-stamped trait laid over the terrain
+    (``kind`` lake/rich/mountain/dead, ``from``, ``until`` or null for ever, ``strength``)."""
+    standing = ((r, state.scar_at(r, at)) for r in sorted(state.scars))
+    return {
+        str(r): {"kind": s.kind, "from": s.since, "until": s.until, "strength": s.strength}
+        for r, s in standing
+        if s is not None
+    }
+
+
 def place_view(p: Place) -> dict[str, Any]:
     return {
         "id": p.id,

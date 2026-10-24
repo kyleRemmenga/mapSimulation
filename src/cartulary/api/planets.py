@@ -47,6 +47,7 @@ from cartulary.api.views import (
     event_view,
     place_view,
     relation_view,
+    scars_view,
 )
 from cartulary.compare import timeline_stats
 from cartulary.edit import (
@@ -385,6 +386,7 @@ def state_payload(planet: Planet, state: WorldState, at: float) -> dict[str, Any
             for v, (s, since) in sorted(state.vassals.items())
         ],
         "ruined": {str(r): y for r, y in sorted(state.ruined_until.items()) if y > at},
+        "scars": scars_view(state, at),
         "places": {
             str(r): [place_view(p) for p in state.places_in(r)]
             for r in sorted({p.region for p in state.places.values()})
