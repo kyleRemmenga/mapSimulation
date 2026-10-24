@@ -10,7 +10,12 @@ Differences: the noise is sampled on the sphere, and there is no pull toward a c
 import numpy as np
 from numpy.typing import NDArray
 
-from cartulary.mapgen import _PROFILES, Template  # pyright: ignore[reportPrivateUsage]
+from cartulary.mapgen import (
+    _PROFILES,  # pyright: ignore[reportPrivateUsage]
+    Template,
+    crater_field,
+    trench_field,
+)
 from cartulary.mapgrid import Terrain
 from cartulary.planet.sphere import Sphere
 
@@ -97,6 +102,15 @@ def generate_planet_terrain(template: Template, sphere: Sphere, seed: int) -> ND
     moisture = fbm3(p, key + 1, scale * 1.25)
     fine = fbm3(p, key + 2, scale * 4.0, octaves=3)
     elevation = noise + profile.coast * (fine - 0.5)
+    # Later templates' extra features, drawn after the original ones (and only when asked for).
+    if profile.rift:
+        elevation = elevation - profile.rift * trench_field(fbm3(p, key + 3, scale * 1.5, 3), 0.06)
+    if profile.craters:
+        crng = np.random.default_rng([key, 4])
+        centres = crng.normal(size=(profile.craters, 3))
+        centres /= np.linalg.norm(centres, axis=1, keepdims=True)
+        radii = 0.12 + 0.3 * crng.random(profile.craters) ** 2
+        elevation = elevation + crater_field(p, centres, radii)
 
     sea_level = float(np.quantile(elevation, 1.0 - profile.land))
     land = _tidy(sphere, elevation > sea_level)
@@ -104,9 +118,11 @@ def generate_planet_terrain(template: Template, sphere: Sphere, seed: int) -> ND
         land[0] = True
 
     cold = np.abs(sphere.latitude) / 90.0  # 0 at the equator, 1 at a pole
-    heights = elevation[land] + 0.45 * cold[land] ** 3  # the poles are cold: snow forms low
+    polar = 0.45 if profile.polar is None else profile.polar
+    belt = 0.18 if profile.belt is None else profile.belt
+    heights = elevation[land] + polar * cold[land] ** 3  # the poles are cold: snow forms low
     dry_belt = np.exp(-(((np.abs(sphere.latitude[land]) - 25.0) / 12.0) ** 2))
-    moist = moisture[land] - 0.18 * dry_belt
+    moist = moisture[land] - belt * dry_belt
     high = np.quantile(heights, 1.0 - profile.mountain)
     peak = np.quantile(heights, 1.0 - profile.snow)
     dry = np.quantile(moist, profile.desert)
