@@ -6,7 +6,7 @@
 // equirectangular image (row 0 at the north pole, column 0 at longitude -180), a pixel's position
 // is its top-left corner, and the globe is a `size` x `size` square with the disc inscribed.
 
-import { borderMasks, mix } from "./lib.js";
+import { EVENT_CATEGORIES, borderMasks, groupColor, hexToRgb, mix } from "./lib.js";
 
 const RAD = Math.PI / 180;
 const DEG = 180 / Math.PI;
@@ -166,4 +166,52 @@ export function eventText(text, peopleName, regionName) {
   return text
     .replace(/\{people:([^}]+)\}/g, (_, id) => peopleName(id))
     .replace(/\{region:(\d+)\}/g, (_, n) => regionName(Number(n)));
+}
+
+// ---- colour-by and the log filters (pure, so they can be tested without a page) -------------------
+
+export const NO_GROUP = "#8a8a8a"; // what a people with no culture or faith is drawn in
+
+/** The colour (#rrggbb) of a people's land when colouring by "people", "culture" or "faith". */
+export function colorOf(world, id, colorBy) {
+  const who = world.peoples[id];
+  if (!who) return NO_GROUP;
+  if (colorBy === "culture" || colorBy === "faith") {
+    const group = who[colorBy];
+    return group ? groupColor(group.id) : NO_GROUP;
+  }
+  return who.color;
+}
+
+/** The [r, g, b] tint of each owned region, by region id. */
+export function regionTints(world, colorBy) {
+  const out = {};
+  (world?.owners ?? []).forEach((owner, region) => {
+    if (owner !== null && owner !== undefined) out[region] = hexToRgb(colorOf(world, owner, colorBy));
+  });
+  return out;
+}
+
+/**
+ * The legend for colouring by culture or faith: one entry per group that holds land, with the
+ * number of regions it covers (biggest first). Empty when colouring by people.
+ */
+export function legendFor(world, colorBy) {
+  if (colorBy !== "culture" && colorBy !== "faith") return [];
+  const found = new Map();
+  for (const owner of world?.owners ?? []) {
+    if (owner === null || owner === undefined) continue;
+    const group = world.peoples[owner]?.[colorBy];
+    const key = group ? group.id : "";
+    const entry = found.get(key) ?? { id: key, name: group ? group.name : `No ${colorBy}`, color: colorOf(world, owner, colorBy), regions: 0 };
+    entry.regions += 1;
+    found.set(key, entry);
+  }
+  return [...found.values()].sort((a, b) => b.regions - a.regions || a.name.localeCompare(b.name));
+}
+
+/** The events a log filter keeps: those of a category (`EVENT_CATEGORIES` id) and/or naming a people. */
+export function filterEvents(events, { category = "", person = "" } = {}) {
+  const kinds = category ? new Set(EVENT_CATEGORIES.find((c) => c.id === category)?.kinds ?? []) : null;
+  return events.filter((e) => (!kinds || kinds.has(e.kind)) && (!person || e.actors.includes(person)));
 }

@@ -801,6 +801,30 @@ await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
   assert.equal(await page.isDisabled("#centre"), false);
   await assertNoStrayText(page, "#region");
 
+  // reading views: colour by culture (the map recolours and a key appears), relations, ages, export, log filters
+  const flatPicture = () => page.evaluate(() => document.querySelector("#flat").toDataURL());
+  const byPeople = await flatPicture();
+  await page.selectOption("#color-by", "culture");
+  await page.waitForFunction(() => document.querySelectorAll("#legend span").length > 0);
+  assert.notEqual(await flatPicture(), byPeople, "colouring by culture changes the map");
+  await page.selectOption("#color-by", "people");
+  await page.waitForFunction(() => document.querySelectorAll("#legend span").length === 0);
+  if (!(await page.evaluate(() => document.querySelector('[data-fold="relations"]').open))) await page.click('[data-fold="relations"] > summary');
+  await page.waitForFunction(() => document.querySelectorAll("#relations .relation-row").length > 0, null, { timeout: 15000 });
+  await assertNoStrayText(page, "#relations");
+  if (!(await page.evaluate(() => document.querySelector('[data-fold="ages"]').open))) await page.click('[data-fold="ages"] > summary');
+  await assertNoStrayText(page, "#ages");
+  const exported = await page.evaluate(async () => {
+    const md = await fetch(document.querySelector("#export-link").href);
+    const html = await fetch(document.querySelector("#print-link").href);
+    return [md.status, (await md.text()).startsWith("# Smoke"), html.status];
+  });
+  assert.deepEqual(exported, [200, true, 200], "the chronicle exports as Markdown and as a print page");
+  const everything = await page.locator("#log .event-row").count();
+  await page.selectOption("#log-kind", "disasters");
+  assert.ok((await page.locator("#log .event-row").count()) < everything, "the kind filter narrows the log");
+  await page.selectOption("#log-kind", "");
+
   // the setup dialog: add a people (made up and random), change a rule, and run the history again
   const rows = () => page.locator("#peoples .people-row").count();
   await page.click("#setup-planet");

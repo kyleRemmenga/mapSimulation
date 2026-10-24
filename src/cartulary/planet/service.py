@@ -109,6 +109,20 @@ class Planet:
         """Events in chronological order (stable for equal times)."""
         return tuple(sorted(self.events, key=lambda e: e.time))
 
+    # ---- what reading a history needs (see ``history.HistoryWorld``) -----------------------
+
+    def region_names(self) -> tuple[str, ...]:
+        """Planet regions are called "Region N", as the page shows them."""
+        return tuple(f"Region {r.id}" for r in self.map.regions)
+
+    def layout_status(self) -> str:
+        # (the regions are rebuilt from the settings and checked against the saved fingerprint on
+        # load, so the history can never refer to a different layout)
+        return "ok"
+
+    def region_map(self) -> PlanetMap:
+        return self.map
+
     def edit_context(self) -> SimContext:
         # (a planet's regions are rebuilt from its settings and checked against the saved layout
         # fingerprint on load, so its history can never refer to a different layout)

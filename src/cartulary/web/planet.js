@@ -1,11 +1,14 @@
 // Cartulary: the planet page. One world, shown twice from one set of data: a flat projection and a
 // globe you can turn, both following the same timeline. No build step, no dependencies. All text
 // from the server is inserted with textContent only.
-import { TERRAIN_COLORS, decodeRle, drawPlaceMark, formatYear, hexToRgb, placeLabel, placeMark } from "./lib.js";
+import {
+  EVENT_CATEGORIES, TERRAIN_COLORS, decodeRle, describeRelation, drawPlaceMark, formatYear, hexToRgb, placeLabel, placeMark,
+} from "./lib.js";
 import { h } from "./planet_dom.js";
 import { eventBadges, openEventEditor, renderHand } from "./planet_edit.js";
 import { openSetup } from "./planet_setup.js";
 import {
+  colorOf, filterEvents, legendFor, regionTints,
   dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel,
 } from "./planet_lib.js";
 
@@ -32,6 +35,9 @@ const S = {
   playing: 0, // token of the running playback loop (0 = stopped)
   flat: null, // the packed flat projection (also what the globe reads)
   dragging: null,
+  colorBy: "people", // what the map's colours stand for: people, culture or faith
+  relations: [], // the dealings between peoples at the year shown (loaded while that fold is open)
+  ages: [],
   handKept: {}, // what the DM's hand form was left showing (it survives re-renders)
   generation: 0, // bumped on every planet switch: late replies for another planet are dropped
 };
@@ -96,14 +102,15 @@ async function loadPlanet(slug) {
   let loaded;
   try {
     loaded = await Promise.all([
-      api(`/planets/${slug}`), api(`/planets/${slug}/globe`), api(`/planets/${slug}/events`),
+      api(`/planets/${slug}`), api(`/planets/${slug}/globe`), api(`/planets/${slug}/events`), api(`/planets/${slug}/eras`),
     ]);
   } catch (error) {
     if (generation === S.generation) $("#status").textContent = "";
     throw error;
   }
-  const [summary, globe, events] = loaded;
+  const [summary, globe, events, eras] = loaded;
   if (generation !== S.generation) return;
+  const sameplanet = S.summary?.slug === slug; // (a reload keeps the filters; another planet resets them)
   S.slug = slug;
   S.handKept = {}; // (a year typed for another planet means nothing here)
   S.world = null; // (the old world's owners must not be read against the new planet's regions)
@@ -116,6 +123,15 @@ async function loadPlanet(slug) {
   S.terrainColors = globe.legend.map((name) => hexToRgb(TERRAIN_COLORS[name]));
   S.events = events.events;
   S.eventsTruncated = events.truncated;
+  S.ages = eras.eras;
+  renderAges();
+  S.relations = [];
+  renderRelations();
+  fillChoices(summary, sameplanet);
+  $("#export-link").href = `/api/planets/${encodeURIComponent(slug)}/export.md`;
+  $("#print-link").href = `/api/planets/${encodeURIComponent(slug)}/print.html`;
+  $("#export-link").hidden = false;
+  $("#print-link").hidden = false;
   S.selected = null;
   const slider = $("#time");
   slider.min = String(summary.start_year);
@@ -144,12 +160,13 @@ async function loadWorld() {
 // ---- drawing --------------------------------------------------------------------------------
 
 function tints() {
-  const out = {};
-  const owners = S.world?.owners ?? [];
-  owners.forEach((owner, region) => {
-    if (owner !== null && owner !== undefined) out[region] = hexToRgb(S.world.peoples[owner].color);
-  });
-  return out;
+  return regionTints(S.world, S.colorBy);
+}
+
+function renderLegend() {
+  const entries = legendFor(S.world, S.colorBy);
+  $("#legend").replaceChildren(...entries.map((g) =>
+    h("span", {}, h("span", { className: "swatch", style: `background:${g.color}` }), `${g.name} (${g.regions})`)));
 }
 
 function repaintFlat() {
@@ -254,6 +271,8 @@ function render() {
   renderRegion();
   renderHand($("#hand"), editing());
   renderLog();
+  renderLegend();
+  if (!S.playing) loadRelations();
 }
 
 /** What the editing module needs of the page. */
@@ -287,7 +306,7 @@ function renderPeoples() {
   const ties = new Map((S.world.vassals ?? []).map((v) => [v.vassal, v.suzerain]));
   $("#peoples").replaceChildren(...rows.map((p) =>
     h("div", { className: `people-row ${p.alive ? "" : "dead"}` },
-      h("span", { className: "name" }, h("span", { className: "swatch", style: `background:${p.color}` }), p.name,
+      h("span", { className: "name" }, h("span", { className: "swatch", style: `background:${colorOf(S.world, p.id, S.colorBy)}` }), p.name,
         ties.has(p.id) ? ` (vassal of ${peopleName(ties.get(p.id))})` : ""),
       h("span", { className: "stats" }, p.alive ? `${p.regions} regions, ${p.population.toLocaleString()}` : "gone"))));
 }
@@ -321,7 +340,8 @@ function renderRegion() {
 
 function renderLog() {
   const pinnedOnly = $("#log-pinned").checked; // (the DM's own facts, however long ago)
-  const shown = S.events.filter((e) => e.time <= S.time && (!pinnedOnly || e.pinned || e.warning)).slice(-LOG_SHOWN).reverse();
+  const filtered = filterEvents(S.events, { category: $("#log-kind").value, person: $("#log-people").value });
+  const shown = filtered.filter((e) => e.time <= S.time && (!pinnedOnly || e.pinned || e.warning)).slice(-LOG_SHOWN).reverse();
   const note = S.eventsTruncated ? [h("p", { className: "muted" }, "Only the earliest events are listed; later ones are not shown here.")] : [];
   $("#log").replaceChildren(...note, ...(shown.length ? shown.map((e) =>
     h("div", { className: `event-row kind-${e.kind}`, tabindex: "0", role: "button", onclick: () => focusEvent(e), onkeydown: (k) => { if (k.key === "Enter" && k.target === k.currentTarget) focusEvent(e); } },
@@ -477,7 +497,10 @@ async function playFrom() {
     if (S.time >= end) break;
     await new Promise((resolve) => setTimeout(resolve, 90));
   }
-  if (S.playing === token) stopPlaying();
+  if (S.playing === token) {
+    stopPlaying();
+    loadRelations(); // (playback skips them frame by frame; show the year it stopped at)
+  }
 }
 
 let scrubTimer = null;
@@ -609,6 +632,51 @@ function setupPreview() {
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) globe.addEventListener(type, () => { P.drag = null; });
 }
 
+/** The people and kind choices of the filters, for the planet just loaded (their choice is kept if it still exists). */
+function fillChoices(summary, keepChoices) {
+  const fill = (select, options, first) => {
+    const keep = keepChoices ? select.value : "";
+    select.replaceChildren(h("option", { value: "" }, first), ...options.map(([value, label]) => h("option", { value }, label)));
+    if (options.some(([value]) => value === keep)) select.value = keep;
+  };
+  const peoples = summary.peoples.map((p) => [p.id, p.name]);
+  fill($("#log-people"), peoples, "everyone");
+  fill($("#relations-people"), peoples, "everyone");
+  fill($("#log-kind"), EVENT_CATEGORIES.map((c) => [c.id, c.label]), "all");
+}
+
+// ---- relations and ages ---------------------------------------------------------------------
+
+async function loadRelations() {
+  if (!S.slug || !S.world || !$('[data-fold="relations"]').open) return; // (S.slug is null mid-reload)
+  const { generation, time } = { generation: S.generation, time: S.time };
+  const people = $("#relations-people").value;
+  const query = `time=${time}${people ? `&people=${encodeURIComponent(people)}` : ""}`;
+  const body = await guard(() => api(`/planets/${S.slug}/relations?${query}`));
+  if (!body || generation !== S.generation || time !== S.time) return; // (superseded: keep the newer one)
+  S.relations = body.relations;
+  renderRelations();
+}
+
+function renderRelations() {
+  const described = S.relations.map((rel) => ({ rel, ...describeRelation(rel, peopleName) }));
+  const standing = (d) => d.rel.at_war || d.rel.allied || d.rel.trading || d.rel.suzerain;
+  const ordered = [...described.filter(standing), ...described.filter((d) => !standing(d))];
+  $("#relations").replaceChildren(...(ordered.length ? ordered.map((d) =>
+    h("div", { className: "relation-row" },
+      h("strong", {}, `${peopleName(d.rel.a)} and ${peopleName(d.rel.b)}`), " ",
+      h("span", { className: "status" }, d.status),
+      d.war ? h("div", {}, `The ${d.war}`) : null,
+      d.kin || d.faith ? h("div", { className: "muted" }, [d.kin, d.faith].filter(Boolean).join(" · ")) : null,
+      h("div", { className: "history" }, d.history.join(" · ") || "no dealings yet"))) : [h("p", { className: "muted" }, "No dealings by this year.")]));
+}
+
+function renderAges() {
+  $("#ages").replaceChildren(...(S.ages.length ? S.ages.map((a) =>
+    h("div", { className: "era-row" }, h("strong", {}, a.name), " ", h("span", { className: "years" }, `${formatYear(a.start)} to ${formatYear(a.end)}`),
+      a.legend ? h("div", {}, a.legend) : null)) : [h("p", { className: "muted" }, "No named ages yet.")]));
+}
+
 function setupControls() {
   $("#planet-select").addEventListener("change", (e) => guard(() => loadPlanet(e.target.value)));
   $("#new-planet").addEventListener("click", () => { $("#new-dialog").showModal(); refreshPreview(); });
@@ -647,7 +715,9 @@ function setupControls() {
       }),
     });
   });
-  $("#play").addEventListener("click", () => { if (S.playing) stopPlaying(); else playFrom(); });
+  $("#play").addEventListener("click", () => {
+    if (S.playing) { stopPlaying(); loadRelations(); } else playFrom();
+  });
   $("#time").addEventListener("input", scrub);
   $("#spin").addEventListener("click", () => {
     S.spinning = !S.spinning;
@@ -657,10 +727,24 @@ function setupControls() {
   });
   $("#centre").addEventListener("click", () => { if (S.selected !== null) { face(S.selected); render(); } });
   $("#log-pinned").addEventListener("change", () => { if (S.world) renderLog(); });
+  for (const id of ["log-kind", "log-people"]) $(`#${id}`).addEventListener("change", () => { if (S.world) renderLog(); });
+  $("#color-by").addEventListener("change", (event) => {
+    S.colorBy = event.target.value;
+    try { localStorage.setItem("planet:colorBy", S.colorBy); } catch { /* the choice just is not remembered */ }
+    if (S.world) render();
+  });
+  $("#relations-people").addEventListener("change", () => loadRelations());
+  $('[data-fold="relations"]').addEventListener("toggle", () => loadRelations());
+  $('[data-fold="ages"]').addEventListener("toggle", renderAges);
   for (const id of ["show-borders", "show-ties", "show-places"]) $(`#${id}`).addEventListener("change", () => { if (S.world) render(); });
 }
 
 async function main() {
+  try {
+    const saved = localStorage.getItem("planet:colorBy");
+    if (saved === "culture" || saved === "faith") S.colorBy = saved;
+  } catch { /* no remembered choice */ }
+  $("#color-by").value = S.colorBy;
   setupControls();
   setupPreview();
   setupFlat();

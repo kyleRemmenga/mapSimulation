@@ -26,6 +26,12 @@
 #globe.dragging { cursor: grabbing; }
 .hover { margin: .35rem 0 0; min-height: 1.3em; font-size: .85rem; }
 .empty { padding: 2rem 1rem; }
+.button-link { padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--panel); color: var(--text); text-decoration: none; font-size: .9rem; }
+.legend { display: flex; flex-wrap: wrap; gap: .25rem .9rem; margin-top: .4rem; font-size: .8rem; }
+.legend:empty { display: none; }
+.relation-row, .era-row { padding: .3rem 0; border-bottom: 1px solid var(--line); font-size: .85rem; }
+.relation-row .status { font-weight: 600; }
+.relation-row .history, .era-row .years { color: var(--muted); }
 .swatch { display: inline-block; width: .8rem; height: .8rem; border-radius: .2rem; margin-right: .4rem; vertical-align: -.1rem; border: 1px solid rgba(0,0,0,.35); }
 .people-row, .event-row, .neighbour-row { display: flex; gap: .5rem; align-items: baseline; padding: .15rem 0; }
 .people-row { justify-content: space-between; }

@@ -168,3 +168,52 @@ test("log rows show whose fact a pinned event is, and flag a pin that could not 
   assert.deepEqual(eventBadges({ pinned: true, source: "sim", warning: false }), ["pinned"]);
   assert.deepEqual(eventBadges({ pinned: false, source: "sim", warning: true }), ["could not happen"]);
 });
+
+// ---- colour-by and the log filters -----------------------------------------------------------
+
+import { NO_GROUP, colorOf, filterEvents, legendFor, regionTints } from "../../src/cartulary/web/planet_lib.js";
+
+const WORLD = {
+  owners: ["a", "b", null, "a", "c"],
+  peoples: {
+    a: { color: "#ff0000", culture: { id: "cul-x", name: "Xan" }, faith: null },
+    b: { color: "#00ff00", culture: { id: "cul-x", name: "Xan" }, faith: { id: "fa-1", name: "The Way" } },
+    c: { color: "#0000ff", culture: null, faith: null },
+  },
+};
+
+test("a people's land is coloured by the people, its culture or its faith", () => {
+  assert.equal(colorOf(WORLD, "a", "people"), "#ff0000");
+  assert.equal(colorOf(WORLD, "a", "culture"), colorOf(WORLD, "b", "culture")); // one culture, one colour
+  assert.notEqual(colorOf(WORLD, "a", "culture"), "#ff0000");
+  assert.equal(colorOf(WORLD, "a", "faith"), NO_GROUP); // no faith: grey
+  assert.notEqual(colorOf(WORLD, "b", "faith"), NO_GROUP);
+  assert.equal(colorOf(WORLD, "nobody", "culture"), NO_GROUP);
+  const tints = regionTints(WORLD, "people");
+  assert.deepEqual(tints[0], [255, 0, 0]);
+  assert.equal(tints[2], undefined); // unowned land has no tint
+  assert.deepEqual(Object.keys(tints), ["0", "1", "3", "4"]);
+});
+
+test("the colour key lists each culture or faith that holds land, biggest first", () => {
+  assert.deepEqual(legendFor(WORLD, "people"), []); // (the peoples list is the key for that)
+  const cultures = legendFor(WORLD, "culture");
+  assert.deepEqual(cultures.map((g) => [g.name, g.regions]), [["Xan", 3], ["No culture", 1]]);
+  assert.deepEqual(legendFor(WORLD, "faith").map((g) => [g.name, g.regions]), [["No faith", 3], ["The Way", 1]]);
+  assert.deepEqual(legendFor(null, "culture"), []);
+});
+
+test("the log filter keeps a kind of event and/or those naming one people", () => {
+  const events = [
+    { kind: "war_declared", actors: ["a", "b"] },
+    { kind: "alliance", actors: ["b", "c"] },
+    { kind: "expansion", actors: ["a"] },
+    { kind: "trade", actors: ["a", "c"] },
+  ];
+  assert.equal(filterEvents(events).length, 4);
+  assert.deepEqual(filterEvents(events, { category: "military" }).map((e) => e.kind), ["war_declared"]);
+  assert.deepEqual(filterEvents(events, { category: "diplomacy" }).map((e) => e.kind), ["alliance", "trade"]);
+  assert.deepEqual(filterEvents(events, { person: "c" }).map((e) => e.kind), ["alliance", "trade"]);
+  assert.deepEqual(filterEvents(events, { category: "diplomacy", person: "b" }).map((e) => e.kind), ["alliance"]);
+  assert.deepEqual(filterEvents(events, { category: "nonsense" }), []);
+});

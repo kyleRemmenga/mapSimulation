@@ -11,7 +11,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from typing import cast
+from typing import Protocol, cast
 
 from cartulary.lore import (
     culture_history,
@@ -23,9 +23,44 @@ from cartulary.lore import (
     rulers_of,
     wars_of,
 )
-from cartulary.model import Event, EventKind
-from cartulary.project import Project
+from cartulary.model import Event, EventKind, People
+from cartulary.regions import RegionGraph
 from cartulary.sim.state import WorldState
+
+
+class _Dated(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def start_year(self) -> float: ...
+
+    @property
+    def end_year(self) -> float: ...
+
+
+class HistoryWorld(Protocol):
+    """What reading a history needs of a world: a flat ``Project`` and a planet both provide it."""
+
+    @property
+    def events(self) -> tuple[Event, ...]: ...
+
+    @property
+    def config(self) -> _Dated: ...
+
+    def ordered_events(self) -> tuple[Event, ...]: ...
+
+    def all_peoples(self) -> tuple[People, ...]: ...
+
+    def region_names(self) -> tuple[str, ...]:
+        """A display name for every region, by region id."""
+        ...
+
+    def layout_status(self) -> str:
+        """``"changed"`` when the stored region ids no longer match the map."""
+        ...
+
+    def region_map(self) -> RegionGraph: ...
 
 
 def people_log(events: tuple[Event, ...], people_id: str) -> tuple[Event, ...]:
@@ -159,7 +194,7 @@ def render_text(text: str, *, peoples: Mapping[str, str], regions: Sequence[str]
     return _PLACEHOLDER.sub(replacement, text)
 
 
-def render_events(project: Project, events: Sequence[Event] | None = None) -> tuple[str, ...]:
+def render_events(project: HistoryWorld, events: Sequence[Event] | None = None) -> tuple[str, ...]:
     """Display text for each event (default: all of the project's, in stored order)."""
     chosen = project.events if events is None else events
     # Resolving region names costs a region-map build; skip it when no text needs them. If the
@@ -294,7 +329,7 @@ def _people_sections(
     return lines
 
 
-def era_views(project: Project) -> list[dict[str, object]]:
+def era_views(project: HistoryWorld) -> list[dict[str, object]]:
     """The history's ages with their legends worded in today's names (see ``lore.eras_of``)."""
     ordered = project.ordered_events()
     peoples = {p.id: p.name for p in project.all_peoples()}
@@ -307,7 +342,7 @@ def era_views(project: Project) -> list[dict[str, object]]:
     return ages
 
 
-def gazetteer(project: Project, state: WorldState) -> list[dict[str, object]]:
+def gazetteer(project: HistoryWorld, state: WorldState) -> list[dict[str, object]]:
     """Every region worth a line: named, with its land, who holds it, its places and its past.
 
     A region is listed when somebody holds it, a place was ever founded in it or the history
@@ -347,7 +382,9 @@ def gazetteer(project: Project, state: WorldState) -> list[dict[str, object]]:
 
 
 def export_markdown(
-    project: Project, deaths: Mapping[str, float] | None = None, state: WorldState | None = None
+    project: HistoryWorld,
+    deaths: Mapping[str, float] | None = None,
+    state: WorldState | None = None,
 ) -> str:
     """The whole history as Markdown: a chronicle, then one section per people.
 

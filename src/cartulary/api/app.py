@@ -13,7 +13,7 @@ import json
 import math
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import replace
 from io import BytesIO
@@ -41,6 +41,14 @@ from cartulary.api.store import (
     OverloadedError,
     ProjectStore,
 )
+from cartulary.api.views import (
+    culture_faith_refs,
+    culture_view,
+    faith_view,
+    place_view,
+    places_view,
+    relation_view,
+)
 from cartulary.compare import timeline_stats
 from cartulary.edit import (
     EditConflictError,
@@ -67,12 +75,10 @@ from cartulary.history import (
     touches_region,
 )
 from cartulary.lore import (
-    CAUSE_PHRASES,
     culture_history,
     epithet_of,
     faith_history,
     myths_of,
-    places_founded,
     rulers_of,
     wars_of,
 )
@@ -103,11 +109,10 @@ from cartulary.model import (
 )
 from cartulary.project import EventNotFoundError, Project, ProjectError, short_error
 from cartulary.regions import LAYOUT_RIVERS
-from cartulary.relations import Relation, relations
+from cartulary.relations import relations
 from cartulary.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
 from cartulary.sim.state import (
     InvalidEventError,
-    Place,
     SimContext,
     WorldState,
     region_value,
@@ -839,100 +844,6 @@ def create_app(
     def clear_history(slug: Slug) -> dict[str, Any]:
         return mutate(slug, lambda p: p.clear_history())
 
-    def relation_view(r: Relation) -> dict[str, Any]:
-        return {
-            "a": r.a,
-            "b": r.b,
-            "at_war": r.at_war,
-            "kinship": r.kinship,
-            "bond": r.bond,
-            "war_name": r.war_name,
-            "war_cause": CAUSE_PHRASES.get(r.war_cause or ""),
-            "allied": r.allied,
-            "trading": r.trading,
-            "suzerain": r.suzerain,
-            "vassalages": r.vassalages,
-            "wars": r.wars,
-            "wins": r.wins,
-            "stalemates": r.stalemates,
-            "alliances": r.alliances,
-            "betrayals": r.betrayals,
-            "routes": r.routes,
-            "first_contact": r.first_contact,
-            "last_contact": r.last_contact,
-            "events": r.event_ids,
-        }
-
-    def culture_view(state: WorldState, pid: str) -> dict[str, Any] | None:
-        """The people's culture as the replayed state has it, with who shares or is akin to it."""
-        ident = state.culture_of.get(pid)
-        if ident is None:
-            return None
-        culture = state.cultures[ident]
-        others = [p for p in sorted(state.culture_of) if p != pid and state.peoples[p].alive]
-        return {
-            "id": ident,
-            "name": culture.name,
-            "customs": list(culture.customs),
-            "lineage": [{"id": c, "name": state.cultures[c].name} for c in state.lineage(ident)],
-            "kindred": [p for p in others if state.kinship(pid, p) == 1.0],
-            "related": [p for p in others if state.kinship(pid, p) == 0.5],
-        }
-
-    def group_ref(
-        pid: str, held: Mapping[str, str], names: Mapping[str, str]
-    ) -> dict[str, str] | None:
-        """``{id, name}`` of the culture or faith ``pid`` holds in ``held``, or None."""
-        ident = held.get(pid)
-        return None if ident is None or ident not in names else {"id": ident, "name": names[ident]}
-
-    def place_view(p: Place) -> dict[str, Any]:
-        return {
-            "id": p.id,
-            "name": p.name,
-            "kind": p.kind,
-            "region": p.region,
-            "founder": p.founder,
-            "founded": p.founded,
-            "fell": p.fell,
-            "cause": p.fell_cause,
-        }
-
-    def places_view(state: WorldState, pid: str, events: tuple[Event, ...]) -> dict[str, Any]:
-        """A people's places: those standing in its lands now, ruins in them or of its making,
-        and everything it founded (with whether and when each fell)."""
-        mine = set(state.regions_of.get(pid, ()))
-        held = [p for r in sorted(mine) for p in state.standing_in(r)]
-        ruins = [
-            p
-            for p in sorted(state.places.values(), key=lambda p: (p.fell or 0.0, p.id))
-            if p.fell is not None and (p.region in mine or p.founder == pid)
-        ]
-        return {
-            "held": [place_view(p) for p in held],
-            "ruins": [place_view(p) for p in ruins],
-            "founded": places_founded(events, pid),
-        }
-
-    def faith_view(state: WorldState, pid: str) -> dict[str, Any] | None:
-        """The people's faith as the replayed state has it, and who shares it or follows a rival."""
-        ident = state.faith_of.get(pid)
-        if ident is None:
-            return None
-        faith = state.faiths[ident]
-        others = [p for p in sorted(state.faith_of) if p != pid and state.peoples[p].alive]
-        return {
-            "id": ident,
-            "name": faith.name,
-            "tenets": list(faith.tenets),
-            "lineage": [
-                {"id": f, "name": state.faiths[f].name} for f in state.faith_lineage(ident)
-            ],
-            "followers": [p for p in others if state.bond(pid, p) == 1.0],
-            "heretics": [p for p in others if state.bond(pid, p) == -1.0],
-            "unbelievers": [p for p in others if state.bond(pid, p) == -0.5],
-        }
-
     def replayed_until(
         project: Project, time: float | None
     ) -> tuple[float, tuple[Event, ...], WorldState]:
@@ -955,15 +866,12 @@ def create_app(
 
     def world_view(state: WorldState, at: float) -> dict[str, Any]:
         """The world at ``at`` as the browser draws it (``/state`` and ``/variant-state``)."""
-        culture_names = {i: c.name for i, c in state.cultures.items()}
-        faith_names = {i: f.name for i, f in state.faiths.items()}
         peoples = {
             pid: {
                 "alive": s.alive,
                 "population": round(state.population_at(pid, at), 1),
                 "regions": len(state.regions_of.get(pid, ())),
-                "culture": group_ref(pid, state.culture_of, culture_names),
-                "faith": group_ref(pid, state.faith_of, faith_names),
+                **culture_faith_refs(state, pid),
             }
             for pid, s in sorted(state.peoples.items())
         }

@@ -18,6 +18,8 @@
     <select id="planet-select"></select>
     <button id="new-planet" type="button">New planet…</button>
     <button id="setup-planet" type="button" hidden title="Peoples, rules and the world's settings">Setup…</button>
+    <a id="export-link" class="button-link" href="#" hidden title="The chronicle as a Markdown file">Export</a>
+    <a id="print-link" class="button-link" href="#" target="_blank" rel="noopener" hidden title="The chronicle as a page to print or save as PDF">Print chronicle</a>
     <button id="delete-planet" type="button" class="danger" hidden>Delete…</button>
     <span class="spacer"></span>
     <span id="status" class="muted" role="status"></span>
@@ -33,12 +35,20 @@
           <label class="inline"><input type="checkbox" id="show-borders" checked> Borders</label>
           <label class="inline"><input type="checkbox" id="show-ties" checked> Vassal ties</label>
           <label class="inline"><input type="checkbox" id="show-places" checked> Places</label>
+          <label class="inline">Colour by
+            <select id="color-by">
+              <option value="people">People</option>
+              <option value="culture">Culture</option>
+              <option value="faith">Faith</option>
+            </select>
+          </label>
         </figcaption>
         <div class="canvas-wrap">
           <canvas id="flat" width="720" height="360" aria-label="Flat projection of the planet"></canvas>
           <canvas id="flat-overlay" width="720" height="360" aria-hidden="true"></canvas>
         </div>
         <p id="flat-hover" class="hover muted">&nbsp;</p>
+        <div id="legend" class="legend" aria-label="Colour key"></div>
       </figure>
       <figure class="view globe-view">
         <figcaption>
@@ -73,9 +83,15 @@
     <aside class="side" aria-label="Details">
       <details open data-fold="peoples"><summary>Peoples</summary><div id="peoples"></div></details>
       <details open data-fold="region"><summary>Region</summary><div id="region"></div></details>
+      <details data-fold="relations"><summary>Relations</summary>
+        <label class="inline">Of <select id="relations-people"><option value="">everyone</option></select></label>
+        <div id="relations"></div></details>
+      <details data-fold="ages"><summary>Ages of the world</summary><div id="ages"></div></details>
       <details data-fold="hand"><summary>The DM's hand</summary><div id="hand"></div></details>
       <details open data-fold="log"><summary>Events</summary>
         <label class="inline"><input type="checkbox" id="log-pinned"> Pinned and flagged only</label>
+        <label class="inline">Kind <select id="log-kind"><option value="">all</option></select></label>
+        <label class="inline">People <select id="log-people"><option value="">everyone</option></select></label>
         <div id="log"></div></details>
     </aside>
   </main>

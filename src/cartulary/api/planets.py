@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import numpy as np
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from fastapi import Path as PathParam
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
@@ -32,6 +32,7 @@ from cartulary.api.store import (
     NotFoundError,
     OverloadedError,
 )
+from cartulary.api.views import culture_faith_refs, place_view, relation_view
 from cartulary.edit import (
     EditResult,
     EditWarning,
@@ -45,6 +46,7 @@ from cartulary.edit import (
     warnings_in,
 )
 from cartulary.hand import order_event
+from cartulary.history import era_views, export_markdown, markdown_to_html
 from cartulary.mapgen import Template
 from cartulary.mapgrid import Terrain
 from cartulary.model import Event, People, SimParams
@@ -62,7 +64,8 @@ from cartulary.planet.service import (
     simulate_planet,
 )
 from cartulary.project import ProjectError
-from cartulary.sim.state import Place, WorldState
+from cartulary.relations import relations
+from cartulary.sim.state import WorldState
 
 MAX_PLANETS = 30
 MAX_HEAVY = 2
@@ -314,19 +317,6 @@ def globe_payload(planet: Planet) -> dict[str, Any]:
     }
 
 
-def _place_json(place: Place) -> dict[str, Any]:
-    return {
-        "id": place.id,
-        "name": place.name,
-        "kind": place.kind,
-        "region": place.region,
-        "founder": place.founder,
-        "founded": place.founded,
-        "fell": place.fell,
-        "cause": place.fell_cause,
-    }
-
-
 def state_payload(planet: Planet, state: WorldState, at: float) -> dict[str, Any]:
     def pairs(keys: Any) -> list[list[str]]:
         return sorted(sorted(k) for k in keys)
@@ -340,6 +330,7 @@ def state_payload(planet: Planet, state: WorldState, at: float) -> dict[str, Any
             "alive": held.alive,
             "population": round(state.population_at(pid, at)),
             "regions": len(state.regions_of.get(pid, ())),
+            **culture_faith_refs(state, pid),
         }
     return {
         "time": at,
@@ -357,7 +348,7 @@ def state_payload(planet: Planet, state: WorldState, at: float) -> dict[str, Any
         ],
         "ruined": {str(r): y for r, y in sorted(state.ruined_until.items()) if y > at},
         "places": {
-            str(r): [_place_json(p) for p in state.places_in(r)]
+            str(r): [place_view(p) for p in state.places_in(r)]
             for r in sorted({p.region for p in state.places.values()})
         },
     }
@@ -391,6 +382,16 @@ def events_payload(planet: Planet) -> dict[str, Any]:
         "events": listed,
         "truncated": len(story) > MAX_LISTED_EVENTS,
     }
+
+
+def _replayed_until(
+    planet: Planet, time: float | None
+) -> tuple[float, tuple[Event, ...], WorldState]:
+    """(time, events up to it, the world then); the time is clamped to the planet's span."""
+    at = planet.config.end_year if time is None else time
+    at = max(planet.config.start_year, min(planet.config.end_year, at))
+    chosen = tuple(e for e in planet.ordered_events() if e.time <= at)
+    return at, chosen, planet.state_at(at)
 
 
 def _carry_facts(
@@ -603,13 +604,60 @@ def planet_router(root: Path) -> APIRouter:
         slug: Slug, time: Annotated[float | None, Query(allow_inf_nan=False)] = None
     ) -> dict[str, Any]:
         planet = store.load(slug)
-        at = planet.config.end_year if time is None else time
-        at = max(planet.config.start_year, min(planet.config.end_year, at))
-        return state_payload(planet, planet.state_at(at), at)
+        with store.heavy():
+            at, _, state = _replayed_until(planet, time)
+        return state_payload(planet, state, at)
 
     @router.get("/{slug}/events")
     def get_events(slug: Slug) -> dict[str, Any]:
         return events_payload(store.load(slug))
+
+    @router.get("/{slug}/relations")
+    def get_relations(
+        slug: Slug,
+        people: str | None = None,
+        time: Annotated[float | None, Query(allow_inf_nan=False)] = None,
+    ) -> dict[str, Any]:
+        """Who has dealt with whom up to ``time``: wars, treaties, betrayals and trade routes."""
+        planet = store.load(slug)
+        if people is not None and people not in {p.id for p in planet.all_peoples()}:
+            raise NotFoundError("people")
+        with store.heavy():  # (replaying a long history costs real CPU)
+            at, chosen, state = _replayed_until(planet, time)
+        return {
+            "time": at,
+            "relations": [relation_view(r) for r in relations(chosen, state, people)],
+        }
+
+    @router.get("/{slug}/eras")
+    def get_eras(slug: Slug) -> dict[str, Any]:
+        """The named ages of the history, with legends."""
+        return {"eras": era_views(store.load(slug))}
+
+    def chronicle(slug: str) -> tuple[Planet, str]:
+        """The planet's history as Markdown (deaths and holdings are read from its end)."""
+        planet = store.load(slug)
+        with store.heavy():
+            _, _, state = _replayed_until(planet, None)
+            deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
+            return planet, export_markdown(planet, deaths, state)
+
+    @router.get("/{slug}/export.md")
+    def export_history(slug: Slug) -> Response:
+        _, text = chronicle(slug)
+        return Response(
+            text,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{slug}-history.md"'},
+        )
+
+    @router.get("/{slug}/print.html")
+    def print_history(slug: Slug) -> Response:
+        """The chronicle as a print-ready page (open it and print, or save as PDF)."""
+        planet, text = chronicle(slug)
+        return Response(
+            markdown_to_html(text, planet.config.name), media_type="text/html; charset=utf-8"
+        )
 
     return router
 
