@@ -801,6 +801,28 @@ await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
   assert.equal(await page.isDisabled("#centre"), false);
   await assertNoStrayText(page, "#region");
 
+  // the setup dialog: add a people (made up and random), change a rule, and run the history again
+  const rows = () => page.locator("#peoples .people-row").count();
+  const peoplesBefore = await rows();
+  await page.click("#setup-planet");
+  await page.waitForSelector("#setup-dialog[open]");
+  await assertNoStrayText(page, "#setup-dialog");
+  await page.click('#setup-dialog button:has-text("Add a people")');
+  await page.fill('#setup-dialog [data-tab="peoples"] input[maxlength="60"]', "Redwater Clans");
+  await page.click('#setup-dialog [data-tab="peoples"] button.primary');
+  await page.click("#add-random");
+  await page.waitForFunction(() => document.querySelectorAll("#setup-dialog .people-edit-row").length >= 6, null, { timeout: 15000 });
+  await page.click('#setup-dialog [role="tab"]:has-text("Rules")');
+  await page.locator("#setup-dialog .rules-grid label", { hasText: "War chance" }).locator("input").fill("0.3");
+  await page.click("#setup-dialog .apply-setup");
+  await page.waitForSelector("#setup-dialog", { state: "hidden", timeout: 60000 });
+  await page.waitForFunction((n) => document.querySelectorAll("#peoples .people-row").length > n, peoplesBefore, { timeout: 30000 });
+  assert.ok(await page.locator("#peoples", { hasText: "Redwater Clans" }).count(), "the added people is in the history");
+  const saved = await page.evaluate(async () => (await (await fetch("/api/planets/smoke")).json()).config.peoples.length);
+  assert.equal(saved, 6, "the planet now starts with the four generated peoples plus the two added");
+  assert.ok((await rows()) >= 6);
+  await assertNoStrayText(page, "#peoples");
+
   // dragging the globe turns it (the picture changes) and a click on it selects too
   const before = await page.evaluate(() => document.querySelector("#globe").toDataURL());
   const globe = await page.locator("#globe").boundingBox();

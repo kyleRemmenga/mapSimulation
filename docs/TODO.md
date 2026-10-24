@@ -21,6 +21,8 @@ Add one with `/todo <idea>` or by editing this file.
 
 - [ ] Disasters change the geography: a volcano, flood or meteor reshapes the terrain itself (new mountains, lakes, coast), not just ruins a region for a while. Needs a decision on how it stays event-sourced and derived (terrain changes recorded in the event payload, applied on read) and on its effect on region layout and the history guard.
 
+- [ ] Key figures: now and then a notable person (a conqueror, prophet, reformer, great ruler) appears in a people and shifts the world more than ordinary rulers do. Today rulers and commanders are lore only and decide nothing. Needs a decision on how they act on the rules (a temporary trait or strength boost, a war, a schism or a reform) without breaking determinism or the lore/fate stream split, and on how the DM can place or remove one.
+
 ## Tooling
 
 ## Inbox

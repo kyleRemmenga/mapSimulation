@@ -14,7 +14,7 @@ from typing import Annotated, Any
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError, model_validator
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from cartulary.mapgen import Template
@@ -38,9 +38,10 @@ from cartulary.sim.state import InvalidEventError, SimContext, WorldState, repla
 from cartulary.storage import MAX_JSON_BYTES
 
 PLANET_FILE = "planet.json"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 RASTER_WIDTH, RASTER_HEIGHT = 720, 360
 MAX_SPAN_YEARS = 5_000
+MAX_PEOPLES = 24
 MAX_EVENTS = 200_000
 
 
@@ -51,10 +52,23 @@ class PlanetConfig:
     seed: Annotated[int, Field(ge=0, lt=2**63)] = 0
     frequency: Annotated[int, Field(ge=4, le=48)] = 24  # 10 f^2 + 2 cells
     target_cells_per_region: Annotated[int, Field(ge=4, le=400)] = 40
-    peoples: Annotated[int, Field(ge=1, le=24)] = 8
+    # the starting peoples, as the DM left them (generated ones become ordinary entries, editable)
+    peoples: Annotated[tuple[People, ...], Field(min_length=1, max_length=MAX_PEOPLES)] = ()
     start_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] = 0.0
     end_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] = 1000.0
     sim: SimParams | None = None  # None: the defaults, with a sea range that fits this planet
+
+    @model_validator(mode="after")
+    def _distinct_peoples(self) -> "PlanetConfig":
+        ids = [p.id for p in self.peoples]
+        names = [p.name.casefold() for p in self.peoples]
+        if len(set(ids)) != len(ids) or len(set(names)) != len(names):
+            msg = "every people needs its own id and name"
+            raise ValueError(msg)
+        if any(p.origin == "split" for p in self.peoples):
+            msg = "peoples born of a split live in the history, not in the settings"
+            raise ValueError(msg)
+        return self
 
     def params(self) -> SimParams:
         return self.sim or scaled_sea(SimParams(), 5 * self.frequency)
@@ -134,8 +148,14 @@ def preview_world(
     return cells, pm, raster
 
 
-def _starting_peoples(config: PlanetConfig) -> tuple[People, ...]:
-    return generate_peoples(config.peoples, (), random.Random(f"{config.seed}:planet-peoples"))
+def generated_peoples(
+    count: int, seed: int, existing: tuple[People, ...] = ()
+) -> tuple[People, ...]:
+    """``count`` new randomly rolled peoples (deterministic for ``seed``), none sharing an id or
+    name with ``existing``."""
+    return generate_peoples(
+        count, existing, random.Random(f"{seed}:planet-peoples:{len(existing)}")
+    )
 
 
 def build_planet(config: PlanetConfig, events: tuple[Event, ...] = ()) -> Planet:
@@ -148,7 +168,11 @@ def build_planet(config: PlanetConfig, events: tuple[Event, ...] = ()) -> Planet
     sphere, cells, pm = _geometry(
         config.template, config.seed, config.frequency, config.target_cells_per_region
     )
-    return Planet(config, sphere, cells, pm, _starting_peoples(config), events)
+    homes = [p.home_region for p in config.peoples if p.home_region is not None]
+    if any(h >= len(pm.regions) for h in homes) or len(set(homes)) != len(homes):
+        msg = "a homeland must be a different region of this planet for each people"
+        raise ProjectError(msg)
+    return Planet(config, sphere, cells, pm, config.peoples, events)
 
 
 def simulate_planet(config: PlanetConfig) -> Planet:
@@ -206,6 +230,8 @@ def load_planet(folder: Path) -> Planet:
         config = _CONFIG.validate_json(json.dumps(document["config"]))
         events = _EVENTS.validate_json(json.dumps(document["events"]))
         layout = document["layout"]
+    except ProjectError:
+        raise
     except (OSError, ValueError, KeyError, TypeError, ValidationError) as exc:
         msg = "the planet file could not be read"
         raise ProjectError(msg) from exc

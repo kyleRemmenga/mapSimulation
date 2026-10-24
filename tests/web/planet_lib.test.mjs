@@ -127,3 +127,20 @@ test("event text names peoples and regions, and leaves unknown ones readable", (
   const names = { ar: "Arem" };
   assert.equal(eventText(text, (id) => names[id] ?? id, (n) => `Region ${n}`), "The Arem take Region 7 from the zz.");
 });
+
+// ---- the setup dialog's pure helpers ---------------------------------------------------------
+
+import { traitSummary, uniqueId } from "../../src/cartulary/web/planet_setup.js";
+
+test("a people's summary names the traits that stand out from the middling", () => {
+  const people = { belligerence: 0.9, martial: 0.5, ambition: 0.1, seafaring: 0.5, sociability: 0.5, mercantilism: 0.5, honor: 0.5, cohesion: 0.7 };
+  assert.equal(traitSummary(people), "Belligerence 90% · Ambition 10% · Cohesion 70%");
+  assert.equal(traitSummary({ ...people, belligerence: 0.5, ambition: 0.5, cohesion: 0.5 }).split(" · ").length, 3);
+});
+
+test("a new people gets an id from its name that no other people has", () => {
+  assert.equal(uniqueId("Red Fords", new Set()), "red-fords");
+  assert.equal(uniqueId("Red Fords", new Set(["red-fords"])), "red-fords-2");
+  assert.equal(uniqueId("Red Fords", new Set(["red-fords", "red-fords-2"])), "red-fords-3");
+  assert.equal(uniqueId("   ", new Set()), "people");
+});

@@ -50,6 +50,18 @@
 @media (max-width: 700px) { .new-planet-body { grid-template-columns: minmax(0, 1fr); } }
 #new-dialog label { display: grid; gap: .2rem; }
 #new-dialog menu { display: flex; gap: .5rem; justify-content: flex-end; padding: 0; margin: .25rem 0 0; }
+#setup-dialog { width: min(46rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow: auto; }
+#setup-dialog menu { display: flex; gap: .5rem; justify-content: flex-end; padding: 0; margin: .5rem 0 0; }
+#setup-dialog label { display: grid; gap: .2rem; margin: .45rem 0; }
+.setup-body .tabs { display: flex; gap: .25rem; margin-bottom: .5rem; border-bottom: 1px solid var(--line); }
+.setup-body .tabs button { border-radius: .4rem .4rem 0 0; }
+.setup-body .tabs button[aria-selected="true"] { background: var(--panel-2); font-weight: 600; }
+.rules-grid { display: grid; gap: .25rem 1rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+.people-edit-row { display: flex; gap: .5rem; align-items: baseline; padding: .25rem 0; border-bottom: 1px solid var(--line); }
+.people-edit-row .name { flex: 1; min-width: 0; }
+.people-edit-row .traits { flex: 2; font-size: .8rem; }
+.people-actions { display: flex; gap: .5rem; margin-top: .6rem; flex-wrap: wrap; }
+.form-error { color: var(--danger); min-height: 1.2em; margin: .4rem 0 0; }
 @media (max-width: 900px) {
   #planet-workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "stage" "side"; }
   .views { grid-template-columns: minmax(0, 1fr); }

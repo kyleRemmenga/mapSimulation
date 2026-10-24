@@ -15,6 +15,7 @@ from cartulary.planet.service import (
     PLANET_FILE,
     PlanetConfig,
     build_planet,
+    generated_peoples,
     load_planet,
     save_planet,
     simulate_planet,
@@ -316,7 +317,7 @@ def config(
         seed=seed,
         frequency=8,
         target_cells_per_region=12,
-        peoples=3,
+        peoples=generated_peoples(3, seed),
         start_year=start_year,
         end_year=end_year,
     )
@@ -380,3 +381,225 @@ def test_the_span_and_the_years_are_checked() -> None:
     with pytest.raises(ProjectError, match="limited to"):
         build_planet(config(end_year=9000.0))
     assert build_planet(config(template=Template.ISLANDS)).map.regions
+
+
+# ---- changing a planet's settings, peoples and rules ------------------------------------------
+
+
+def settings_of(client: TestClient, slug: str = "gaia") -> dict[str, Any]:
+    """The body of a ``PUT`` that changes nothing: the planet's own settings, as the UI has them."""
+    body = client.get(f"/api/planets/{slug}").json()
+    config = body["config"]
+    return {
+        "name": config["name"],
+        "template": config["template"],
+        "seed": config["seed"],
+        "frequency": config["frequency"],
+        "target_cells_per_region": config["target_cells_per_region"],
+        "start_year": config["start_year"],
+        "end_year": config["end_year"],
+        "peoples": config["peoples"],
+        "sim": body["sim"],
+    }
+
+
+def test_the_summary_carries_the_peoples_and_the_rules_to_edit(client: TestClient) -> None:
+    make(client)
+    body = client.get("/api/planets/gaia").json()
+    assert len(body["config"]["peoples"]) == 4
+    assert {"id", "name", "color", "belligerence", "favor", "home_region"} <= set(
+        body["config"]["peoples"][0]
+    )
+    assert body["sim"]["war_chance"] == 0.1
+    assert body["sim"]["sea_range"] > 0  # (scaled to this planet's size)
+    assert settings_of(client)["sim"] == body["sim"]
+
+
+def test_an_unchanged_put_runs_the_same_history_again(client: TestClient) -> None:
+    make(client)
+    before = client.get("/api/planets/gaia/events").json()["events"]
+    again = client.put("/api/planets/gaia", json=settings_of(client))
+    assert again.status_code == 200, again.text
+    assert client.get("/api/planets/gaia/events").json()["events"] == before
+
+
+def test_adding_a_people_and_changing_a_rule_changes_the_history(client: TestClient) -> None:
+    make(client)
+    settings = settings_of(client)
+    added = client.post(
+        "/api/planets/new-peoples",
+        json={
+            "count": 2,
+            "seed": 9,
+            "existing_ids": [p["id"] for p in settings["peoples"]],
+            "existing_names": [p["name"] for p in settings["peoples"]],
+        },
+    ).json()["peoples"]
+    assert len(added) == 2
+    taken = {p["id"] for p in settings["peoples"]} | {
+        p["name"].lower() for p in settings["peoples"]
+    }
+    assert not taken & ({p["id"] for p in added} | {p["name"].lower() for p in added})
+    settings["peoples"] += added
+    settings["sim"]["war_chance"] = 0.5
+    response = client.put("/api/planets/gaia", json=settings)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["config"]["peoples"]) == 6
+    assert body["sim"]["war_chance"] == 0.5
+    assert client.get("/api/planets/gaia").json()["config"]["peoples"] == body["config"]["peoples"]
+    state = client.get("/api/planets/gaia/state?time=0").json()
+    assert {p["id"] for p in added} <= set(state["peoples"])  # (the new peoples were founded)
+
+
+def test_a_people_can_be_edited_and_given_a_homeland(client: TestClient) -> None:
+    make(client)
+    settings = settings_of(client)
+    globe = client.get("/api/planets/gaia/globe").json()
+    land = next(r["id"] for r in globe["regions"])
+    settings["peoples"][0].update(name="Reworked", belligerence=0.95, favor=0.5, home_region=land)
+    body = client.put("/api/planets/gaia", json=settings).json()
+    first = body["config"]["peoples"][0]
+    assert (first["name"], first["belligerence"], first["favor"], first["home_region"]) == (
+        "Reworked",
+        0.95,
+        0.5,
+        land,
+    )
+    founding = next(
+        e
+        for e in client.get("/api/planets/gaia/events").json()["events"]
+        if e["kind"] == "founding" and e["actors"] == [first["id"]]
+    )
+    assert founding["region"] == land  # the homeland was honoured
+
+
+def _no_peoples(s: dict[str, Any]) -> None:
+    s["peoples"] = []
+
+
+def _trait_out_of_range(s: dict[str, Any]) -> None:
+    s["peoples"][0]["belligerence"] = 7
+
+
+def _colour_not_hex(s: dict[str, Any]) -> None:
+    s["peoples"][0]["color"] = "red"
+
+
+def _same_id(s: dict[str, Any]) -> None:
+    s["peoples"][1]["id"] = s["peoples"][0]["id"]
+
+
+def _same_name(s: dict[str, Any]) -> None:
+    s["peoples"][1]["name"] = s["peoples"][0]["name"]
+
+
+def _homeland_off_the_planet(s: dict[str, Any]) -> None:
+    s["peoples"][0]["home_region"] = 10**6
+
+
+def _shared_homeland(s: dict[str, Any]) -> None:
+    s["peoples"][0]["home_region"] = 0
+    s["peoples"][1]["home_region"] = 0
+
+
+def _rule_out_of_range(s: dict[str, Any]) -> None:
+    s["sim"]["war_chance"] = 2
+
+
+def _unknown_rule(s: dict[str, Any]) -> None:
+    s["sim"]["nonsense"] = 1
+
+
+def _span_too_long(s: dict[str, Any]) -> None:
+    s["end_year"] = 99999
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        _no_peoples,
+        _trait_out_of_range,
+        _colour_not_hex,
+        _same_id,
+        _same_name,
+        _homeland_off_the_planet,
+        _shared_homeland,
+        _rule_out_of_range,
+        _unknown_rule,
+        _span_too_long,
+    ],
+)
+def test_bad_new_settings_are_refused_and_the_planet_is_left_alone(
+    client: TestClient, damage: Callable[[dict[str, Any]], None]
+) -> None:
+    make(client)
+    before = client.get("/api/planets/gaia/events").json()
+    settings = settings_of(client)
+    damage(settings)
+    response = client.put("/api/planets/gaia", json=settings)
+    assert response.status_code in (400, 422), response.text
+    assert "Traceback" not in response.text
+    assert client.get("/api/planets/gaia/events").json() == before
+
+
+def test_updating_an_unknown_planet_and_asking_for_new_peoples_are_handled(
+    client: TestClient,
+) -> None:
+    make(client)
+    assert client.put("/api/planets/nope", json=settings_of(client)).status_code == 404
+    assert client.put("/api/planets/gaia", json={"name": "x"}).status_code == 422
+    assert client.post("/api/planets/new-peoples", json={"count": 99}).status_code == 422
+    one = client.post("/api/planets/new-peoples", json={}).json()["peoples"]
+    assert len(one) == 1
+
+
+def test_a_refused_update_names_the_settings_that_are_wrong_but_not_what_was_sent(
+    client: TestClient,
+) -> None:
+    make(client)
+    settings = settings_of(client)
+    settings["peoples"][0]["belligerence"] = 7.123456
+    settings["sim"]["war_chance"] = 9.87654
+    response = client.put("/api/planets/gaia", json=settings)
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "peoples.0.belligerence" in detail
+    assert "sim.war_chance" in detail
+    assert "7.123456" not in detail
+    assert "9.87654" not in detail
+
+
+def test_a_starting_people_cannot_claim_to_be_born_of_a_split(client: TestClient) -> None:
+    make(client)
+    settings = settings_of(client)
+    settings["peoples"][0]["origin"] = "split"
+    assert client.put("/api/planets/gaia", json=settings).status_code == 400
+
+
+def test_new_peoples_need_matching_id_and_name_lists(client: TestClient) -> None:
+    response = client.post(
+        "/api/planets/new-peoples", json={"existing_ids": ["a", "b"], "existing_names": ["A"]}
+    )
+    assert response.status_code == 400
+
+
+def test_a_planet_file_from_before_peoples_were_stored_is_refused(tmp_path: Path) -> None:
+    save_planet(simulate_planet(config()), tmp_path / "p")
+    path = tmp_path / "p" / PLANET_FILE
+    document = json.loads(path.read_text())
+    document["schema_version"] = 1
+    document["config"]["peoples"] = 4  # (the old shape: a count)
+    path.write_text(json.dumps(document))
+    with pytest.raises(ProjectError, match="unsupported"):
+        load_planet(tmp_path / "p")
+
+
+def test_a_new_detail_rescales_the_seas_unless_the_rules_were_set(client: TestClient) -> None:
+    make(client)
+    settings = settings_of(client)
+    small = client.get("/api/planets/gaia").json()["sim"]["sea_range"]
+    settings.update(frequency=20, sim=None)  # (what the dialog sends when the rules were untouched)
+    bigger = client.put("/api/planets/gaia", json=settings).json()
+    assert bigger["sim"]["sea_range"] > small
+    assert bigger["config"]["sim"] is None

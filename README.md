@@ -28,7 +28,7 @@ Planets: open <http://127.0.0.1:8000/planet.html> (or the 'Planets' switch in th
 "New planet" (template, seed, size, peoples, years; while you choose, a preview globe and projection of the terrain show what it will look like, and "Random" tries another seed); it is simulated on a sphere and shown as a flat projection and a
 draggable globe side by side, with a timeline scrubber and playback, click-to-select in either view, places, vassal ties
 and peoples/region/event panels. A planet is stored as a folder under `<root>/.planets/<slug>` holding only its settings
-and events; there is no editing of planets yet.
+and events. 'Setup…' opens the planet's settings (tabs World, Rules and Peoples: trait sliders, favour, colour, a homeland taken from the selected region, add a random people or remove one); 'Apply and run again' replaces the planet's history with a fresh run. There are no hand orders, pinned events or export for planets yet.
 
 Projects are plain folders under the root (`project.json` plus the map image), so you can back them up,
 copy them or put them in git. The default `worlds/` folder is ignored by this repository's git.
@@ -157,7 +157,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
    `GET .../eras` (named ages), `POST .../rename` (`kind`, `id`, `name`), `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
    relationships and a people's page (key events, rulers, wars with their names, causes and commanders, culture, faith, places).
    `POST .../compare` (`variant`) returns the current history and a re-rolled one side by side without saving; `POST .../variant-state` (`from_time`, `variant`, optional `time`) returns the world at that time in a re-rolled future, in the shape of `GET .../state` plus `variant`, `from_time`, `end_year`, `stats` and `warnings`, also without saving; `GET .../export.md` and `GET .../print.html` export the chronicle.
-   Planets: `GET /api/planets`, `POST /api/planets/preview` (JSON: `template`, `seed`, `frequency`, `target_cells_per_region`; terrain and regions of what that planet would look like, nothing saved), `POST /api/planets` (JSON: `slug`, `name`, optional `template`, `seed`, `frequency`, `target_cells_per_region`, `peoples`, `start_year`, `end_year`; simulates and saves), `GET /api/planets/{slug}`, `DELETE /api/planets/{slug}?confirm={slug}`, `GET .../globe` (region raster and regions), `GET .../state?time=` and `GET .../events`.
+   Planets: `GET /api/planets`, `POST /api/planets/preview` (JSON: `template`, `seed`, `frequency`, `target_cells_per_region`; terrain and regions of what that planet would look like, nothing saved), `POST /api/planets` (JSON: `slug`, `name`, optional `template`, `seed`, `frequency`, `target_cells_per_region`, `peoples`, `start_year`, `end_year`; simulates and saves), `POST /api/planets/new-peoples` (JSON: `count`, `seed`, `existing_ids`, `existing_names`; randomly rolled peoples, nothing saved), `GET /api/planets/{slug}`, `PUT /api/planets/{slug}` (the whole settings including `peoples` and optional `sim`; runs the history again and replaces it), `DELETE /api/planets/{slug}?confirm={slug}`, `GET .../globe` (region raster and regions), `GET .../state?time=` and `GET .../events`.
    Edits are `record` (rewrite only) or `resimulate` (regenerate what follows; pinned events are
    kept, and any that can no longer happen come back as visible warnings).
 

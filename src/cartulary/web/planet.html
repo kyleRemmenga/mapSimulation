@@ -17,6 +17,7 @@
     <label class="visually-hidden" for="planet-select">Planet</label>
     <select id="planet-select"></select>
     <button id="new-planet" type="button">New planet…</button>
+    <button id="setup-planet" type="button" hidden title="Peoples, rules and the world's settings">Setup…</button>
     <button id="delete-planet" type="button" class="danger" hidden>Delete…</button>
     <span class="spacer"></span>
     <span id="status" class="muted" role="status"></span>
@@ -114,6 +115,16 @@
         <button type="submit" class="primary">Make the planet</button>
       </menu>
     </form>
+  </dialog>
+  <dialog id="setup-dialog" aria-labelledby="setup-title">
+    <h2 id="setup-title">Set up this planet</h2>
+    <div class="setup-body"></div>
+    <p class="setup-error form-error" role="alert"></p>
+    <p class="muted">Applying runs the whole history again from the first year; the old history is replaced.</p>
+    <menu>
+      <button type="button" class="cancel-setup">Cancel</button>
+      <button type="button" class="apply-setup primary">Apply and run again</button>
+    </menu>
   </dialog>
   <div id="toasts" aria-live="polite"></div>
   <script type="module" src="planet.js"></script>

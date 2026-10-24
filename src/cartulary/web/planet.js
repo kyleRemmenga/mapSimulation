@@ -2,6 +2,8 @@
 // globe you can turn, both following the same timeline. No build step, no dependencies. All text
 // from the server is inserted with textContent only.
 import { TERRAIN_COLORS, decodeRle, drawPlaceMark, formatYear, hexToRgb, placeLabel, placeMark } from "./lib.js";
+import { h } from "./planet_dom.js";
+import { openSetup } from "./planet_setup.js";
 import {
   dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel,
 } from "./planet_lib.js";
@@ -33,20 +35,6 @@ const S = {
 };
 
 // ---- small helpers --------------------------------------------------------------------------
-
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key === "className") el.className = value;
-    else if (key.startsWith("on")) el.addEventListener(key.slice(2).toLowerCase(), value);
-    else if (value !== false && value !== null && value !== undefined) el.setAttribute(key, value === true ? "" : value);
-  }
-  for (const child of children.flat()) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 function toast(message, kind = "info") {
   const el = h("div", { className: `toast ${kind === "error" ? "error" : ""}`, role: kind === "error" ? "alert" : "status" }, message);
@@ -88,6 +76,7 @@ async function refreshList(select = null) {
   $("#empty").hidden = planets.length > 0;
   $("#planet-workspace").hidden = planets.length === 0;
   $("#delete-planet").hidden = planets.length === 0;
+  $("#setup-planet").hidden = planets.length === 0;
   if (!planets.length) {
     S.slug = null;
     return;
@@ -608,6 +597,22 @@ function setupControls() {
     await guard(() => api(`/planets/${slug}?confirm=${encodeURIComponent(slug)}`, { method: "DELETE" }));
     S.slug = null;
     await guard(() => refreshList());
+  });
+  $("#setup-planet").addEventListener("click", () => {
+    if (!S.summary) return;
+    openSetup({
+      dialog: $("#setup-dialog"), summary: S.summary, selected: S.selected, api,
+      apply: async (body) => {
+        stopPlaying();
+        await api(`/planets/${S.slug}`, { method: "PUT", json: body });
+      },
+      done: () => guard(async () => {
+        const slug = S.slug;
+        S.slug = null; // (so the list reloads the planet and its new name)
+        await refreshList(slug);
+        toast("The history was run again.");
+      }),
+    });
   });
   $("#play").addEventListener("click", () => { if (S.playing) stopPlaying(); else playFrom(); });
   $("#time").addEventListener("input", scrub);

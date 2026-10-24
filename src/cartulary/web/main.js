@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, SIM_LABELS, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -1825,30 +1825,6 @@ async function resetRegionName(region) {
 }
 
 // ---- settings and terrain ----------------------------------------------------------------------------------------------------
-
-const SIM_LABELS = {
-  people_per_cell: "People per plains cell", growth_rate: "Growth rate / year", action_interval: "Years between decisions",
-  founding_fraction: "Starting population share", expansion_threshold: "Crowding before expanding",
-  war_chance: "War chance", war_duration: "War length (years)", truce_years: "Truce (years)",
-  stalemate_chance: "Stalemate chance", defender_bonus: "Defender bonus", min_viable_population: "Smallest viable people",
-  sea_range: "Sea range (cells; 0 = none)", sea_settlement_chance: "Sea settlement chance",
-  alliance_chance: "Alliance chance", alliance_duration: "Alliance length (years)", betrayal_chance: "Betrayal chance",
-  intervention_chance: "Allies joining wars", trade_chance: "Trade chance", trade_duration: "Trade route length (years)",
-  trade_bonus: "Trade bonus", disaster_rate: "Disasters per century", cataclysm_chance: "Cataclysm chance",
-  ruin_years: "Ruin recovery (years)", split_chance: "Chance an overextended people splits",
-  cohesion_share: "Share of the map a middling people holds", collapse_share: "Share of the map where a realm may shatter",
-  civil_war_share: "Share of its land that rebels take", max_peoples: "Most peoples alive (no splits above)", culture_affinity: "Kinship between cultures (0 = none)", faith_effect: "Effect of shared or rival faiths (0 = none)",
-  land_value: "Worth of coasts, ore and good soil (0 = none)",
-  isolation_effect: "Chance a cut-off province secedes (0 = none)",
-  place_effect: "Extra people a capital, port or city supports (0 = none)",
-  sea_gap_effect: "Difficulty of crossing wide water (0 = none)",
-  sea_bridge: "Extra reach to join far-off islands (cells; 0 = none)",
-  barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
-  front_strain: "Strength lost to each extra war a people fights at once (0 = one war at a time)",
-  vassal_chance: "Chance a decisive victor binds the loser as a vassal instead of taking land (0 = never)",
-  tribute_share: "Share of a vassal's capacity paid to its suzerain", revolt_chance: "Vassal revolt chance",
-  vassal_years: "Vassalage length (years)",
-};
 
 function renderSettings() {
   const panel = $("#panel-settings");

@@ -20,7 +20,7 @@ from typing import Annotated, Any
 import numpy as np
 from fastapi import APIRouter, Query
 from fastapi import Path as PathParam
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from cartulary.api.store import (
     SLUG_PATTERN,
@@ -31,13 +31,14 @@ from cartulary.api.store import (
 )
 from cartulary.mapgen import Template
 from cartulary.mapgrid import Terrain
-from cartulary.model import Event, People
+from cartulary.model import Event, People, SimParams
 from cartulary.planet.service import (
     PLANET_FILE,
     RASTER_HEIGHT,
     RASTER_WIDTH,
     Planet,
     PlanetConfig,
+    generated_peoples,
     load_planet,
     preview_world,
     raster_of,
@@ -75,6 +76,43 @@ class PreviewBody(BaseModel):
 
 
 PREVIEW_WIDTH, PREVIEW_HEIGHT = 360, 180
+
+
+class PlanetUpdate(BaseModel):
+    """A planet's whole settings, as the setup dialog sends them (checked again on arrival)."""
+
+    name: Annotated[str, Field(min_length=1, max_length=60)]
+    template: Template
+    seed: Annotated[int, Field(ge=0, lt=2**31)]
+    frequency: Annotated[int, Field(ge=4, le=48)]
+    target_cells_per_region: Annotated[int, Field(ge=4, le=400)]
+    start_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)]
+    end_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)]
+    peoples: Annotated[list[dict[str, Any]], Field(min_length=1, max_length=24)]
+    sim: dict[str, Any] | None = None
+
+
+class NewPeoplesBody(BaseModel):
+    count: Annotated[int, Field(ge=1, le=8)] = 1
+    seed: Annotated[int, Field(ge=0, lt=2**31)] = 0
+    existing_ids: Annotated[list[str], Field(max_length=24)] = []
+    existing_names: Annotated[list[str], Field(max_length=24)] = []
+
+
+def _parse_config(data: dict[str, Any]) -> PlanetConfig:
+    """Strict domain validation of settings that arrived as JSON.
+
+    The error names the settings that are wrong (by path, never by the values sent).
+    """
+    try:
+        return TypeAdapter(PlanetConfig).validate_json(json.dumps(data))
+    except ValidationError as exc:
+        where = sorted({".".join(str(p) for p in e["loc"]) or "settings" for e in exc.errors()})
+        msg = f"those planet settings are not valid: {', '.join(where[:4])}"
+        raise ProjectError(msg) from exc
+    except (ValueError, TypeError) as exc:
+        msg = "those planet settings are not valid"
+        raise ProjectError(msg) from exc
 
 
 class PlanetStore:
@@ -117,7 +155,7 @@ class PlanetStore:
                 "name": str(c["name"]),
                 "template": str(c["template"]),
                 "frequency": int(c["frequency"]),
-                "peoples": int(c["peoples"]),
+                "peoples": len(c["peoples"]) if isinstance(c["peoples"], list) else 0,
                 "end_year": float(c["end_year"]),
                 "broken": False,
             }
@@ -182,6 +220,15 @@ class PlanetStore:
             self.root.mkdir(parents=True, exist_ok=True)
             save_planet(planet, self.path(slug))
 
+    def replace(self, slug: str, planet: Planet) -> None:
+        """Overwrite a saved planet (its settings changed and the history was run again).
+
+        The caller holds this planet's lock (``lock``); the file is replaced atomically.
+        """
+        save_planet(planet, self.path(slug))
+        with self._guard:
+            self._cache.pop(slug, None)
+
     def delete(self, slug: str) -> None:
         if not self.exists(slug):
             raise NotFoundError(f"planet {slug!r}")
@@ -209,6 +256,7 @@ def summary(slug: str, planet: Planet) -> dict[str, Any]:
     return {
         "slug": slug,
         "config": config,
+        "sim": TypeAdapter(SimParams).dump_python(planet.config.params(), mode="json"),
         "peoples": [_people_json(p) for p in planet.all_peoples()],
         "cells": planet.sphere.count,
         "land_cells": int((planet.cells != Terrain.WATER).sum()),
@@ -338,7 +386,7 @@ def planet_router(root: Path) -> APIRouter:
                 seed=body.seed,
                 frequency=body.frequency,
                 target_cells_per_region=body.target_cells_per_region,
-                peoples=body.peoples,
+                peoples=generated_peoples(body.peoples, body.seed),
                 start_year=body.start_year,
                 end_year=body.end_year,
             )
@@ -349,6 +397,36 @@ def planet_router(root: Path) -> APIRouter:
             planet = simulate_planet(config)
             store.create(body.slug, planet)
         return summary(body.slug, planet)
+
+    @router.put("/{slug}")
+    def update_planet(slug: Slug, body: PlanetUpdate) -> dict[str, Any]:
+        """Change a planet's settings, peoples or rules and run its history again.
+
+        Everything in a planet's history follows from these, so the old history is replaced.
+        """
+        if not store.exists(slug):
+            raise NotFoundError(f"planet {slug!r}")
+        config = _parse_config(body.model_dump(mode="json"))
+        with store.lock(slug), store.heavy():
+            if not store.exists(slug):  # (deleted while this request waited)
+                raise NotFoundError(f"planet {slug!r}")
+            planet = simulate_planet(config)
+            store.replace(slug, planet)
+        return summary(slug, planet)
+
+    @router.post("/new-peoples")
+    def new_peoples(body: NewPeoplesBody) -> dict[str, Any]:
+        """Randomly rolled peoples to add to a planet (nothing is saved; the client adds them to
+        its settings). They avoid the ids and names already in use."""
+        if len(body.existing_ids) != len(body.existing_names):
+            msg = "existing_ids and existing_names must list the same peoples"
+            raise ProjectError(msg)
+        existing = tuple(
+            People(id=i, name=n)
+            for i, n in zip(body.existing_ids, body.existing_names, strict=True)
+        )
+        made = generated_peoples(body.count, body.seed, existing)
+        return {"peoples": [TypeAdapter(People).dump_python(p, mode="json") for p in made]}
 
     @router.post("/preview")
     def preview_planet(body: PreviewBody) -> dict[str, Any]:
