@@ -4,13 +4,34 @@ Each takes the replayed ``WorldState`` (or the events) and returns plain JSON fo
 both kinds of world are read through the same code.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from cartulary.lore import CAUSE_PHRASES, places_founded
+from pydantic import TypeAdapter
+
+from cartulary.history import HistoryWorld, key_events, render_events, render_text
+from cartulary.lore import (
+    CAUSE_PHRASES,
+    culture_history,
+    epithet_of,
+    faith_history,
+    myths_of,
+    places_founded,
+    rulers_of,
+    wars_of,
+)
 from cartulary.model import Event
-from cartulary.relations import Relation
+from cartulary.relations import Relation, relations
 from cartulary.sim.state import Place, WorldState
+
+_EVENT = TypeAdapter(Event)
+
+
+def event_view(event: Event, text: str) -> dict[str, Any]:
+    """An event as the browser gets it: its fields plus the text with names filled in."""
+    view: dict[str, Any] = _EVENT.dump_python(event, mode="json")
+    view["rendered"] = text
+    return view
 
 
 def relation_view(r: Relation) -> dict[str, Any]:
@@ -116,4 +137,39 @@ def culture_faith_refs(state: WorldState, pid: str) -> dict[str, dict[str, str] 
     return {
         "culture": group_ref(pid, state.culture_of, culture_names),
         "faith": group_ref(pid, state.faith_of, faith_names),
+    }
+
+
+def details_payload(
+    world: HistoryWorld,
+    chosen: Sequence[Event],
+    state: WorldState,
+    people_id: str,
+    at: float,
+) -> dict[str, Any]:
+    """A people's highlights and story as they stood at ``at`` (``chosen`` are the events up to it,
+    ``state`` the world then): key events, wars, rulers, culture, faith, places and relations."""
+    events = tuple(chosen)
+    deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
+    highlights = key_events(events, people_id)
+    texts = render_events(world, highlights)
+    people_names = {p.id: p.name for p in world.all_peoples()}
+    gone = deaths.get(people_id)
+    return {
+        "people": people_id,
+        "time": at,
+        "key_events": [event_view(e, t) for e, t in zip(highlights, texts, strict=True)],
+        "wars": wars_of(events, people_id, deaths),
+        "rulers": rulers_of(events, people_id, gone),
+        "culture": culture_view(state, people_id),
+        "culture_history": culture_history(events, people_id, gone),
+        "epithet": epithet_of(events, people_id, gone),
+        "myths": [
+            {**m, "text": render_text(str(m["text"]), peoples=people_names, regions=())}
+            for m in myths_of(events, people_id, gone)
+        ],
+        "places": places_view(state, people_id, events),
+        "faith": faith_view(state, people_id),
+        "faith_history": faith_history(events, people_id, gone),
+        "relations": [relation_view(r) for r in relations(events, state, people_id)],
     }

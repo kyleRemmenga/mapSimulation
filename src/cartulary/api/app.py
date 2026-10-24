@@ -43,10 +43,9 @@ from cartulary.api.store import (
 )
 from cartulary.api.views import (
     culture_faith_refs,
-    culture_view,
-    faith_view,
+    details_payload,
+    event_view,
     place_view,
-    places_view,
     relation_view,
 )
 from cartulary.compare import timeline_stats
@@ -67,20 +66,10 @@ from cartulary.history import (
     era_views,
     event_regions,
     export_markdown,
-    key_events,
     markdown_to_html,
     people_log,
     render_events,
-    render_text,
     touches_region,
-)
-from cartulary.lore import (
-    culture_history,
-    epithet_of,
-    faith_history,
-    myths_of,
-    rulers_of,
-    wars_of,
 )
 from cartulary.mapgen import (
     DEFAULT_DIMENSION,
@@ -295,12 +284,6 @@ def summary(slug: str, project: Project) -> dict[str, Any]:
         "layout_status": project.layout_status(),
         "warnings": [warning_view(w) for w in warnings_in(project)],
     }
-
-
-def event_view(event: Event, text: str) -> dict[str, Any]:
-    view = dump(event, Event)
-    view["rendered"] = text
-    return view
 
 
 def media_type(data: bytes) -> str:
@@ -982,28 +965,7 @@ def create_app(
         if people_id not in {p.id for p in project.all_peoples()}:
             raise NotFoundError("people")
         at, chosen, state = replayed_until(project, time)
-        deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
-        highlights = key_events(chosen, people_id)
-        texts = render_events(project, highlights)
-        people_names = {p.id: p.name for p in project.all_peoples()}
-        return {
-            "people": people_id,
-            "time": at,
-            "key_events": [event_view(e, t) for e, t in zip(highlights, texts, strict=True)],
-            "wars": wars_of(chosen, people_id, deaths),
-            "rulers": rulers_of(chosen, people_id, deaths.get(people_id)),
-            "culture": culture_view(state, people_id),
-            "culture_history": culture_history(chosen, people_id, deaths.get(people_id)),
-            "epithet": epithet_of(chosen, people_id, deaths.get(people_id)),
-            "myths": [
-                {**m, "text": render_text(str(m["text"]), peoples=people_names, regions=())}
-                for m in myths_of(chosen, people_id, deaths.get(people_id))
-            ],
-            "places": places_view(state, people_id, chosen),
-            "faith": faith_view(state, people_id),
-            "faith_history": faith_history(chosen, people_id, deaths.get(people_id)),
-            "relations": [relation_view(r) for r in relations(chosen, state, people_id)],
-        }
+        return details_payload(project, chosen, state, people_id, at)
 
     @router.get("/projects/{slug}/eras")
     def list_eras(slug: Slug) -> dict[str, Any]:

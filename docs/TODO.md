@@ -19,7 +19,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 - [ ] Planets: region names (generated and DM-editable, kept by position across layout changes) and named place labels on both views.
 
-- [ ] Planets: the per-people Details page (key events, rulers, wars, culture, faith, places, epithets and tales) and the region story (a region's full event list with the `touched` highlight), the two reading views the planet page still lacks. The pieces (`lore.*`, `history.key_events`) are pure; the page code (`section`, `rulerRow`, `placeRows`, `warCard` in `main.js`) needs moving to a shared module.
 
 - [ ] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Keep both themes working in light and dark and at phone width, and keep text legible and controls accessible; the two pages share `style.css`, so each style needs its own layer rather than a fork.
 
@@ -40,10 +39,12 @@ Add one with `/todo <idea>` or by editing this file.
 ## Tooling
 
 ## Inbox
+- [ ] Share the page code the planet page copied from `main.js` (`h`, `section`, `setChildren`, and the people-details builder in `planet_details.js`) so the flat and planet pages use one set; `main.js` has slightly different `h` semantics, so move it carefully.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Planets: a people's story (relationships, places, culture, faith, tales, rulers, wars, key events, from `GET /planets/{slug}/peoples/{id}/details`, opened from any people's name) and a region's story (every event that concerns it, from `GET /planets/{slug}/regions/{n}/story`). The details payload builder moved to `api/views.py` and is shared with the flat route.
 - [x] Planets: most reading views. Colour the map by people, culture or faith (with a key), a Relations panel (wars, treaties, trade, vassals), the ages of the world, Markdown export and a print page of the chronicle (regions named "Region N"), and log filters by kind and people. View builders moved from `create_app` into `api/views.py` and `history.py` is typed against a `HistoryWorld` protocol, so flat maps and planets read through the same code.
 - [x] Planets: the DM's hand and editing the history. `edit.py` and `hand.py` are generic over an `EditableWorld` protocol (a flat `Project` and a `Planet` both provide it), so a planet gets pinned events, the hand's orders, rewording/moving/deleting events and re-rolling the future through `/api/planets/{slug}/hand`, `/events/{id}` and `/reroll`; a settings change re-runs the history but carries the pins over (dropping them, with the reason, when the world itself changed). The planet page has a hand panel, Edit buttons and pinned/yours badges in the log, and a pinned-only filter.
 - [x] Renamed the project to Cartulary: the Python package is now `cartulary` (`python -m cartulary.api`), with the display name, UI title, docs and CI updated. Saved projects hold no package name, so they are unaffected. The GitHub repository and the local folder are still called `mapSimulation` (renaming those is the owner's step).

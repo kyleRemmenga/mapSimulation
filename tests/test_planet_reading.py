@@ -8,6 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cartulary.api.app import create_app
+from cartulary.history import touches_region
+from cartulary.planet.service import Planet, load_planet
 
 SETTINGS: dict[str, Any] = {
     "slug": "gaia",
@@ -19,6 +21,12 @@ SETTINGS: dict[str, Any] = {
     "peoples": 5,
     "end_year": 600.0,
 }
+
+
+def planet_of(client: TestClient) -> Planet:
+    """The saved planet, read straight from disk (to check the API against the events itself)."""
+    app: Any = client.app
+    return load_planet(Path(str(app.state.store.root)) / ".planets" / "gaia")
 
 
 @pytest.fixture
@@ -119,3 +127,87 @@ def test_a_relation_between_two_peoples_names_them_by_id_for_the_page(client: Te
         assert rel["a"] in state["peoples"]
         assert rel["b"] in state["peoples"]
         assert rel["a"] < rel["b"]
+
+
+# ---- a people's story and a region's story -----------------------------------------------------
+
+
+def test_a_peoples_details_hold_their_story_at_the_year_asked(client: TestClient) -> None:
+    state = client.get("/api/planets/gaia/state").json()
+    pid = max(state["peoples"], key=lambda p: state["peoples"][p]["regions"])
+    body = client.get(f"/api/planets/gaia/peoples/{pid}/details").json()
+    assert body["people"] == pid
+    assert body["time"] == 600.0
+    assert {
+        "key_events", "wars", "rulers", "culture", "culture_history", "epithet", "myths", "places",
+        "faith", "faith_history", "relations",
+    } <= set(body)  # fmt: skip
+    assert body["key_events"]
+    assert all("rendered" in e for e in body["key_events"])
+    assert "{people:" not in " ".join(e["rendered"] for e in body["key_events"])
+    assert body["rulers"]  # (a people has a line of rulers)
+    assert {"held", "ruins", "founded"} <= set(body["places"])
+    early = client.get(f"/api/planets/gaia/peoples/{pid}/details?time=1").json()
+    assert early["time"] == 1.0
+    assert len(early["key_events"]) <= len(body["key_events"])
+    for rel in body["relations"]:
+        assert pid in (rel["a"], rel["b"])
+
+
+def test_details_for_an_unknown_people_or_planet_are_404(client: TestClient) -> None:
+    assert client.get("/api/planets/gaia/peoples/nobody/details").status_code == 404
+    pid = next(iter(client.get("/api/planets/gaia/state").json()["peoples"]))
+    assert client.get(f"/api/planets/nope/peoples/{pid}/details").status_code == 404
+
+
+def test_a_regions_story_lists_what_concerned_it_up_to_the_year(client: TestClient) -> None:
+    globe = client.get("/api/planets/gaia/globe").json()
+    first = globe["regions"][0]["id"]
+    story = client.get(f"/api/planets/gaia/regions/{first}/story").json()
+    assert story["region"] == first
+    assert story["total"] == len(story["events"])
+    expected = [
+        e.id
+        for e in planet_of(client).ordered_events()
+        if e.time <= 600.0 and touches_region(e, first)
+    ]
+    assert [e["id"] for e in story["events"]] == expected  # (exactly what concerned the region)
+    assert all(e["rendered"] for e in story["events"])
+    times = [e["time"] for e in story["events"]]
+    assert times == sorted(times)
+    assert "{region:" not in " ".join(e["rendered"] for e in story["events"])
+    mid = client.get(f"/api/planets/gaia/regions/{first}/story?time=100").json()
+    assert mid["time"] == 100.0
+    assert mid["total"] <= story["total"]
+    assert all(e["time"] <= 100.0 for e in mid["events"])
+
+
+def test_a_regions_story_keeps_the_latest_events_when_it_is_long(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("cartulary.api.planets.MAX_STORY", 3)
+    regions = client.get("/api/planets/gaia/globe").json()["regions"]
+    busiest = max(
+        (r["id"] for r in regions),
+        key=lambda r: client.get(f"/api/planets/gaia/regions/{r}/story").json()["total"],
+    )
+    story = client.get(f"/api/planets/gaia/regions/{busiest}/story").json()
+    assert story["total"] > 3
+    assert len(story["events"]) == 3
+    everything = [e.id for e in planet_of(client).ordered_events() if touches_region(e, busiest)]
+    assert [e["id"] for e in story["events"]] == everything[-3:]
+
+
+def test_a_known_region_renders_as_its_name_in_a_story(client: TestClient) -> None:
+    regions = client.get("/api/planets/gaia/globe").json()["regions"]
+    for region in regions:
+        story = client.get(f"/api/planets/gaia/regions/{region['id']}/story").json()
+        if any(f"Region {region['id']}" in e["rendered"] for e in story["events"]):
+            return
+    pytest.fail("no story names its own region")
+
+
+def test_a_regions_story_refuses_a_region_the_planet_lacks(client: TestClient) -> None:
+    assert client.get("/api/planets/gaia/regions/999999/story").status_code == 404
+    assert client.get("/api/planets/gaia/regions/-1/story").status_code == 422
+    assert client.get("/api/planets/nope/regions/0/story").status_code == 404

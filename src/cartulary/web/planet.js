@@ -5,6 +5,7 @@ import {
   EVENT_CATEGORIES, TERRAIN_COLORS, decodeRle, describeRelation, drawPlaceMark, formatYear, hexToRgb, placeLabel, placeMark,
 } from "./lib.js";
 import { h } from "./planet_dom.js";
+import { renderPeopleDetails } from "./planet_details.js";
 import { eventBadges, openEventEditor, renderHand } from "./planet_edit.js";
 import { openSetup } from "./planet_setup.js";
 import {
@@ -36,6 +37,9 @@ const S = {
   flat: null, // the packed flat projection (also what the globe reads)
   dragging: null,
   colorBy: "people", // what the map's colours stand for: people, culture or faith
+  detailId: null, // the people whose page is open (or null)
+  detail: null,
+  story: null, // {region, events, total}: the selected region's events up to the year shown
   relations: [], // the dealings between peoples at the year shown (loaded while that fold is open)
   ages: [],
   handKept: {}, // what the DM's hand form was left showing (it survives re-renders)
@@ -113,6 +117,12 @@ async function loadPlanet(slug) {
   const sameplanet = S.summary?.slug === slug; // (a reload keeps the filters; another planet resets them)
   S.slug = slug;
   S.handKept = {}; // (a year typed for another planet means nothing here)
+  S.detail = null;
+  S.story = null;
+  if (!sameplanet) {
+    S.detailId = null;
+    $("#details-dialog").close(); // (another planet's page must not stay open over this one)
+  }
   S.world = null; // (the old world's owners must not be read against the new planet's regions)
   S.summary = summary;
   S.width = globe.width;
@@ -132,7 +142,8 @@ async function loadPlanet(slug) {
   $("#print-link").href = `/api/planets/${encodeURIComponent(slug)}/print.html`;
   $("#export-link").hidden = false;
   $("#print-link").hidden = false;
-  S.selected = null;
+  // (a reload of the same planet keeps the selected region; another planet starts with none)
+  S.selected = sameplanet && S.selected !== null && S.selected < globe.regions.length ? S.selected : null;
   const slider = $("#time");
   slider.min = String(summary.start_year);
   slider.max = String(summary.end_year);
@@ -272,7 +283,14 @@ function render() {
   renderHand($("#hand"), editing());
   renderLog();
   renderLegend();
-  if (!S.playing) loadRelations();
+  if (!S.playing) refreshReadings();
+}
+
+/** Reload what is read from the server for the year shown (skipped frame by frame while playing). */
+function refreshReadings() {
+  loadRelations();
+  loadDetails();
+  loadStory();
 }
 
 /** What the editing module needs of the page. */
@@ -306,7 +324,8 @@ function renderPeoples() {
   const ties = new Map((S.world.vassals ?? []).map((v) => [v.vassal, v.suzerain]));
   $("#peoples").replaceChildren(...rows.map((p) =>
     h("div", { className: `people-row ${p.alive ? "" : "dead"}` },
-      h("span", { className: "name" }, h("span", { className: "swatch", style: `background:${colorOf(S.world, p.id, S.colorBy)}` }), p.name,
+      h("span", { className: "name" }, h("span", { className: "swatch", style: `background:${colorOf(S.world, p.id, S.colorBy)}` }),
+        h("button", { type: "button", className: "link", title: "Open this people's story", onclick: () => openPeople(p.id) }, p.name),
         ties.has(p.id) ? ` (vassal of ${peopleName(ties.get(p.id))})` : ""),
       h("span", { className: "stats" }, p.alive ? `${p.regions} regions, ${p.population.toLocaleString()}` : "gone"))));
 }
@@ -324,7 +343,8 @@ function renderRegion() {
   const ownerName = owner ? peopleName(owner) : "Nobody";
   const ruined = S.world.ruined?.[String(S.selected)];
   const places = S.world.places?.[String(S.selected)] ?? [];
-  const touching = S.events.filter((e) => e.region === S.selected && e.time <= S.time).slice(-6).reverse();
+  const story = S.story && S.story.region === S.selected && S.story.time === S.time ? S.story : null;
+  const touching = story ? story.events.slice(-8).reverse() : S.events.filter((e) => e.region === S.selected && e.time <= S.time).slice(-6).reverse();
   const parts = [
     h("p", {}, h("strong", {}, regionName(info.id)), ` · ${info.terrain}${info.coastal ? ", coastal" : ""} · ${info.cells} cells · ${info.lat.toFixed(1)}°, ${info.lon.toFixed(1)}°`),
     h("p", {}, "Held by ", h("strong", {}, ownerName), ruined ? `. In ruins until ${formatYear(ruined)}.` : "."),
@@ -332,7 +352,9 @@ function renderRegion() {
     h("div", {}, h("em", {}, "Borders"), ...info.neighbors.map((n) => h("div", { className: "neighbour-row" },
       h("button", { type: "button", onclick: () => select(n, true) }, regionName(n)),
       h("span", { className: "muted" }, S.world.owners[n] ? peopleName(S.world.owners[n]) : "unclaimed")))),
-    touching.length ? h("div", {}, h("em", {}, "Recent here"), ...touching.map((e) => h("div", { className: "muted" }, `${formatYear(e.time)}: ${textOf(e)}`))) : null,
+    touching.length ? h("div", {}, h("em", {}, "Recent here"), ...touching.map((e) => h("div", { className: "story-row" }, `${formatYear(e.time)}: ${story ? e.rendered : textOf(e)}`))) : null,
+    story && story.total > touching.length ? h("details", {}, h("summary", {}, `Its whole story (${story.total} events)`),
+      ...story.events.map((e) => h("div", { className: "story-row" }, `${formatYear(e.time)}: ${e.rendered}`))) : null,
   ];
   // (a bare null would be shown as the text "null": leave the entries that are not wanted out)
   panel.replaceChildren(...parts.filter((part) => part !== null));
@@ -499,7 +521,7 @@ async function playFrom() {
   }
   if (S.playing === token) {
     stopPlaying();
-    loadRelations(); // (playback skips them frame by frame; show the year it stopped at)
+    refreshReadings(); // (playback skips them frame by frame; show the year it stopped at)
   }
 }
 
@@ -645,6 +667,53 @@ function fillChoices(summary, keepChoices) {
   fill($("#log-kind"), EVENT_CATEGORIES.map((c) => [c.id, c.label]), "all");
 }
 
+// ---- a people's story and a region's story ---------------------------------------------------
+
+function openPeople(id) {
+  stopPlaying(); // (a page shown over a running playback would stay at the year it opened in)
+  S.detailId = id;
+  S.detail = null;
+  $("#details-dialog").showModal();
+  renderDetails();
+  loadDetails();
+}
+
+async function loadDetails() {
+  if (!S.slug || !S.world || S.detailId === null || !$("#details-dialog").open) return;
+  const { generation, time, id } = { generation: S.generation, time: S.time, id: S.detailId };
+  const body = await guard(() => api(`/planets/${S.slug}/peoples/${encodeURIComponent(id)}/details?time=${time}`));
+  if (!body || generation !== S.generation || id !== S.detailId || time !== S.time) return; // (superseded)
+  S.detail = body;
+  renderDetails();
+}
+
+function renderDetails() {
+  const person = S.summary?.peoples.find((p) => p.id === S.detailId);
+  const body = $("#details-body");
+  if (!person) { body.replaceChildren(); return; }
+  const live = S.world?.peoples[person.id];
+  const status = !live ? "not yet founded" : live.alive ? `${live.population.toLocaleString()} people · ${live.regions} regions · at ${formatYear(S.time)}` : `gone · at ${formatYear(S.time)}`;
+  $("#details-title").textContent = person.name;
+  if (!S.detail || S.detail.people !== person.id) {
+    body.replaceChildren(h("p", { className: "muted" }, "Loading…"));
+    return;
+  }
+  renderPeopleDetails(body, S.detail, person, status, {
+    nameOf: peopleName, regionName, textOf, openPeople,
+    showRegion: (n) => { $("#details-dialog").close(); select(n, true); },
+  });
+}
+
+async function loadStory() {
+  if (!S.slug || !S.world || S.selected === null) return;
+  const { generation, time, region } = { generation: S.generation, time: S.time, region: S.selected };
+  if (S.story && S.story.region === region && S.story.time === time) return;
+  const body = await guard(() => api(`/planets/${S.slug}/regions/${region}/story?time=${time}`));
+  if (!body || generation !== S.generation || region !== S.selected || time !== S.time) return;
+  S.story = body;
+  renderRegion();
+}
+
 // ---- relations and ages ---------------------------------------------------------------------
 
 async function loadRelations() {
@@ -664,7 +733,8 @@ function renderRelations() {
   const ordered = [...described.filter(standing), ...described.filter((d) => !standing(d))];
   $("#relations").replaceChildren(...(ordered.length ? ordered.map((d) =>
     h("div", { className: "relation-row" },
-      h("strong", {}, `${peopleName(d.rel.a)} and ${peopleName(d.rel.b)}`), " ",
+      h("strong", {}, h("button", { type: "button", className: "link", onclick: () => openPeople(d.rel.a) }, peopleName(d.rel.a)), " and ",
+        h("button", { type: "button", className: "link", onclick: () => openPeople(d.rel.b) }, peopleName(d.rel.b))), " ",
       h("span", { className: "status" }, d.status),
       d.war ? h("div", {}, `The ${d.war}`) : null,
       d.kin || d.faith ? h("div", { className: "muted" }, [d.kin, d.faith].filter(Boolean).join(" · ")) : null,
@@ -716,7 +786,7 @@ function setupControls() {
     });
   });
   $("#play").addEventListener("click", () => {
-    if (S.playing) { stopPlaying(); loadRelations(); } else playFrom();
+    if (S.playing) { stopPlaying(); refreshReadings(); } else playFrom();
   });
   $("#time").addEventListener("input", scrub);
   $("#spin").addEventListener("click", () => {
@@ -726,6 +796,7 @@ function setupControls() {
     if (S.spinning) { lastFrame = performance.now(); requestAnimationFrame(spinLoop); }
   });
   $("#centre").addEventListener("click", () => { if (S.selected !== null) { face(S.selected); render(); } });
+  $("#close-details").addEventListener("click", () => $("#details-dialog").close());
   $("#log-pinned").addEventListener("change", () => { if (S.world) renderLog(); });
   for (const id of ["log-kind", "log-people"]) $(`#${id}`).addEventListener("change", () => { if (S.world) renderLog(); });
   $("#color-by").addEventListener("change", (event) => {

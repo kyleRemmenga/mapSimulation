@@ -825,6 +825,18 @@ await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
   assert.ok((await page.locator("#log .event-row").count()) < everything, "the kind filter narrows the log");
   await page.selectOption("#log-kind", "");
 
+  // a people's story opens from its name, and a region has its own story
+  await page.locator("#peoples .people-row button.link").first().click();
+  await page.waitForSelector("#details-dialog[open]");
+  await page.waitForFunction(() => document.querySelector("#details-body").innerText.includes("Relationships now"), null, { timeout: 15000 });
+  await assertNoStrayText(page, "#details-body");
+  await page.click('#details-body [data-fold="pd-rulers"] > summary');
+  assert.ok(await page.locator("#details-body", { hasText: "Rulers" }).count());
+  await page.click("#close-details");
+  await page.waitForSelector("#details-dialog", { state: "hidden" });
+  await page.waitForFunction(() => document.querySelector("#region").innerText.includes("Recent here") || document.querySelector("#region").innerText.includes("Held by"), null, { timeout: 15000 });
+  await assertNoStrayText(page, "#region");
+
   // the setup dialog: add a people (made up and random), change a rule, and run the history again
   const rows = () => page.locator("#peoples .people-row").count();
   await page.click("#setup-planet");

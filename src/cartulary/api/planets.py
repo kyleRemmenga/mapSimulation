@@ -32,7 +32,13 @@ from cartulary.api.store import (
     NotFoundError,
     OverloadedError,
 )
-from cartulary.api.views import culture_faith_refs, place_view, relation_view
+from cartulary.api.views import (
+    culture_faith_refs,
+    details_payload,
+    event_view,
+    place_view,
+    relation_view,
+)
 from cartulary.edit import (
     EditResult,
     EditWarning,
@@ -46,7 +52,13 @@ from cartulary.edit import (
     warnings_in,
 )
 from cartulary.hand import order_event
-from cartulary.history import era_views, export_markdown, markdown_to_html
+from cartulary.history import (
+    era_views,
+    export_markdown,
+    markdown_to_html,
+    render_events,
+    touches_region,
+)
 from cartulary.mapgen import Template
 from cartulary.mapgrid import Terrain
 from cartulary.model import Event, People, SimParams
@@ -70,6 +82,7 @@ from cartulary.sim.state import WorldState
 MAX_PLANETS = 30
 MAX_HEAVY = 2
 MAX_LISTED_EVENTS = 20_000
+MAX_STORY = 300  # the most recent events of one region that its story shows
 MAX_CARRIED = 30  # pinned events one settings change will carry over (each re-runs the future)
 CARRY_SECONDS = 25.0  # ...and the time it may spend on them before the rest are dropped
 CACHE_SIZE = 3  # planets kept loaded (each can hold up to MAX_EVENTS events)
@@ -627,6 +640,42 @@ def planet_router(root: Path) -> APIRouter:
         return {
             "time": at,
             "relations": [relation_view(r) for r in relations(chosen, state, people)],
+        }
+
+    @router.get("/{slug}/peoples/{people_id}/details")
+    def get_people_details(
+        slug: Slug,
+        people_id: str,
+        time: Annotated[float | None, Query(allow_inf_nan=False)] = None,
+    ) -> dict[str, Any]:
+        """A people's highlights and story as they stood at ``time`` (default: the end)."""
+        planet = store.load(slug)
+        if people_id not in {p.id for p in planet.all_peoples()}:
+            raise NotFoundError("people")
+        with store.heavy():
+            at, chosen, state = _replayed_until(planet, time)
+            return details_payload(planet, chosen, state, people_id, at)
+
+    @router.get("/{slug}/regions/{region}/story")
+    def get_region_story(
+        slug: Slug,
+        region: Annotated[int, PathParam(ge=0, le=10**9)],
+        time: Annotated[float | None, Query(allow_inf_nan=False)] = None,
+    ) -> dict[str, Any]:
+        """Every event that concerns one region up to ``time`` (oldest first, names filled in)."""
+        planet = store.load(slug)
+        if region >= len(planet.map.regions):
+            raise NotFoundError("region")
+        at = planet.config.end_year if time is None else time
+        at = max(planet.config.start_year, min(planet.config.end_year, at))
+        chosen = [e for e in planet.ordered_events() if e.time <= at and touches_region(e, region)]
+        shown = chosen[-MAX_STORY:]
+        texts = render_events(planet, shown)
+        return {
+            "region": region,
+            "time": at,
+            "total": len(chosen),
+            "events": [event_view(e, t) for e, t in zip(shown, texts, strict=True)],
         }
 
     @router.get("/{slug}/eras")
