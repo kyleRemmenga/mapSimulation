@@ -1,7 +1,7 @@
 // mapSimulation front end: no build step, no dependencies. All user-supplied text is inserted
 // with textContent (never innerHTML).
 import {
-  DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
+  DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, vassalEdges, cellAt, correctionCount, debounce,
   decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 
@@ -384,6 +384,10 @@ function drawMap() {
       cellColor[i] = rgb;
     }
   }
+  // borders between a suzerain's land and its vassal's, drawn over the region borders in gold
+  const ties = $("#show-vassal-ties").checked && S.world
+    ? vassalEdges(S.labels, S.world.owners, S.world.vassals ?? [], width, height) : null;
+  const tie = pack([232, 190, 70]);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
@@ -397,6 +401,8 @@ function drawMap() {
             if (dx === scale - 1 && S.masks.right[i]) value = edge;
             if (dy === scale - 1 && S.masks.below[i]) value = edge;
           }
+          // (ties show with or without the region borders, as long as a cell has pixels to spare)
+          if (ties && scale > 1 && ((dx === scale - 1 && ties.right[i]) || (dy === scale - 1 && ties.below[i]))) value = tie;
           pixels[row + dx] = value;
         }
       }
@@ -824,7 +830,7 @@ function setupMapEvents() {
   });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
-  for (const id of ["show-owners", "show-borders", "show-places", "show-place-names", "dim-filtered", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
+  for (const id of ["show-owners", "show-borders", "show-places", "show-place-names", "show-vassal-ties", "dim-filtered", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
 }
 
 // ---- timeline -------------------------------------------------------------------------------------------------
@@ -1453,6 +1459,8 @@ const HAND_ORDERS = [
   ["break_alliance", "An alliance is broken"],
   ["open_trade", "A trade route opens"],
   ["close_trade", "A trade route closes"],
+  ["vassalize", "A people bows to another as its vassal"],
+  ["release_vassal", "A vassal is released"],
   ["extinction", "A people dies out"],
 ];
 const DISASTERS = ["flood", "earthquake", "volcano", "wildfire", "drought", "blizzard", "plague", "meteor"];
@@ -1476,9 +1484,14 @@ function handForm() {
     h("p", { className: "muted" }, S.selected !== null && S.selected !== undefined
       ? `Epicentre: ${S.regions.regions[S.selected].name} (the region selected on the map).`
       : "Select a region on the map to be its epicentre."));
-  const pairBox = h("div", {}, pick("first", "First people (the aggressor in a war)"), pick("second", "Second people"));
-  const second = pairBox.lastElementChild;
+  const pairBox = h("div", {}, pick("first", "First people"), pick("second", "Second people"));
+  const [firstLabel, second] = [pairBox.firstElementChild, pairBox.lastElementChild];
+  // (who is "first" and "second" depends on the order; the label's text is its first child node)
+  const roles = { war: ["Aggressor", "Defender"], vassalize: ["Suzerain", "Vassal"], release_vassal: ["Suzerain", "Vassal"] };
   const show = () => {
+    const [one, two] = roles[order.value] ?? ["First people", "Second people"];
+    if (firstLabel?.firstChild) firstLabel.firstChild.textContent = one;
+    if (second?.firstChild) second.firstChild.textContent = two;
     const disaster = order.value === "disaster";
     disasterBox.hidden = !disaster;
     pairBox.hidden = disaster;

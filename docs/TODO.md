@@ -17,17 +17,18 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Simulation and tuning
 - [ ] Balance pass on real maps (wars per century, extinction rate) after trying a few of the DM's own.
-- [ ] Vassalage follow-ups: DM-hand orders to bind or release a vassal, vassal borders drawn on the map, and a vassalage count in the timeline comparison.
 
 - [ ] Disasters change the geography: a volcano, flood or meteor reshapes the terrain itself (new mountains, lakes, coast), not just ruins a region for a while. Needs a decision on how it stays event-sourced and derived (terrain changes recorded in the event payload, applied on read) and on its effect on region layout and the history guard.
 
 ## Tooling
+- [ ] Rename the project to Cartulary: the Python package (`mapsimulation`), the repo and folder, the README and docs, the web UI title and header. Needs a decision on whether saved projects and existing imports keep working (a package rename touches every import and the `python -m mapsimulation.api` command).
 
 ## Inbox
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Vassalage follow-ups: the DM's hand can order a vassalage (`vassalize`, suzerain first; refused up front when the pair is allied, at war, already bound or capped) and end one (`release_vassal`); the map draws gold borders between a suzerain's land and its vassal's (`lib.js vassalEdges`, Layers: "Vassal ties"); the timeline comparison counts vassalages (submissions only, `compare.timeline_stats`).
 - [x] Vassalization: on a decisive win (not a rout) the victor may bind the loser as a vassal instead of taking land (`SimParams.vassal_chance`, default 0.35; 0 = off; schema 8 zeroes it for saved projects). A `vassal` event kind (submit/release); a vassal pays `tribute_share` (0.15) of its capacity to its suzerain, answers its calls to war, picks no wars of its own, and may revolt (`revolt_chance`, a war with cause `rebellion`) or be released after about `vassal_years` (120). Balance, 36 worlds x 1000 years, `vassal_chance` 0 -> 0.35: 4 peoples wars/century 1.01 -> 1.01, extinct share 0.157 -> 0.130, 3.6 vassalages and 1.0 revolts per world; 8 peoples 1.84 -> 1.69, 0.295 -> 0.233, 7.1 and 1.8.
 - [x] Review follow-up: `_river_crossings` joined bays and lake slivers. Shipped as a new region layout (3, `LAYOUT_RIVERS`: only a thin line of water of at least 6 cells is a river) rather than a history change, so layouts 1 and 2 and `GOLDEN` are untouched.
 

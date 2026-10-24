@@ -61,7 +61,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
   map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space
   and dragging. On a touch screen, pinch to zoom and drag with two fingers to pan. The zoom is remembered per
   project. Set **Settings → Kilometres per cell** to show a scale bar beside the zoom controls (0 hides it; display
-  only). The **Layers** menu switches peoples, borders, places, place names (from 150% zoom) and the original
+  only). The **Layers** menu switches peoples, borders, places, vassal ties (gold borders between a suzerain's and its vassal's land), place names (from 150% zoom) and the original
   map on and off, and **Colour by** People, Culture or Faith recolours the regions.
 
 **History and the world**
@@ -115,7 +115,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating
   what follows (pinned events are kept; any that can no longer happen come back as visible warnings).
 - **History > The DM's hand** makes something happen at a year you choose: a disaster (kind, severity, centred on the
-  region selected on the map), a war, an alliance or its breaking, a trade route opening or closing, or a people dying out. The facts are
+  region selected on the map), a war, an alliance or its breaking, a trade route opening or closing, a people bowing to another as its vassal or being released, or a people dying out. The facts are
   worked out from the world at that moment (no dice), the event is pinned, and everything after it is re-simulated.
 - **Settings > Alternate timelines** re-rolls the whole history with other dice (a variant number) and sets it
   beside the current one without saving; **Keep the other timeline** makes it the history. (It compares
@@ -147,7 +147,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `pinned`, `start`, `end`; `touched=true` adds per-region counts of the chosen events),
    `GET .../peoples/{id}/log`
 5. Edit: `PATCH .../events/{id}`, `DELETE .../events/{id}`, `POST .../events`, `POST .../reroll`.
-   `POST .../hand` (`order`, `time`, plus `actors` for a war, alliance, trade or extinction order (one people), or `region`, `disaster`, `severity` for a disaster) inserts a pinned order and re-simulates what follows.
+   `POST .../hand` (`order`, `time`, plus `actors` for a war, alliance, trade, vassalage (`vassalize`, `release_vassal`; suzerain first) or extinction order (one people), or `region`, `disaster`, `severity` for a disaster) inserts a pinned order and re-simulates what follows.
    `GET .../eras` (named ages), `POST .../rename` (`kind`, `id`, `name`), `GET .../relations` (optional `people`, `time`) and `GET .../peoples/{id}/details` give the derived
    relationships and a people's page (key events, rulers, wars with their names, causes and commanders, culture, faith, places).
    `POST .../compare` (`variant`) returns the current history and a re-rolled one side by side without saving; `POST .../variant-state` (`from_time`, `variant`, optional `time`) returns the world at that time in a re-rolled future, in the shape of `GET .../state` plus `variant`, `from_time`, `end_year`, `stats` and `warnings`, also without saving; `GET .../export.md` and `GET .../print.html` export the chronicle.
