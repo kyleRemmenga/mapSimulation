@@ -163,6 +163,7 @@ class Project:
                 self.map_bytes,
                 max_dimension=self.config.max_dimension,
                 palette=detection_palette(self.config.palette),
+                keep_rivers=self.config.keep_rivers,
             )
             overrides = {(o.x, o.y): o.terrain for o in self.config.terrain_overrides}
             return grid.with_overrides(overrides)
@@ -431,6 +432,7 @@ def _layout_inputs_differ(a: Project, b: Project) -> bool:
             c.target_cells_per_region,
             c.layout_version,
             c.max_dimension,
+            c.keep_rivers,
             c.terrain_overrides,
             tuple(sorted(c.palette.items())),
         )

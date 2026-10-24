@@ -5,7 +5,7 @@ build an item just because it is listed. Mark one done by changing `[ ]` to `[x]
 Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
-- [ ] Real maps, next steps: rivers and roads drawn on the picture as water/land features.
+- [ ] Real maps: roads drawn on the picture (rivers are done). Roads need a rule to mean something, e.g. easing the border barrier between the regions they join (a new `SimParams` effect, schema migration, re-pinned `GOLDEN`).
 
 - [ ] Planet mode (in progress, separate from the flat map): simulate on a sphere shown as a rotatable globe and a flat projection side by side, live while it plays. Built: sphere tiling, 3-D-noise terrain, regions, sea gaps, the engine on a `PlanetMap` through `RegionGraph`, saved planets with a setup dialog (peoples, rules, world), a preview, and the planet page. Still to do: the planet editing items below, plus rivers and area-weighted capacity (capacity ignores `Sphere.weight`).
 
@@ -41,6 +41,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Real maps: rivers. A thin water line in an uploaded picture (a few pixels wide) is no longer outvoted by the land when the picture is shrunk: `ProjectConfig.keep_rivers` (a layout input, off for saved projects, on by default in the New project form) keeps it as a one-cell, 4-connected line (`mapgrid.thin_water_cells`) that layout 3 reads as a river.
 - [x] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Shipped as `style-medieval.css` (`body.flat-page`) and `style-scifi.css` (`body.planet-page`), token-only layers over `style.css`.
 - [x] Isolation can drift a cut-off province's culture without a full secession: a regional `culture` event (`event.region`, `payload.regions`) inside one realm, lore only (`isolation_effect`, lore stream).
 - [x] Planets: region names (generated per region, DM-renamable from the region panel, anchored to a lat/lon so they follow their place when the region size changes) and name labels on the globe and flat views (a Names toggle; the most important place name is written beneath).

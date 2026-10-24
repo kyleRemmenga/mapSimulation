@@ -8,6 +8,7 @@ The underlying numpy array is indexed ``[y, x]``. One cell is one pixel of the
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass
 from enum import IntEnum
@@ -173,16 +174,89 @@ def _downscale_mode(labels: NDArray[np.uint8], width: int, height: int) -> NDArr
     return counts.argmax(axis=0).astype(np.uint8)
 
 
+MIN_RIVER_LENGTH = 6  # cells; as ``regions.MIN_RIVER_CELLS``: shorter marks are not kept as rivers
+
+
+def _window_sums(values: NDArray[np.int32], size: int) -> NDArray[np.int32]:
+    """Sum of every ``size`` x ``size`` window (top-left origin), via an integral image."""
+    integral = np.zeros((values.shape[0] + 1, values.shape[1] + 1), dtype=np.int32)
+    integral[1:, 1:] = values.cumsum(axis=0, dtype=np.int32).cumsum(axis=1, dtype=np.int32)
+    return (
+        integral[size:, size:]
+        - integral[:-size, size:]
+        - integral[size:, :-size]
+        + integral[:-size, :-size]
+    )
+
+
+def thin_water_cells(labels: NDArray[np.uint8], width: int, height: int) -> NDArray[np.bool_]:
+    """Cells of a ``width`` x ``height`` reduction of ``labels`` that a thin water line crosses.
+
+    A river drawn a few pixels wide is outvoted by the land on either side when the picture is
+    shrunk, so it would vanish. Here a water pixel is *thin* unless it lies in an all-water square
+    wide enough to be a lake or sea (the picture's edge counts as water, as in ``regions``), and a
+    target cell is marked when thin pixels fill at least half a block's side. Marked cells that
+    touch only at a corner get one orthogonal bridge so the line stays 4-connected. The result is
+    at most two cells wide for a line up to a few pixels wide. Groups shorter than
+    ``MIN_RIVER_LENGTH`` are dropped. Anything in the picture's water colour that is thin and long,
+    such as grid lines, will also be kept, which the preview shows.
+    """
+    src_h, src_w = labels.shape
+    block = max(src_w / width, src_h / height)  # source pixels per target cell, on the long side
+    size = max(3, math.ceil(2.0 * block) + 1)
+    water = np.pad(labels == Terrain.WATER, size, constant_values=True).astype(np.int32)
+    wide = (_window_sums(water, size) == size * size).astype(np.int32)
+    covered = _window_sums(wide, size)[1 : src_h + 1, 1 : src_w + 1] > 0
+    thin = ((labels == Terrain.WATER) & ~covered).astype(np.int32)
+    rows = np.add.reduceat(thin, _block_edges(src_h, height), axis=0, dtype=np.int32)
+    counts = np.add.reduceat(rows, _block_edges(src_w, width), axis=1)
+    marked = counts >= max(2, round(block) // 2)  # (never a lone speck: JPEG noise, a stray dot)
+    bridges = np.zeros_like(marked)
+    down_right = marked[:-1, :-1] & marked[1:, 1:] & ~marked[:-1, 1:] & ~marked[1:, :-1]
+    down_left = marked[:-1, 1:] & marked[1:, :-1] & ~marked[:-1, :-1] & ~marked[1:, 1:]
+    bridges[:-1, 1:] |= down_right
+    bridges[:-1, :-1] |= down_left
+    return _without_short_runs(marked | bridges)
+
+
+def _without_short_runs(cells: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    """Drop every 4-connected group of fewer than ``MIN_RIVER_LENGTH`` marked cells.
+
+    A river is long; a short mark is a pond, a dot or a bit of lettering in the picture's water
+    colour, and ``regions`` would not call it a river anyway.
+    """
+    height, width = cells.shape
+    keep = np.zeros_like(cells)
+    seen = np.zeros_like(cells)
+    for y0, x0 in zip(*(a.tolist() for a in np.nonzero(cells)), strict=True):
+        if seen[y0, x0]:
+            continue
+        group = [(y0, x0)]
+        seen[y0, x0] = True
+        for y, x in group:  # (the list grows as the flood fill finds neighbours)
+            for ny, nx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if 0 <= ny < height and 0 <= nx < width and cells[ny, nx] and not seen[ny, nx]:
+                    seen[ny, nx] = True
+                    group.append((ny, nx))
+        if len(group) >= MIN_RIVER_LENGTH:
+            for y, x in group:
+                keep[y, x] = True
+    return keep
+
+
 def grid_from_image_bytes(
     data: bytes,
     *,
     max_dimension: int = DEFAULT_MAX_DIMENSION,
     palette: Mapping[Terrain, tuple[int, int, int]] = DEFAULT_PALETTE,
+    keep_rivers: bool = False,
 ) -> TerrainGrid:
     """Decode an uploaded image and classify it into a ``TerrainGrid``.
 
     Pixels are classified at full resolution, then reduced so the longest side is at
-    most ``max_dimension`` by majority vote per block. EXIF orientation is applied.
+    most ``max_dimension`` by majority vote per block; with ``keep_rivers`` the thin water lines
+    the vote would drop are kept as one-cell rivers (``thin_water_cells``). EXIF orientation is
+    applied.
     Only PNG/JPEG/WEBP/GIF/BMP are accepted. Only the first frame of animated or
     multi-page images is used. Transparent pixels count as white. Raises
     ``MapImageError`` for undecodable, oversized, or unsupported (16/32-bit
@@ -197,7 +271,11 @@ def grid_from_image_bytes(
     src_h, src_w = labels.shape
     scale = max_dimension / max(src_w, src_h)
     if scale < 1:
-        labels = _downscale_mode(labels, max(1, round(src_w * scale)), max(1, round(src_h * scale)))
+        width, height = max(1, round(src_w * scale)), max(1, round(src_h * scale))
+        reduced = _downscale_mode(labels, width, height)
+        if keep_rivers:
+            reduced[thin_water_cells(labels, width, height)] = Terrain.WATER
+        labels = reduced
     return TerrainGrid(labels)
 
 

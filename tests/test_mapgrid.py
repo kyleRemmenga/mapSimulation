@@ -276,3 +276,113 @@ def test_suggest_palette_is_empty_when_no_colour_stands_out() -> None:
     buf = BytesIO()
     img.save(buf, format="PNG")
     assert suggest_palette(buf.getvalue()) == {}
+
+
+# ---- rivers: thin water lines survive the reduction ---------------------------------------------
+
+
+def land_with(
+    lines: list[tuple[int, int, int, int, int]], size: tuple[int, int] = (200, 200)
+) -> bytes:
+    """Plains with water lines drawn as (x0, y0, x1, y1, width) rectangles."""
+    img = Image.new("RGB", size, DEFAULT_PALETTE[Terrain.PLAINS])
+    for x0, y0, x1, y1, _ in lines:
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                img.putpixel((x, y), DEFAULT_PALETTE[Terrain.WATER])
+    return png_bytes(img)
+
+
+def water(grid: TerrainGrid) -> np.ndarray:
+    return grid.cells == int(Terrain.WATER)
+
+
+def test_a_thin_line_is_lost_by_the_reduction_unless_rivers_are_kept() -> None:
+    data = land_with([(101, 0, 102, 200, 1)])  # a 1 px vertical river (a tie would keep a 2 px one)
+    assert not water(grid_from_image_bytes(data, max_dimension=50)).any()
+    kept = water(grid_from_image_bytes(data, max_dimension=50, keep_rivers=True))
+    columns = np.flatnonzero(kept.any(axis=0))
+    assert len(columns) == 1  # one cell wide
+    assert kept[:, columns[0]].all()  # from edge to edge, unbroken
+
+
+def test_a_diagonal_river_stays_one_connected_line() -> None:
+    img = Image.new("RGB", (200, 200), DEFAULT_PALETTE[Terrain.PLAINS])
+    for i in range(200):
+        for w in range(2):
+            img.putpixel((i, min(199, i + w)), DEFAULT_PALETTE[Terrain.WATER])
+    kept = water(grid_from_image_bytes(png_bytes(img), max_dimension=50, keep_rivers=True))
+    cells = {(int(x), int(y)) for y, x in zip(*np.nonzero(kept), strict=True)}
+    assert len(cells) >= 50
+    start = next(iter(sorted(cells)))
+    seen, stack = {start}, [start]
+    while stack:  # 4-connected: a diagonal step must have been bridged
+        x, y = stack.pop()
+        for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if n in cells and n not in seen:
+                seen.add(n)
+                stack.append(n)
+    assert seen == cells
+
+
+def test_lakes_and_seas_are_not_fattened_into_rivers() -> None:
+    img = Image.new("RGB", (200, 200), DEFAULT_PALETTE[Terrain.PLAINS])
+    for x in range(40, 120):  # a lake 80 px square
+        for y in range(60, 140):
+            img.putpixel((x, y), DEFAULT_PALETTE[Terrain.WATER])
+    data = png_bytes(img)
+    plain = grid_from_image_bytes(data, max_dimension=50)
+    kept = grid_from_image_bytes(data, max_dimension=50, keep_rivers=True)
+    assert kept == plain
+
+
+def test_the_option_off_changes_nothing_and_never_removes_water() -> None:
+    data = land_with([(101, 0, 102, 200, 1), (0, 51, 200, 52, 1)])
+    off = grid_from_image_bytes(data, max_dimension=50)
+    default = grid_from_image_bytes(data, max_dimension=50, keep_rivers=False)
+    on = grid_from_image_bytes(data, max_dimension=50, keep_rivers=True)
+    assert off == default
+    assert (water(on) >= water(off)).all()  # only adds water
+    assert water(on).sum() > water(off).sum()
+
+
+def test_a_picture_already_small_enough_is_read_as_it_is() -> None:
+    data = land_with([(10, 0, 11, 40, 1)], size=(40, 40))
+    plain = grid_from_image_bytes(data, max_dimension=64)
+    assert grid_from_image_bytes(data, max_dimension=64, keep_rivers=True) == plain
+    assert water(plain)[:, 10].all()
+
+
+@given(
+    x=st.integers(5, 190),
+    width=st.integers(1, 3),
+    reduce_to=st.sampled_from([25, 40, 50, 100]),
+)
+def test_a_straight_river_always_survives_at_most_two_cells_wide(
+    x: int, width: int, reduce_to: int
+) -> None:
+    data = land_with([(x, 0, x + width, 200, width)])
+    kept = water(grid_from_image_bytes(data, max_dimension=reduce_to, keep_rivers=True))
+    columns = np.flatnonzero(kept.any(axis=0))
+    assert 1 <= len(columns) <= 2
+    assert kept[:, columns].any(axis=1).all()  # no gap from the top to the bottom
+
+
+def test_specks_ponds_and_short_marks_are_not_kept_as_rivers() -> None:
+    img = Image.new("RGB", (300, 300), DEFAULT_PALETTE[Terrain.PLAINS])
+    img.putpixel((150, 150), DEFAULT_PALETTE[Terrain.WATER])  # a stray dot
+    for x in range(40, 50):  # a short scratch, far below a river's length
+        img.putpixel((x, 90), DEFAULT_PALETTE[Terrain.WATER])
+    data = png_bytes(img)
+    plain = grid_from_image_bytes(data, max_dimension=100)
+    assert grid_from_image_bytes(data, max_dimension=100, keep_rivers=True) == plain
+
+
+def test_a_straight_coast_is_not_turned_into_a_river() -> None:
+    img = Image.new("RGB", (200, 200), DEFAULT_PALETTE[Terrain.WATER])
+    for x in range(80, 200):  # land on the right, sea on the left
+        for y in range(200):
+            img.putpixel((x, y), DEFAULT_PALETTE[Terrain.PLAINS])
+    data = png_bytes(img)
+    plain = grid_from_image_bytes(data, max_dimension=50)
+    assert grid_from_image_bytes(data, max_dimension=50, keep_rivers=True) == plain

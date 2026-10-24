@@ -265,6 +265,15 @@ usage is in `README.md`.
   (`main.js suggestButton`, `paletteEditor.apply`); it fills the rows, which stay editable, or toasts when nothing clear is found. Tests:
   `test_a_palette_is_suggested_from_a_pictures_colours` in `tests/test_api.py`, `test_suggest_palette_names_the_terrains_a_picture_uses`
   in `tests/test_mapgrid.py`, and the e2e smoke script.
+- Real maps, rivers (`feature/picture-rivers`, no PR yet, uncommitted): `ProjectConfig.keep_rivers` (default False, so no storage migration; a layout
+  input in `Project._layout_inputs_differ`, so changing it redetects terrain and trips the history guard). `grid_from_image_bytes(keep_rivers=)` still
+  reduces by majority vote, then `mapgrid.thin_water_cells` marks target cells crossed by *thin* water (water pixels outside any all-water square
+  wide enough to be a lake or sea; the picture's edge counts as water), adds one orthogonal bridge where marked cells touch only at a corner, and
+  sets them to water, so a river a few pixels wide survives as a one-cell 4-connected line that layout 3 reads as a river. Only applies when the
+  picture is actually shrunk. `POST /api/projects` and `POST /api/map-preview` take a `keep_rivers` form field (default false), `POST .../map-reading`
+  a `keep_rivers` body field. UI: a checkbox (on by default) in the New project dialog and one in Settings -> How the picture is read, both
+  refreshing the preview. Tests: `test_thin_rivers_can_be_kept_when_a_picture_is_shrunk` in `tests/test_api.py`, six in `tests/test_mapgrid.py`
+  (including a hypothesis one) and `test_a_river_kept_from_a_picture_is_a_river_to_layout_3` in `tests/test_regions.py`. Not yet run through `check.sh` or a browser by me.
 - Map scale (`feature/map-scale`, PR #20, merged): `ProjectConfig.km_per_cell` (float 0..10000, default 0 = no scale; display only: not a layout
   input, so it neither redraws regions nor trips the history guard, and no schema bump since it is defaulted). UI: Settings -> **Kilometres per
   cell**; `main.js showScale()` fills the `#scale` bar beside the zoom controls from `lib.js scaleBar(kmPerCell, pxPerCell)` (the longest 1/2/5 x
