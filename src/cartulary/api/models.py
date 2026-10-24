@@ -28,6 +28,18 @@ class RerollBody(BaseModel):
     variant: Annotated[int, Field(ge=-(10**9), le=10**9)] = 0
 
 
+class CompareBody(BaseModel):
+    variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
+
+
+class VariantBody(BaseModel):
+    """A future re-rolled from ``from_time`` (``variant``), viewed at ``time`` (default end)."""
+
+    from_time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
+    variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
+    time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)] | None = None
+
+
 def warning_view(w: EditWarning) -> dict[str, Any]:
     """A skipped pinned event, as the clients show it."""
     return {

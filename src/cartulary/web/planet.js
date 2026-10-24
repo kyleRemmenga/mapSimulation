@@ -2,15 +2,16 @@
 // globe you can turn, both following the same timeline. No build step, no dependencies. All text
 // from the server is inserted with textContent only.
 import {
-  EVENT_CATEGORIES, TERRAIN_COLORS, decodeRle, describeRelation, drawPlaceMark, formatYear, hexToRgb, placeLabel, placeMark,
+  EVENT_CATEGORIES, TERRAIN_COLORS, decodeRle, describeRelation, drawPlaceMark, formatYear, freezeFraction, hexToRgb, nextVariant,
+  placeLabel, placeMark, usesVariant,
 } from "./lib.js";
-import { h } from "./dom.js";
+import { h, setChildren } from "./dom.js";
 import { renderPeopleDetails } from "./details.js";
 import { eventBadges, nameForm, openEventEditor, renderHand } from "./planet_edit.js";
 import { openSetup } from "./planet_setup.js";
 import {
-  colorOf, filterEvents, labelSpots, legendFor, regionTints,
-  dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel,
+  colorOf, compareRows, filterEvents, labelSpots, legendFor, regionTints,
+  dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel, variantNote,
 } from "./planet_lib.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -43,6 +44,8 @@ const S = {
   relations: [], // the dealings between peoples at the year shown (loaded while that fold is open)
   ages: [],
   handKept: {}, // what the DM's hand form was left showing (it survives re-renders)
+  freeze: null, variants: [], variant: null, // a frozen year, the variant numbers tried from it, and the one on the map (null = the real history)
+  compare: null, // the last compare result (POST /compare), dropped on any change
   generation: 0, // bumped on every planet switch: late replies for another planet are dropped
 };
 
@@ -102,6 +105,7 @@ async function refreshList(select = null) {
 async function loadPlanet(slug) {
   const generation = ++S.generation;
   stopPlaying();
+  clearFreeze(); // (a frozen year and its variants belong to the planet and history they were made from)
   clearTimeout(scrubTimer);
   $("#status").textContent = "Loading…";
   let loaded;
@@ -163,8 +167,11 @@ async function loadPlanet(slug) {
 async function loadWorld() {
   const generation = S.generation;
   const time = S.time;
-  const world = await api(`/planets/${S.slug}/state?time=${time}`);
-  if (generation !== S.generation || time !== S.time) return false; // superseded: keep the newer one
+  const { freeze, variant } = { freeze: S.freeze, variant: S.variant };
+  const world = usesVariant(freeze, variant, time)
+    ? await api(`/planets/${S.slug}/variant-state`, { method: "POST", json: { from_time: freeze, variant, time } })
+    : await api(`/planets/${S.slug}/state?time=${time}`);
+  if (generation !== S.generation || time !== S.time || freeze !== S.freeze || variant !== S.variant) return false; // superseded: keep the newer one
   S.world = world;
   return true;
 }
@@ -355,6 +362,122 @@ async function reload() {
 
 function renderTimeline() {
   $("#year").textContent = formatYear(S.time);
+  renderVariants();
+}
+
+// ---- freezing a year and trying other futures from it ------------------------------------------
+
+function clearFreeze() {
+  S.freeze = null;
+  S.variants = [];
+  S.variant = null;
+  S.compare = null;
+  if (S.summary) renderVariants();
+}
+
+/** Show the variants strip and the freeze mark (hidden when nothing is frozen). */
+function renderVariants() {
+  const strip = $("#variants");
+  const tick = $("#freeze-tick");
+  const frozen = S.freeze !== null;
+  const fraction = frozen && S.summary ? freezeFraction(S.freeze, S.summary.start_year, S.summary.end_year) : null;
+  tick.hidden = fraction === null;
+  if (fraction !== null) tick.style.left = `calc(${fraction * 100}% + ${(0.5 - fraction) * 16}px)`;
+  $("#freeze").textContent = frozen ? "Unfreeze" : "Freeze here";
+  strip.hidden = !frozen;
+  if (!frozen) return;
+  const choice = (label, value) => {
+    const b = h("button", { type: "button", onclick: () => chooseVariant(value) }, label);
+    b.setAttribute("aria-pressed", String(S.variant === value));
+    return b;
+  };
+  const onVariant = usesVariant(S.freeze, S.variant, S.time);
+  setChildren(strip,
+    choice("Original", null),
+    ...S.variants.map((v) => choice(`V${v}`, v)),
+    h("button", { type: "button", onclick: () => chooseVariant(nextVariant(S.variants)) }, "+ New variant"),
+    S.variant === null ? null : h("button", { type: "button", onclick: keepVariant }, "Keep this variant"),
+    h("span", { className: "muted variant-note" }, variantNote(S.freeze, S.variant, S.time, onVariant ? S.world?.stats : null)),
+  );
+}
+
+async function chooseVariant(variant) {
+  stopPlaying();
+  const before = { variant: S.variant, variants: [...S.variants] };
+  if (variant !== null && !S.variants.includes(variant)) S.variants.push(variant);
+  S.variant = variant;
+  renderVariants();
+  const slug = S.slug;
+  const ok = await guard(async () => {
+    const loaded = await loadWorld();
+    if (loaded) render();
+    return true;
+  });
+  if (ok === undefined && slug === S.slug && S.variant === variant) { // (the request failed: the map still shows the old world)
+    S.variant = before.variant;
+    S.variants = before.variants;
+  }
+  if (slug === S.slug) renderVariants();
+}
+
+async function keepVariant() {
+  if (S.variant === null) return;
+  const { freeze, variant, slug } = S;
+  if (!window.confirm(`Keep variant ${variant} as the real history from ${formatYear(freeze)}? The current future is replaced.`)) return;
+  stopPlaying();
+  await guard(async () => {
+    await api(`/planets/${slug}/reroll`, { method: "POST", json: { from_time: freeze, variant } });
+    toast(`Kept variant ${variant}.`);
+    await reload(); // (clears the freeze: the history it was made from is gone)
+  });
+}
+
+// ---- comparing whole timelines ---------------------------------------------------------------
+
+function renderCompare() {
+  const body = $("#compare-body");
+  const result = S.compare;
+  $("#compare-keep").hidden = !result;
+  if (!result) { setChildren(body); return; }
+  const cell = (text, changed = false) => h("td", { className: changed ? "changed" : "" }, text);
+  setChildren(body,
+    h("table", { className: "compare" },
+      h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Now"), h("th", {}, `Variant ${result.variant}`))),
+      h("tbody", {}, ...compareRows(result).map((r) =>
+        h("tr", {}, h("th", { scope: "row" }, r.label), cell(r.now), cell(r.other, r.changed))))),
+    result.warnings ? h("p", { className: "muted" }, `${result.warnings} pinned event${result.warnings === 1 ? "" : "s"} could not happen in the other timeline.`) : null);
+}
+
+async function runCompare() {
+  const variant = Math.trunc(Number($("#compare-variant").value)) || 0;
+  const slug = S.slug;
+  S.compare = null;
+  renderCompare();
+  $("#compare-run").disabled = true;
+  try {
+    await guard(async () => {
+      const result = await api(`/planets/${slug}/compare`, { method: "POST", json: { variant } });
+      if (slug !== S.slug) return;
+      S.compare = result;
+      renderCompare();
+    });
+  } finally {
+    $("#compare-run").disabled = false;
+  }
+}
+
+async function keepOtherTimeline() {
+  if (!S.compare) return;
+  const { variant, from_time: from } = S.compare;
+  const slug = S.slug;
+  if (!window.confirm("Replace this history with the other timeline? Pinned and written events are kept.")) return;
+  stopPlaying();
+  await guard(async () => {
+    await api(`/planets/${slug}/reroll`, { method: "POST", json: { from_time: from, variant } });
+    $("#compare-dialog").close();
+    toast("Now following the other timeline.");
+    await reload();
+  });
 }
 
 function renderPeoples() {
@@ -845,6 +968,21 @@ function setupControls() {
     if (S.playing) { stopPlaying(); refreshReadings(); } else playFrom();
   });
   $("#time").addEventListener("input", scrub);
+  $("#freeze").addEventListener("click", () => {
+    if (!S.summary) return;
+    stopPlaying();
+    if (S.freeze !== null) {
+      clearFreeze();
+      chooseVariant(null);
+    } else {
+      S.freeze = S.time;
+      renderVariants();
+    }
+  });
+  $("#compare").addEventListener("click", () => { if (S.summary) { renderCompare(); $("#compare-dialog").showModal(); } });
+  $("#compare-run").addEventListener("click", runCompare);
+  $("#compare-keep").addEventListener("click", keepOtherTimeline);
+  $("#compare-close").addEventListener("click", () => $("#compare-dialog").close());
   $("#spin").addEventListener("click", () => {
     S.spinning = !S.spinning;
     $("#spin").setAttribute("aria-pressed", String(S.spinning));

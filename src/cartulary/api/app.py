@@ -31,7 +31,14 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from cartulary.api.models import EditBody, HandBody, RerollBody, warning_view
+from cartulary.api.models import (
+    CompareBody,
+    EditBody,
+    HandBody,
+    RerollBody,
+    VariantBody,
+    warning_view,
+)
 from cartulary.api.planets import planet_router
 from cartulary.api.store import (
     SLUG_PATTERN,
@@ -194,18 +201,6 @@ class RenameBody(BaseModel):
     kind: Literal["war", "faith", "culture", "place"]
     id: Annotated[str, Field(min_length=1, max_length=200)]
     name: Annotated[str, Field(min_length=1, max_length=200)]
-
-
-class CompareBody(BaseModel):
-    variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
-
-
-class VariantBody(BaseModel):
-    """A future re-rolled from ``from_time`` (``variant``), viewed at ``time`` (default end)."""
-
-    from_time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
-    variant: Annotated[int, Field(ge=-(10**9), le=10**9)]
-    time: Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)] | None = None
 
 
 # ---- helpers --------------------

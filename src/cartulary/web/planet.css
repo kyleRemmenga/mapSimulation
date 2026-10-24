@@ -98,3 +98,16 @@ button.small { font-size: .75rem; padding: .05rem .4rem; }
   .views { grid-template-columns: minmax(0, 1fr); }
   .side { position: static; max-height: none; }
 }
+
+/* freezing a year and trying other futures from it */
+.slider-wrap { position: relative; flex: 1 1 14rem; display: flex; min-width: 8rem; }
+.slider-wrap input[type="range"] { flex: 1; }
+.freeze-tick { position: absolute; top: -.2rem; bottom: -.2rem; width: 2px; background: var(--accent, #c9892b); pointer-events: none; }
+.variants[hidden] { display: none; }
+.variants { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.variants .variant-note { flex-basis: 100%; }
+.variants button[aria-pressed="true"] { outline: 2px solid var(--accent, #c9892b); }
+#compare-dialog { width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow: auto; }
+#compare-dialog menu { display: flex; gap: .5rem; justify-content: flex-end; padding: 0; margin: .5rem 0 0; }
+.compare-form { display: flex; gap: .5rem; align-items: center; }
+table.compare td.changed { font-weight: 600; }
