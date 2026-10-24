@@ -150,3 +150,25 @@ export function openEventEditor(dialog, event, ctx) {
   }, { once: true });
   dialog.showModal();
 }
+
+/**
+ * A region's name box: save a new name, or restore the generated one. Names are flavour, so the
+ * server does not re-run the history; the page only reloads to pick the name up. `ctx`: `api`,
+ * `guard`, `toast`, `summary()`, `reload()`.
+ */
+export function nameForm(info, ctx) {
+  const input = h("input", { name: "region-name", type: "text", maxlength: 60, value: info.name, "aria-label": "Region name" });
+  const send = async (name, message) => {
+    const result = await ctx.guard(() => ctx.api(`/planets/${ctx.summary().slug}/regions/${info.id}/name`, { method: "PUT", json: { name } }));
+    if (!result) return;
+    await ctx.guard(ctx.reload);
+    ctx.toast(message);
+  };
+  return h("form", { className: "name-form", onsubmit: (event) => {
+    event.preventDefault();
+    if (input.value.trim() && input.value.trim() !== info.name) send(input.value.trim(), "Renamed.");
+  } },
+  input,
+  h("button", { type: "submit" }, "Rename"),
+  h("button", { type: "button", title: "Use the generated name again", onclick: () => send(null, "Name restored.") }, "Reset"));
+}

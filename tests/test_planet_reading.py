@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from cartulary.api.app import create_app
 from cartulary.history import touches_region
+from cartulary.planet.names import generate_names
 from cartulary.planet.service import Planet, load_planet
 
 SETTINGS: dict[str, Any] = {
@@ -92,8 +93,7 @@ def test_the_chronicle_is_exported_as_markdown_and_a_print_page(client: TestClie
     assert text.startswith("# Gaia")
     assert "## Chronicle" in text
     assert "## Gazetteer" in text  # (the regions, by name, with who holds them)
-    assert "Region 0" in text.split("## Gazetteer", 1)[1]
-    assert "Region " in text  # (regions are called "Region N", not left as placeholders)
+    assert "Region 0" not in text  # (regions have generated names now)
     assert "{region:" not in text
     assert "{people:" not in text
     page = client.get("/api/planets/gaia/print.html")
@@ -116,7 +116,7 @@ def test_a_planet_reads_as_a_history_world() -> None:
     )
     world: HistoryWorld = planet
     assert world.layout_status() == "ok"
-    assert world.region_names()[0] == "Region 0"
+    assert world.region_names()[0] == generate_names(planet.map, 0)[0]
     assert len(world.region_names()) == len(world.region_map().regions)
 
 
@@ -202,7 +202,7 @@ def test_a_known_region_renders_as_its_name_in_a_story(client: TestClient) -> No
     regions = client.get("/api/planets/gaia/globe").json()["regions"]
     for region in regions:
         story = client.get(f"/api/planets/gaia/regions/{region['id']}/story").json()
-        if any(f"Region {region['id']}" in e["rendered"] for e in story["events"]):
+        if any(region["name"] in e["rendered"] for e in story["events"]):
             return
     pytest.fail("no story names its own region")
 

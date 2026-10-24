@@ -17,9 +17,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 - [ ] Planets: import a flat picture of a map onto a planet (resample an equirectangular picture onto the cells, using the same palette and detail reading as flat maps).
 
-- [ ] Planets: region names (generated and DM-editable, kept by position across layout changes) and named place labels on both views.
-
-
 - [ ] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Keep both themes working in light and dark and at phone width, and keep text legible and controls accessible; the two pages share `style.css`, so each style needs its own layer rather than a fork.
 
 - [ ] Many more map templates, and drier worlds: expand the generator (`mapgen._PROFILES`, and the planet generator that reuses them) well beyond today's seven so worlds look less alike and less like water-dominated Earth: land-heavy and desert worlds, ice worlds, ocean-poor planets with seas as the exception, rift and canyon worlds, supercontinents, moon-like cratered rock, jungle and swamp worlds. Give each template its own land share, climate bands and feature mix; new templates must not change the maps existing ones make (saved projects and the pinned fingerprints stay as they are).
@@ -49,6 +46,7 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] Planets: region names (generated per region, DM-renamable from the region panel, anchored to a lat/lon so they follow their place when the region size changes) and name labels on the globe and flat views (a Names toggle; the most important place name is written beneath).
 - [x] Shared page code: `h`, `section`, `setChildren`, `readFold` now live in `web/dom.js` and the people-details builder in `web/details.js`, used by both the flat and planet pages (one `h`: properties when the element has one, else attributes; listener names lowercased). No behaviour change; `tests/web/dom.test.mjs`.
 - [x] Vassalage follow-ups: the DM's hand can order a vassalage (`vassalize`, suzerain first; refused up front when the pair is allied, at war, already bound or capped) and end one (`release_vassal`); the map draws gold borders between a suzerain's land and its vassal's (`lib.js vassalEdges`, Layers: "Vassal ties"); the timeline comparison counts vassalages (submissions only, `compare.timeline_stats`).
 - [x] Planets: a people's story (relationships, places, culture, faith, tales, rulers, wars, key events, from `GET /planets/{slug}/peoples/{id}/details`, opened from any people's name) and a region's story (every event that concerns it, from `GET /planets/{slug}/regions/{n}/story`). The details payload builder moved to `api/views.py` and is shared with the flat route.
