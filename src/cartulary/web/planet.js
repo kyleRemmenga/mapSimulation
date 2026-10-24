@@ -6,10 +6,10 @@ import {
 } from "./lib.js";
 import { h } from "./planet_dom.js";
 import { renderPeopleDetails } from "./planet_details.js";
-import { eventBadges, openEventEditor, renderHand } from "./planet_edit.js";
+import { eventBadges, nameForm, openEventEditor, renderHand } from "./planet_edit.js";
 import { openSetup } from "./planet_setup.js";
 import {
-  colorOf, filterEvents, legendFor, regionTints,
+  colorOf, filterEvents, labelSpots, legendFor, regionTints,
   dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel,
 } from "./planet_lib.js";
 
@@ -76,7 +76,7 @@ async function guard(work) {
 }
 
 const peopleName = (id) => S.world?.peoples[id]?.name ?? S.summary?.peoples.find((p) => p.id === id)?.name ?? id;
-const regionName = (n) => `Region ${n}`;
+const regionName = (n) => S.regionInfo[n]?.name ?? `Region ${n}`;
 const textOf = (event) => eventText(event.text, peopleName, regionName);
 
 // ---- loading --------------------------------------------------------------------------------
@@ -206,6 +206,39 @@ function drawPlaces(ctx, at, radius) {
   }
 }
 
+/**
+ * Region names (and the name of its most important place, when it has one) written on a view.
+ * `at(info)` gives a position on the canvas or null (far side); `fontPx` sets the type, and labels
+ * that would overlap a bigger region's are left out, so zooming the view in by turning shows more.
+ */
+function drawNames(ctx, at, fontPx) {
+  if (!$("#show-names").checked) return;
+  const showPlaces = $("#show-places").checked;
+  const candidates = [];
+  for (const info of S.regionInfo) {
+    const spot = at(info);
+    if (!spot) continue;
+    const place = showPlaces && S.world?.places ? placeLabel(S.world.places[String(info.id)]) : "";
+    candidates.push({ id: info.id, x: spot[0], y: spot[1] + fontPx, lines: place ? [info.name, place] : [info.name], weight: info.cells });
+  }
+  ctx.save();
+  ctx.font = `${fontPx}px sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = Math.max(2, fontPx / 3);
+  for (const label of labelSpots(candidates, fontPx * 0.55, fontPx * 1.15)) {
+    label.lines.forEach((line, i) => {
+      const y = label.y + (i - (label.lines.length - 1) / 2) * fontPx * 1.15;
+      ctx.strokeStyle = "rgba(0,0,0,.75)";
+      ctx.strokeText(line, label.x, y);
+      ctx.fillStyle = i === 0 ? "#fff" : "#f3d98b";
+      ctx.fillText(line, label.x, y);
+    });
+  }
+  ctx.restore();
+}
+
 function drawGlobe() {
   const canvas = $("#globe");
   const size = canvas.width;
@@ -220,6 +253,11 @@ function drawGlobe() {
   ctx.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2);
   ctx.stroke();
   drawPlaces(ctx, (info) => globePosition(info.lon, info.lat, size, S.lon0, S.lat0), size / 90);
+  // (only the middle of the disc: names near the rim are squashed and unreadable)
+  drawNames(ctx, (info) => {
+    const spot = globePosition(info.lon, info.lat, size, S.lon0, S.lat0);
+    return spot && Math.hypot(spot[0] - size / 2, spot[1] - size / 2) < size * 0.4 ? spot : null;
+  }, Math.max(9, size / 40));
   const info = S.selected === null ? null : S.regionInfo[S.selected];
   if (info) {
     const at = globePosition(info.lon, info.lat, size, S.lon0, S.lat0);
@@ -264,6 +302,7 @@ function drawFlatOverlay() {
   ctx.stroke();
   ctx.setLineDash([]);
   drawPlaces(ctx, (info) => toPixel([info.lon, info.lat]), S.width / 190);
+  drawNames(ctx, (info) => toPixel([info.lon, info.lat]), Math.max(9, S.width / 70));
   const [cx, cy] = toPixel([S.lon0, S.lat0]);
   ring(ctx, cx, cy, 5);
   const info = S.selected === null ? null : S.regionInfo[S.selected];
@@ -331,6 +370,15 @@ function renderPeoples() {
       h("span", { className: "stats" }, p.alive ? `${p.regions} regions, ${p.population.toLocaleString()}` : "gone"))));
 }
 
+/** The rename form, kept between playback frames so a half-typed name and the fold survive them. */
+function renameBox(info) {
+  const key = `${S.slug}:${info.id}:${info.name}`;
+  if (S.nameBox?.key !== key) {
+    S.nameBox = { key, el: h("details", {}, h("summary", {}, "Rename this region"), nameForm(info, editing())) };
+  }
+  return S.nameBox.el;
+}
+
 function renderRegion() {
   const panel = $("#region");
   if (S.selected === null) {
@@ -348,6 +396,7 @@ function renderRegion() {
   const touching = story ? story.events.slice(-8).reverse() : S.events.filter((e) => e.region === S.selected && e.time <= S.time).slice(-6).reverse();
   const parts = [
     h("p", {}, h("strong", {}, regionName(info.id)), ` · ${info.terrain}${info.coastal ? ", coastal" : ""} · ${info.cells} cells · ${info.lat.toFixed(1)}°, ${info.lon.toFixed(1)}°`),
+    renameBox(info),
     h("p", {}, "Held by ", h("strong", {}, ownerName), ruined ? `. In ruins until ${formatYear(ruined)}.` : "."),
     placeLabel(places) ? h("p", {}, `Known for ${placeLabel(places)}${places.length > 1 ? ` and ${places.length - 1} more place${places.length > 2 ? "s" : ""}` : ""}.`) : null,
     h("div", {}, h("em", {}, "Borders"), ...info.neighbors.map((n) => h("div", { className: "neighbour-row" },
@@ -808,7 +857,7 @@ function setupControls() {
   $("#relations-people").addEventListener("change", () => loadRelations());
   $('[data-fold="relations"]').addEventListener("toggle", () => loadRelations());
   $('[data-fold="ages"]').addEventListener("toggle", renderAges);
-  for (const id of ["show-borders", "show-ties", "show-places"]) $(`#${id}`).addEventListener("change", () => { if (S.world) render(); });
+  for (const id of ["show-borders", "show-ties", "show-places", "show-names"]) $(`#${id}`).addEventListener("change", () => { if (S.world) render(); });
 }
 
 async function main() {

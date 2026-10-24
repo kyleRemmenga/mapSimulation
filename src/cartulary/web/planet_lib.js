@@ -215,3 +215,27 @@ export function filterEvents(events, { category = "", person = "" } = {}) {
   const kinds = category ? new Set(EVENT_CATEGORIES.find((c) => c.id === category)?.kinds ?? []) : null;
   return events.filter((e) => (!kinds || kinds.has(e.kind)) && (!person || e.actors.includes(person)));
 }
+
+/**
+ * Which labels to write on a view without them piling up. `candidates`: `{ id, x, y, lines, weight }`
+ * (a position on the view, the text lines, and how much the region matters, e.g. its size);
+ * `charWidth` and `lineHeight` are in the units of x and y. Heavier labels win; a label is dropped
+ * when its box would overlap one already kept. Returns the kept ones.
+ */
+export function labelSpots(candidates, charWidth, lineHeight) {
+  const box = (c) => {
+    const w = Math.max(...c.lines.map((line) => line.length)) * charWidth;
+    const height = c.lines.length * lineHeight;
+    return { left: c.x - w / 2, right: c.x + w / 2, top: c.y - height / 2, bottom: c.y + height / 2 };
+  };
+  const kept = [];
+  const boxes = [];
+  for (const c of [...candidates].sort((a, b) => b.weight - a.weight || a.id - b.id)) {
+    if (!c.lines.length) continue;
+    const b = box(c);
+    if (boxes.some((o) => b.left < o.right && o.left < b.right && b.top < o.bottom && o.top < b.bottom)) continue;
+    kept.push(c);
+    boxes.push(b);
+  }
+  return kept;
+}

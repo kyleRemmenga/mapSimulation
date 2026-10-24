@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel, viewBasis,
+  dragView, eventText, globePoint, globePosition, labelSpots, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel, viewBasis,
 } from "../../src/cartulary/web/planet_lib.js";
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} is not within ${eps} of ${b}`);
@@ -216,4 +216,14 @@ test("the log filter keeps a kind of event and/or those naming one people", () =
   assert.deepEqual(filterEvents(events, { person: "c" }).map((e) => e.kind), ["alliance", "trade"]);
   assert.deepEqual(filterEvents(events, { category: "diplomacy", person: "b" }).map((e) => e.kind), ["alliance"]);
   assert.deepEqual(filterEvents(events, { category: "nonsense" }), []);
+});
+
+test("label spots keep the heavier of two overlapping labels and drop the rest", () => {
+  const kept = labelSpots([
+    { id: 1, x: 50, y: 50, lines: ["Karmoor"], weight: 5 },
+    { id: 2, x: 55, y: 52, lines: ["Eldfen Wood"], weight: 9 }, // overlaps 1, heavier
+    { id: 3, x: 200, y: 50, lines: ["Far"], weight: 1 },
+    { id: 4, x: 200, y: 50, lines: [], weight: 99 }, // nothing to write
+  ], 6, 10);
+  assert.deepEqual(kept.map((c) => c.id), [2, 3]);
 });

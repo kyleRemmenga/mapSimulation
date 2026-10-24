@@ -17,9 +17,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 - [ ] Planets: import a flat picture of a map onto a planet (resample an equirectangular picture onto the cells, using the same palette and detail reading as flat maps).
 
-- [ ] Planets: region names (generated and DM-editable, kept by position across layout changes) and named place labels on both views.
-
-
 - [ ] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Keep both themes working in light and dark and at phone width, and keep text legible and controls accessible; the two pages share `style.css`, so each style needs its own layer rather than a fork.
 
 - [ ] Many more map templates, and drier worlds: expand the generator (`mapgen._PROFILES`, and the planet generator that reuses them) well beyond today's seven so worlds look less alike and less like water-dominated Earth: land-heavy and desert worlds, ice worlds, ocean-poor planets with seas as the exception, rift and canyon worlds, supercontinents, moon-like cratered rock, jungle and swamp worlds. Give each template its own land share, climate bands and feature mix; new templates must not change the maps existing ones make (saved projects and the pinned fingerprints stay as they are).
@@ -50,6 +47,8 @@ Add one with `/todo <idea>` or by editing this file.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+
+- [x] Planets: region names (generated per region, DM-renamable from the region panel, anchored to a lat/lon so they follow their place when the region size changes) and name labels on the globe and flat views (a Names toggle; the most important place name is written beneath).
 - [x] Planets: a people's story (relationships, places, culture, faith, tales, rulers, wars, key events, from `GET /planets/{slug}/peoples/{id}/details`, opened from any people's name) and a region's story (every event that concerns it, from `GET /planets/{slug}/regions/{n}/story`). The details payload builder moved to `api/views.py` and is shared with the flat route.
 - [x] Planets: most reading views. Colour the map by people, culture or faith (with a key), a Relations panel (wars, treaties, trade, vassals), the ages of the world, Markdown export and a print page of the chronicle (regions named "Region N"), and log filters by kind and people. View builders moved from `create_app` into `api/views.py` and `history.py` is typed against a `HistoryWorld` protocol, so flat maps and planets read through the same code.
 - [x] Planets: the DM's hand and editing the history. `edit.py` and `hand.py` are generic over an `EditableWorld` protocol (a flat `Project` and a `Planet` both provide it), so a planet gets pinned events, the hand's orders, rewording/moving/deleting events and re-rolling the future through `/api/planets/{slug}/hand`, `/events/{id}` and `/reroll`; a settings change re-runs the history but carries the pins over (dropping them, with the reason, when the world itself changed). The planet page has a hand panel, Edit buttons and pinned/yours badges in the log, and a pinned-only filter.
