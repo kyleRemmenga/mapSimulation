@@ -748,6 +748,68 @@ assert.ok(Math.abs((await sideWidth()) - widthBeforeNarrow) < 4, "narrowing and 
 }
 
 await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
+
+// ---- planets: one world shown as a flat projection and as a globe ------------------------------
+{
+  await page.goto(`${base}/planet.html`);
+  await page.waitForSelector("#empty:not([hidden])");
+  await page.click("#new-planet");
+  await page.fill('#new-form input[name="name"]', "Smoke");
+  await page.fill('#new-form input[name="frequency"]', "12");
+  await page.fill('#new-form input[name="peoples"]', "4");
+  await page.fill('#new-form input[name="years"]', "400");
+  await page.click('#new-form button[type="submit"]');
+  await page.waitForSelector("#planet-workspace:not([hidden])", { timeout: 60000 });
+  await page.waitForFunction(() => document.querySelector("#status").textContent.includes("regions"), null, { timeout: 60000 });
+  await assertNoStrayText(page, "#peoples");
+  await assertNoStrayText(page, "#region");
+  await assertNoStrayText(page, "#log");
+  const painted = (selector) => page.evaluate((sel) => {
+    const c = document.querySelector(sel);
+    const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    const seen = new Set();
+    for (let i = 0; i < data.length; i += 4 * 97) seen.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+    return seen.size;
+  }, selector);
+  assert.ok((await painted("#flat")) > 5, "the flat projection is painted");
+  assert.ok((await painted("#globe")) > 5, "the globe is painted");
+
+  // a click on either view selects a region and shows it in the panel
+  const flat = await page.locator("#flat").boundingBox();
+  for (const fraction of [0.2, 0.3, 0.4, 0.5, 0.6]) {
+    await page.mouse.click(flat.x + flat.width * fraction, flat.y + flat.height * 0.45);
+    if (await page.locator("#region strong").count()) break;
+  }
+  assert.ok(await page.locator("#region strong").count(), "clicking the projection selects a region");
+  assert.equal(await page.isDisabled("#centre"), false);
+  await assertNoStrayText(page, "#region");
+
+  // dragging the globe turns it (the picture changes) and a click on it selects too
+  const before = await page.evaluate(() => document.querySelector("#globe").toDataURL());
+  const globe = await page.locator("#globe").boundingBox();
+  await page.mouse.move(globe.x + globe.width / 2, globe.y + globe.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(globe.x + globe.width / 2 + 90, globe.y + globe.height / 2 - 20, { steps: 5 });
+  await page.mouse.up();
+  assert.notEqual(await page.evaluate(() => document.querySelector("#globe").toDataURL()), before, "dragging turns the globe");
+
+  // the timeline drives both views and the log, and playback advances it
+  await page.fill("#time", "0");
+  await page.dispatchEvent("#time", "input");
+  await page.waitForFunction(() => document.querySelector("#year").textContent === "Year 0");
+  await page.click("#play");
+  await page.waitForFunction(() => Number(document.querySelector("#time").value) > 40, null, { timeout: 15000 });
+  await page.click("#play");
+  assert.equal(await page.getAttribute("#play", "aria-pressed"), "false");
+  await page.click("#spin");
+  assert.equal(await page.getAttribute("#spin", "aria-pressed"), "true");
+  await page.click("#spin");
+  await page.screenshot({ path: `${dir}/planet.png`, fullPage: true });
+  await page.once("dialog", (d) => d.accept());
+  await page.click("#delete-planet");
+  await page.waitForSelector("#empty:not([hidden])");
+}
+
 await browser.close();
 assert.deepEqual(problems, [], problems.join("\n"));
 console.log("UI smoke test passed");

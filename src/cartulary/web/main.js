@@ -2,7 +2,7 @@
 // with textContent (never innerHTML).
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, cellAt, correctionCount, debounce,
-  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  decodeRle, describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation, PLACE_LABELS, describeRuler, describeWar, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
 } from "./lib.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -409,38 +409,6 @@ function drawMap() {
   $("#backdrop").hidden = !$("#show-backdrop").checked;
   canvas.style.opacity = $("#show-backdrop").checked ? "0.55" : "1";
   sharpenSoon(); // (the first draw happens before the map has its displayed size)
-}
-
-/** Draws one place marker of `kind` centred on (x, y): a ruin is hollow and grey. */
-function drawPlaceMark(ctx, kind, ruin, x, y, r) {
-  ctx.save();
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = ruin ? "#555" : "#111";
-  ctx.fillStyle = ruin ? "rgba(255,255,255,0)" : "#fff";
-  ctx.beginPath();
-  if (kind === "capital") {
-    for (let k = 0; k < 10; k++) { // a five-pointed star
-      const rad = k % 2 === 0 ? r * 1.5 : r * 0.65;
-      const a = -Math.PI / 2 + (k * Math.PI) / 5;
-      ctx.lineTo(x + rad * Math.cos(a), y + rad * Math.sin(a));
-    }
-    ctx.closePath();
-  } else if (kind === "fortress") {
-    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r); ctx.lineTo(x - r, y + r); ctx.closePath();
-  } else if (kind === "port") {
-    ctx.arc(x, y, r * 0.9, 0, 2 * Math.PI);
-  } else if (kind === "holy_site") {
-    ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
-  } else if (kind === "monument") {
-    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
-  } else if (kind === "battlefield") {
-    ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
-  } else {
-    ctx.rect(x - r * 0.8, y - r * 0.8, r * 1.6, r * 1.6); // a city, or anything unknown
-  }
-  if (kind !== "holy_site" && kind !== "battlefield") ctx.fill();
-  ctx.stroke();
-  ctx.restore();
 }
 
 /**

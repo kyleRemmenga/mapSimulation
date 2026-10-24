@@ -1,0 +1,199 @@
+"""A planet as a saved thing: its settings and its events. Everything else is derived.
+
+Like a flat project, a planet stores only what cannot be recomputed (its settings and the history
+the simulation produced). The sphere, terrain, regions and world state are rebuilt from the
+settings and replayed from the events, so a saved planet can never disagree with its own history.
+"""
+
+import json
+import random
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Any
+
+import numpy as np
+from numpy.typing import NDArray
+from pydantic import Field, TypeAdapter, ValidationError
+from pydantic.dataclasses import dataclass as pydantic_dataclass
+
+from cartulary.mapgen import Template
+from cartulary.model import (
+    _STRICT_SHAPE,  # pyright: ignore[reportPrivateUsage]
+    Event,
+    Name,
+    People,
+    SimParams,
+    derived_peoples,
+    scaled_sea,
+)
+from cartulary.planet.regions import PlanetMap, build_planet_regions
+from cartulary.planet.render import cell_raster
+from cartulary.planet.sphere import Sphere, make_sphere
+from cartulary.planet.terrain import generate_planet_terrain
+from cartulary.project import ProjectError
+from cartulary.sim.engine import simulate
+from cartulary.sim.setup import assign_homes, generate_peoples
+from cartulary.sim.state import InvalidEventError, SimContext, WorldState, replay
+from cartulary.storage import MAX_JSON_BYTES
+
+PLANET_FILE = "planet.json"
+SCHEMA_VERSION = 1
+RASTER_WIDTH, RASTER_HEIGHT = 720, 360
+MAX_SPAN_YEARS = 5_000
+MAX_EVENTS = 200_000
+
+
+@pydantic_dataclass(frozen=True, config=_STRICT_SHAPE)
+class PlanetConfig:
+    name: Name
+    template: Template = Template.CONTINENT
+    seed: Annotated[int, Field(ge=0, lt=2**63)] = 0
+    frequency: Annotated[int, Field(ge=4, le=48)] = 24  # 10 f^2 + 2 cells
+    target_cells_per_region: Annotated[int, Field(ge=4, le=400)] = 40
+    peoples: Annotated[int, Field(ge=1, le=24)] = 8
+    start_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] = 0.0
+    end_year: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] = 1000.0
+    sim: SimParams | None = None  # None: the defaults, with a sea range that fits this planet
+
+    def params(self) -> SimParams:
+        return self.sim or scaled_sea(SimParams(), 5 * self.frequency)
+
+
+@dataclass(frozen=True, eq=False)
+class Planet:
+    config: PlanetConfig
+    sphere: Sphere
+    cells: NDArray[np.uint8]
+    map: PlanetMap
+    peoples: tuple[People, ...]  # the starting peoples; those born in the history come from events
+    events: tuple[Event, ...]
+
+    @property
+    def context(self) -> SimContext:
+        return SimContext(self.map, {p.id: p for p in self.peoples}, self.config.params())
+
+    def all_peoples(self) -> tuple[People, ...]:
+        return (*self.peoples, *derived_peoples(self.events))
+
+    def state_at(self, time: float) -> WorldState:
+        """The world after every event up to ``time``."""
+        upto = [e for e in self.events if e.time <= time]
+        try:
+            return replay(self.context, upto, self.config.start_year)
+        except InvalidEventError as exc:
+            msg = "the planet's history does not replay cleanly"
+            raise ProjectError(msg) from exc
+
+
+@lru_cache(maxsize=4)
+def _geometry(
+    template: Template, seed: int, frequency: int, target: int
+) -> tuple[Sphere, NDArray[np.uint8], PlanetMap]:
+    sphere = make_sphere(frequency)
+    cells = generate_planet_terrain(template, sphere, seed)
+    return (
+        sphere,
+        cells,
+        build_planet_regions(sphere, cells, seed=seed, target_cells_per_region=target),
+    )
+
+
+@lru_cache(maxsize=4)
+def _raster(template: Template, seed: int, frequency: int, target: int) -> NDArray[np.int32]:
+    sphere = _geometry(template, seed, frequency, target)[0]
+    return cell_raster(sphere, RASTER_WIDTH, RASTER_HEIGHT)
+
+
+def raster_of(planet: Planet) -> NDArray[np.int32]:
+    """The cell under each pixel of the planet's equirectangular raster (cached per geometry)."""
+    c = planet.config
+    return _raster(c.template, c.seed, c.frequency, c.target_cells_per_region)
+
+
+def _starting_peoples(config: PlanetConfig) -> tuple[People, ...]:
+    return generate_peoples(config.peoples, (), random.Random(f"{config.seed}:planet-peoples"))
+
+
+def build_planet(config: PlanetConfig, events: tuple[Event, ...] = ()) -> Planet:
+    if config.end_year < config.start_year:
+        msg = "the end year must not be before the start year"
+        raise ProjectError(msg)
+    if config.end_year - config.start_year > MAX_SPAN_YEARS:
+        msg = f"the simulated span is limited to {MAX_SPAN_YEARS:,} years"
+        raise ProjectError(msg)
+    sphere, cells, pm = _geometry(
+        config.template, config.seed, config.frequency, config.target_cells_per_region
+    )
+    return Planet(config, sphere, cells, pm, _starting_peoples(config), events)
+
+
+def simulate_planet(config: PlanetConfig) -> Planet:
+    """Build a planet and run its history from the start year to the end year."""
+    planet = build_planet(config)
+    ctx = planet.context
+    homes = assign_homes(planet.peoples, ctx, random.Random(f"{config.seed}:homes"))
+    result = simulate(
+        ctx,
+        homes,
+        rng=random.Random(f"{config.seed}:sim"),
+        disaster_rng=random.Random(f"{config.seed}:disasters"),
+        lore_rng=random.Random(f"{config.seed}:lore"),
+        fate_rng=random.Random(f"{config.seed}:fate"),
+        start=config.start_year,
+        end=config.end_year,
+    )
+    return replace(planet, events=result.events)
+
+
+# ---- saving ----------------------------------------------------------------------------------
+
+_CONFIG = TypeAdapter(PlanetConfig)
+_EVENTS = TypeAdapter(tuple[Event, ...])
+
+
+def save_planet(planet: Planet, folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    document: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "config": _CONFIG.dump_python(planet.config, mode="json"),
+        # (region ids in the events only mean something on this exact layout: see load_planet)
+        "layout": planet.map.fingerprint(),
+        "events": _EVENTS.dump_python(planet.events, mode="json"),
+    }
+    encoded = json.dumps(document)
+    if len(encoded) > MAX_JSON_BYTES:  # a file we could not load again would brick the planet
+        msg = f"the planet is too large to save ({len(encoded):,} bytes; limit {MAX_JSON_BYTES:,})"
+        raise ProjectError(msg)
+    target = folder / PLANET_FILE
+    temp = folder / f"{PLANET_FILE}.tmp"
+    temp.write_text(encoded, encoding="utf-8")
+    temp.replace(target)
+
+
+def load_planet(folder: Path) -> Planet:
+    path = folder / PLANET_FILE
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        version = document["schema_version"]
+        if version != SCHEMA_VERSION:
+            msg = f"unsupported planet file version {version!r}"
+            raise ProjectError(msg)
+        # (JSON mode: strict validation wants strings for enums and lists for tuples)
+        config = _CONFIG.validate_json(json.dumps(document["config"]))
+        events = _EVENTS.validate_json(json.dumps(document["events"]))
+        layout = document["layout"]
+    except (OSError, ValueError, KeyError, TypeError, ValidationError) as exc:
+        msg = "the planet file could not be read"
+        raise ProjectError(msg) from exc
+    if len(events) > MAX_EVENTS:
+        msg = "the planet file holds too many events"
+        raise ProjectError(msg)
+    planet = build_planet(config, tuple(events))
+    if layout != planet.map.fingerprint():
+        msg = (
+            "this planet was made with a different version of the generator, so its regions no "
+            "longer match its history; it cannot be opened (re-create it with the same settings)"
+        )
+        raise ProjectError(msg)
+    return planet

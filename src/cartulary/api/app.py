@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from cartulary.api.planets import planet_router
 from cartulary.api.store import (
     SLUG_PATTERN,
     BusyError,
@@ -1290,6 +1291,7 @@ def create_app(
     def reroll_future(slug: Slug, body: RerollBody) -> dict[str, Any]:
         return mutate(slug, lambda p: reroll(p, body.from_time, variant=body.variant), heavy=True)
 
+    router.include_router(planet_router(root))
     app.include_router(router)
     app.state.store = store  # (exposed so tests can reach the store)
     # The browser UI (plain files, no build step) is served from the same origin as the API.

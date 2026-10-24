@@ -1,0 +1,557 @@
+// Cartulary: the planet page. One world, shown twice from one set of data: a flat projection and a
+// globe you can turn, both following the same timeline. No build step, no dependencies. All text
+// from the server is inserted with textContent only.
+import { TERRAIN_COLORS, decodeRle, drawPlaceMark, formatYear, hexToRgb, placeLabel, placeMark } from "./lib.js";
+import {
+  dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel,
+} from "./planet_lib.js";
+
+const $ = (selector) => document.querySelector(selector);
+const SPIN_DEGREES_PER_SECOND = 14;
+const LOG_SHOWN = 80;
+
+const S = {
+  slug: null,
+  summary: null,
+  width: 0,
+  height: 0,
+  regions: null, // Int32Array per raster pixel
+  terrain: null, // Uint8Array per raster pixel
+  regionInfo: [], // [{id, lat, lon, terrain, neighbors, ...}]
+  terrainColors: [],
+  world: null, // the state at S.time
+  events: [],
+  time: 0,
+  selected: null,
+  lon0: 20,
+  lat0: 20,
+  spinning: false,
+  playing: 0, // token of the running playback loop (0 = stopped)
+  flat: null, // the packed flat projection (also what the globe reads)
+  dragging: null,
+  generation: 0, // bumped on every planet switch: late replies for another planet are dropped
+};
+
+// ---- small helpers --------------------------------------------------------------------------
+
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "className") el.className = value;
+    else if (key.startsWith("on")) el.addEventListener(key.slice(2).toLowerCase(), value);
+    else if (value !== false && value !== null && value !== undefined) el.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+
+function toast(message, kind = "info") {
+  const el = h("div", { className: `toast ${kind === "error" ? "error" : ""}`, role: kind === "error" ? "alert" : "status" }, message);
+  $("#toasts").append(el);
+  setTimeout(() => el.remove(), kind === "error" ? 7000 : 3500);
+}
+
+async function api(path, { method = "GET", json } = {}) {
+  const response = await fetch(`/api${path}`, {
+    method,
+    headers: json ? { "Content-Type": "application/json" } : {},
+    body: json ? JSON.stringify(json) : undefined,
+  });
+  if (response.status === 204) return null;
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : `request failed (${response.status})`);
+  return body;
+}
+
+async function guard(work) {
+  try {
+    return await work();
+  } catch (error) {
+    toast(error.message, "error");
+    return undefined;
+  }
+}
+
+const peopleName = (id) => S.world?.peoples[id]?.name ?? S.summary?.peoples.find((p) => p.id === id)?.name ?? id;
+const regionName = (n) => `Region ${n}`;
+const textOf = (event) => eventText(event.text, peopleName, regionName);
+
+// ---- loading --------------------------------------------------------------------------------
+
+async function refreshList(select = null) {
+  const { planets } = await api("/planets");
+  const picker = $("#planet-select");
+  picker.replaceChildren(...planets.map((p) => h("option", { value: p.slug }, p.broken ? `${p.name} (unreadable)` : `${p.name} (${p.template}, ${p.peoples} peoples)`)));
+  $("#empty").hidden = planets.length > 0;
+  $("#planet-workspace").hidden = planets.length === 0;
+  $("#delete-planet").hidden = planets.length === 0;
+  if (!planets.length) {
+    S.slug = null;
+    return;
+  }
+  const target = select ?? (planets.some((p) => p.slug === S.slug) ? S.slug : planets[0].slug);
+  picker.value = target;
+  if (target !== S.slug) await loadPlanet(target);
+}
+
+async function loadPlanet(slug) {
+  const generation = ++S.generation;
+  stopPlaying();
+  clearTimeout(scrubTimer);
+  $("#status").textContent = "Loading…";
+  let loaded;
+  try {
+    loaded = await Promise.all([
+      api(`/planets/${slug}`), api(`/planets/${slug}/globe`), api(`/planets/${slug}/events`),
+    ]);
+  } catch (error) {
+    if (generation === S.generation) $("#status").textContent = "";
+    throw error;
+  }
+  const [summary, globe, events] = loaded;
+  if (generation !== S.generation) return;
+  S.slug = slug;
+  S.world = null; // (the old world's owners must not be read against the new planet's regions)
+  S.summary = summary;
+  S.width = globe.width;
+  S.height = globe.height;
+  S.regions = decodeRle(globe.region_rle, globe.width * globe.height);
+  S.terrain = Uint8Array.from(decodeRle(globe.terrain_rle, globe.width * globe.height));
+  S.regionInfo = globe.regions;
+  S.terrainColors = globe.legend.map((name) => hexToRgb(TERRAIN_COLORS[name]));
+  S.events = events.events;
+  S.eventsTruncated = events.truncated;
+  S.selected = null;
+  const slider = $("#time");
+  slider.min = String(summary.start_year);
+  slider.max = String(summary.end_year);
+  S.time = summary.end_year;
+  slider.value = String(S.time);
+  $("#flat").width = globe.width;
+  $("#flat").height = globe.height;
+  $("#flat-overlay").width = globe.width;
+  $("#flat-overlay").height = globe.height;
+  await loadWorld();
+  if (generation !== S.generation) return;
+  $("#status").textContent = `${summary.region_count} regions, ${summary.cells.toLocaleString()} cells, ${summary.event_count} events`;
+  render();
+}
+
+async function loadWorld() {
+  const generation = S.generation;
+  const time = S.time;
+  const world = await api(`/planets/${S.slug}/state?time=${time}`);
+  if (generation !== S.generation || time !== S.time) return false; // superseded: keep the newer one
+  S.world = world;
+  return true;
+}
+
+// ---- drawing --------------------------------------------------------------------------------
+
+function tints() {
+  const out = {};
+  const owners = S.world?.owners ?? [];
+  owners.forEach((owner, region) => {
+    if (owner !== null && owner !== undefined) out[region] = hexToRgb(S.world.peoples[owner].color);
+  });
+  return out;
+}
+
+function repaintFlat() {
+  S.flat = paintFlat(S.width, S.height, S.regions, S.terrain, S.terrainColors, tints(), {
+    selected: S.selected,
+    borders: $("#show-borders").checked,
+    ties: $("#show-ties").checked ? S.world?.vassals ?? [] : [],
+    owners: S.world?.owners ?? [],
+  });
+  const ctx = $("#flat").getContext("2d");
+  const image = ctx.createImageData(S.width, S.height);
+  new Uint32Array(image.data.buffer).set(S.flat);
+  ctx.putImageData(image, 0, 0);
+}
+
+/** The mark of each region's most important place, on a canvas where `at(info)` gives a position (or null). */
+function drawPlaces(ctx, at, radius) {
+  if (!$("#show-places").checked || !S.world?.places) return;
+  for (const [region, places] of Object.entries(S.world.places)) {
+    const mark = placeMark(places);
+    const info = S.regionInfo[Number(region)];
+    if (!mark || !info) continue;
+    const spot = at(info);
+    if (spot) drawPlaceMark(ctx, mark.kind, mark.ruin, spot[0], spot[1], radius);
+  }
+}
+
+function drawGlobe() {
+  const canvas = $("#globe");
+  const size = canvas.width;
+  const ctx = canvas.getContext("2d");
+  if (!S.globeImage || S.globeImage.width !== size) S.globeImage = ctx.createImageData(size, size);
+  paintGlobe(S.flat, S.width, S.height, size, S.lon0, S.lat0, new Uint32Array(S.globeImage.data.buffer), pack([14, 18, 28]));
+  ctx.putImageData(S.globeImage, 0, 0);
+  // the rim, and a ring on the selected region when it faces us
+  ctx.strokeStyle = "rgba(255,255,255,.25)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2);
+  ctx.stroke();
+  drawPlaces(ctx, (info) => globePosition(info.lon, info.lat, size, S.lon0, S.lat0), size / 90);
+  const info = S.selected === null ? null : S.regionInfo[S.selected];
+  if (info) {
+    const at = globePosition(info.lon, info.lat, size, S.lon0, S.lat0);
+    if (at) ring(ctx, at[0], at[1], size / 40);
+  }
+}
+
+function ring(ctx, x, y, radius) {
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(0,0,0,.7)";
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+}
+
+function drawFlatOverlay() {
+  const canvas = $("#flat-overlay");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const toPixel = ([lon, lat]) => {
+    const { col, row } = rasterPixel(lon, lat, S.width, S.height);
+    return [col + 0.5, row + 0.5];
+  };
+  // the edge of what the globe shows, as a line on the projection
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "rgba(255,255,255,.85)";
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  let previous = null;
+  for (let step = 0; step <= 120; step++) {
+    const angle = (step / 120) * Math.PI * 2;
+    const spot = globePoint(50 + 50 * Math.cos(angle) * 0.9999, 50 + 50 * Math.sin(angle) * 0.9999, 100, S.lon0, S.lat0);
+    if (!spot) continue;
+    const [x, y] = toPixel(spot);
+    if (previous && Math.abs(x - previous[0]) < S.width / 2) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
+    previous = [x, y];
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  drawPlaces(ctx, (info) => toPixel([info.lon, info.lat]), S.width / 190);
+  const [cx, cy] = toPixel([S.lon0, S.lat0]);
+  ring(ctx, cx, cy, 5);
+  const info = S.selected === null ? null : S.regionInfo[S.selected];
+  if (info) {
+    const [x, y] = toPixel([info.lon, info.lat]);
+    ring(ctx, x, y, 9);
+  }
+}
+
+function render() {
+  if (!S.world) return;
+  repaintFlat();
+  drawGlobe();
+  drawFlatOverlay();
+  renderTimeline();
+  renderPeoples();
+  renderRegion();
+  renderLog();
+}
+
+function renderTimeline() {
+  $("#year").textContent = formatYear(S.time);
+}
+
+function renderPeoples() {
+  const rows = Object.entries(S.world.peoples)
+    .map(([id, p]) => ({ id, ...p }))
+    .sort((a, b) => b.regions - a.regions || a.name.localeCompare(b.name));
+  const ties = new Map((S.world.vassals ?? []).map((v) => [v.vassal, v.suzerain]));
+  $("#peoples").replaceChildren(...rows.map((p) =>
+    h("div", { className: `people-row ${p.alive ? "" : "dead"}` },
+      h("span", { className: "name" }, h("span", { className: "swatch", style: `background:${p.color}` }), p.name,
+        ties.has(p.id) ? ` (vassal of ${peopleName(ties.get(p.id))})` : ""),
+      h("span", { className: "stats" }, p.alive ? `${p.regions} regions, ${p.population.toLocaleString()}` : "gone"))));
+}
+
+function renderRegion() {
+  const panel = $("#region");
+  if (S.selected === null) {
+    panel.replaceChildren(h("p", { className: "muted" }, "Click a region on either view."));
+    $("#centre").disabled = true;
+    return;
+  }
+  $("#centre").disabled = false;
+  const info = S.regionInfo[S.selected];
+  const owner = S.world.owners[S.selected];
+  const ownerName = owner ? peopleName(owner) : "Nobody";
+  const ruined = S.world.ruined?.[String(S.selected)];
+  const places = S.world.places?.[String(S.selected)] ?? [];
+  const touching = S.events.filter((e) => e.region === S.selected && e.time <= S.time).slice(-6).reverse();
+  const parts = [
+    h("p", {}, h("strong", {}, regionName(info.id)), ` · ${info.terrain}${info.coastal ? ", coastal" : ""} · ${info.cells} cells · ${info.lat.toFixed(1)}°, ${info.lon.toFixed(1)}°`),
+    h("p", {}, "Held by ", h("strong", {}, ownerName), ruined ? `. In ruins until ${formatYear(ruined)}.` : "."),
+    placeLabel(places) ? h("p", {}, `Known for ${placeLabel(places)}${places.length > 1 ? ` and ${places.length - 1} more place${places.length > 2 ? "s" : ""}` : ""}.`) : null,
+    h("div", {}, h("em", {}, "Borders"), ...info.neighbors.map((n) => h("div", { className: "neighbour-row" },
+      h("button", { type: "button", onclick: () => select(n, true) }, regionName(n)),
+      h("span", { className: "muted" }, S.world.owners[n] ? peopleName(S.world.owners[n]) : "unclaimed")))),
+    touching.length ? h("div", {}, h("em", {}, "Recent here"), ...touching.map((e) => h("div", { className: "muted" }, `${formatYear(e.time)}: ${textOf(e)}`))) : null,
+  ];
+  // (a bare null would be shown as the text "null": leave the entries that are not wanted out)
+  panel.replaceChildren(...parts.filter((part) => part !== null));
+}
+
+function renderLog() {
+  const shown = S.events.filter((e) => e.time <= S.time).slice(-LOG_SHOWN).reverse();
+  const note = S.eventsTruncated ? [h("p", { className: "muted" }, "Only the earliest events are listed; later ones are not shown here.")] : [];
+  $("#log").replaceChildren(...note, ...(shown.length ? shown.map((e) =>
+    h("div", { className: `event-row kind-${e.kind}`, tabindex: "0", role: "button", onclick: () => focusEvent(e), onkeydown: (k) => { if (k.key === "Enter") focusEvent(e); } },
+      h("span", { className: "when" }, formatYear(e.time)), h("span", { className: "what" }, textOf(e)))) : [h("p", { className: "muted" }, "Nothing has happened yet.")]));
+}
+
+// ---- interaction ----------------------------------------------------------------------------
+
+function select(region, faceIt = false) {
+  S.selected = region;
+  if (faceIt && region !== null) face(region);
+  render();
+}
+
+function face(region) {
+  const info = S.regionInfo[region];
+  if (info) [S.lon0, S.lat0] = [info.lon, Math.max(-85, Math.min(85, info.lat))];
+}
+
+function focusEvent(event) {
+  if (event.region !== null && event.region !== undefined) select(event.region, true);
+}
+
+function regionAt(col, row) {
+  const region = S.regions[row * S.width + col];
+  return region >= 0 ? region : null;
+}
+
+function hoverText(col, row) {
+  const [lon, lat] = pixelLonLat(col, row, S.width, S.height);
+  const region = regionAt(col, row);
+  const where = `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lon).toFixed(1)}°${lon >= 0 ? "E" : "W"}`;
+  if (region === null) return `${where} · open water`;
+  const owner = S.world?.owners[region];
+  return `${where} · ${regionName(region)} (${S.regionInfo[region].terrain}) · ${owner ? peopleName(owner) : "unclaimed"}`;
+}
+
+function setupFlat() {
+  const canvas = $("#flat");
+  const pixel = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      col: Math.max(0, Math.min(S.width - 1, Math.floor(((event.clientX - rect.left) / rect.width) * S.width))),
+      row: Math.max(0, Math.min(S.height - 1, Math.floor(((event.clientY - rect.top) / rect.height) * S.height))),
+    };
+  };
+  canvas.addEventListener("pointermove", (event) => {
+    if (!S.world) return;
+    const { col, row } = pixel(event);
+    $("#flat-hover").textContent = hoverText(col, row);
+  });
+  canvas.addEventListener("pointerleave", () => { $("#flat-hover").textContent = " "; });
+  canvas.addEventListener("click", (event) => {
+    if (!S.world) return;
+    const { col, row } = pixel(event);
+    select(regionAt(col, row));
+  });
+}
+
+function setupGlobe() {
+  const canvas = $("#globe");
+  const local = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const size = canvas.width;
+    return { x: ((event.clientX - rect.left) / rect.width) * size, y: ((event.clientY - rect.top) / rect.height) * size };
+  };
+  const under = (event) => {
+    const { x, y } = local(event);
+    const spot = globePoint(x, y, canvas.width, S.lon0, S.lat0);
+    if (!spot) return null;
+    const { col, row } = rasterPixel(spot[0], spot[1], S.width, S.height);
+    return { col, row };
+  };
+  const stopDragging = () => { S.dragging = null; canvas.classList.remove("dragging"); };
+  canvas.addEventListener("pointerdown", (event) => {
+    if (!S.world || event.button !== 0) return;
+    canvas.setPointerCapture(event.pointerId);
+    // (a click is resolved from where it began, however much the pointer jittered)
+    S.dragging = { ...local(event), moved: 0, lon0: S.lon0, lat0: S.lat0, start: under(event) };
+    canvas.classList.add("dragging");
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!S.world) return;
+    if (S.dragging) {
+      const now = local(event);
+      const dx = now.x - S.dragging.x;
+      const dy = now.y - S.dragging.y;
+      S.dragging.moved = Math.max(S.dragging.moved, Math.hypot(dx, dy));
+      if (S.dragging.moved >= 4) { // (less than that is a click that shook a little: the view stays)
+        [S.lon0, S.lat0] = dragView(S.dragging.lon0, S.dragging.lat0, dx, dy, canvas.width);
+        drawGlobe();
+        drawFlatOverlay();
+      }
+      return;
+    }
+    const cell = under(event);
+    $("#globe-hover").textContent = cell ? hoverText(cell.col, cell.row) : " ";
+  });
+  canvas.addEventListener("pointerup", () => {
+    if (!S.dragging) return;
+    const { moved, start } = S.dragging;
+    stopDragging();
+    if (moved < 4 && start) select(regionAt(start.col, start.row));
+  });
+  canvas.addEventListener("pointercancel", stopDragging);
+  canvas.addEventListener("lostpointercapture", stopDragging);
+  canvas.addEventListener("pointerleave", () => { if (!S.dragging) $("#globe-hover").textContent = " "; });
+  canvas.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") { // select the region at the middle of the view
+      event.preventDefault();
+      const spot = globePoint(canvas.width / 2, canvas.height / 2, canvas.width, S.lon0, S.lat0);
+      if (spot && S.world) {
+        const { col, row } = rasterPixel(spot[0], spot[1], S.width, S.height);
+        select(regionAt(col, row));
+      }
+      return;
+    }
+    const step = 10;
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+    const move = moves[event.key];
+    if (!move) return;
+    event.preventDefault();
+    S.lon0 = ((((S.lon0 + move[0] + 180) % 360) + 360) % 360) - 180;
+    S.lat0 = Math.max(-89, Math.min(89, S.lat0 + move[1]));
+    drawGlobe();
+    drawFlatOverlay();
+  });
+}
+
+// ---- time -----------------------------------------------------------------------------------
+
+function stopPlaying() {
+  S.playing = 0;
+  $("#play").textContent = "Play";
+  $("#play").setAttribute("aria-pressed", "false");
+}
+
+async function playFrom() {
+  const token = (S.playing = (S.playing % 1e9) + 1);
+  $("#play").textContent = "Pause";
+  $("#play").setAttribute("aria-pressed", "true");
+  const { start_year: start, end_year: end } = S.summary;
+  if (S.time >= end) S.time = start;
+  while (S.playing === token) {
+    const step = ((end - start) / 240) * Number($("#speed").value); // (the speed can change mid-play)
+    S.time = Math.min(end, S.time + step);
+    $("#time").value = String(S.time);
+    const ok = await guard(loadWorld);
+    if (S.playing !== token) return;
+    if (ok) render();
+    if (S.time >= end) break;
+    await new Promise((resolve) => setTimeout(resolve, 90));
+  }
+  if (S.playing === token) stopPlaying();
+}
+
+let scrubTimer = null;
+function scrub() {
+  stopPlaying();
+  S.time = Number($("#time").value);
+  renderTimeline();
+  clearTimeout(scrubTimer);
+  scrubTimer = setTimeout(async () => {
+    if (await guard(loadWorld)) render();
+  }, 60);
+}
+
+let lastFrame = 0;
+function spinLoop(now) {
+  if (!S.spinning) return; // (the loop only runs while the globe spins)
+  if (S.world && !S.dragging) {
+    const seconds = Math.min(0.1, (now - lastFrame) / 1000);
+    S.lon0 = ((((S.lon0 + SPIN_DEGREES_PER_SECOND * seconds + 180) % 360) + 360) % 360) - 180;
+    drawGlobe();
+    drawFlatOverlay();
+  }
+  lastFrame = now;
+  requestAnimationFrame(spinLoop);
+}
+
+// ---- new planet, delete ---------------------------------------------------------------------
+
+function slugOf(name) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "planet";
+}
+
+async function createPlanet(form) {
+  const data = new FormData(form);
+  const name = String(data.get("name")).trim();
+  const years = Number(data.get("years"));
+  const existing = new Set([...$("#planet-select").options].map((o) => o.value));
+  let slug = slugOf(name);
+  for (let n = 2; existing.has(slug); n++) slug = `${slugOf(name)}-${n}`;
+  $("#status").textContent = "Simulating…";
+  const submit = $("#new-form button[type=\"submit\"]");
+  submit.disabled = true;
+  const made = await guard(() => api("/planets", {
+    method: "POST",
+    json: {
+      slug, name, template: data.get("template"), seed: Number(data.get("seed")),
+      frequency: Number(data.get("frequency")), peoples: Number(data.get("peoples")), end_year: years,
+    },
+  }));
+  $("#status").textContent = "";
+  submit.disabled = false;
+  if (!made) return;
+  S.slug = null;
+  await refreshList(slug);
+  toast(`${name} is ready.`);
+}
+
+function setupControls() {
+  $("#planet-select").addEventListener("change", (e) => guard(() => loadPlanet(e.target.value)));
+  $("#new-planet").addEventListener("click", () => $("#new-dialog").showModal());
+  $("#cancel-new").addEventListener("click", () => $("#new-dialog").close());
+  $("#new-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    $("#new-dialog").close();
+    createPlanet(event.target);
+  });
+  $("#delete-planet").addEventListener("click", async () => {
+    const slug = S.slug;
+    if (!slug || !window.confirm(`Delete the planet "${slug}" and its history?`)) return;
+    await guard(() => api(`/planets/${slug}?confirm=${encodeURIComponent(slug)}`, { method: "DELETE" }));
+    S.slug = null;
+    await guard(() => refreshList());
+  });
+  $("#play").addEventListener("click", () => { if (S.playing) stopPlaying(); else playFrom(); });
+  $("#time").addEventListener("input", scrub);
+  $("#spin").addEventListener("click", () => {
+    S.spinning = !S.spinning;
+    $("#spin").setAttribute("aria-pressed", String(S.spinning));
+    $("#spin").textContent = S.spinning ? "Stop spinning" : "Spin";
+    if (S.spinning) { lastFrame = performance.now(); requestAnimationFrame(spinLoop); }
+  });
+  $("#centre").addEventListener("click", () => { if (S.selected !== null) { face(S.selected); render(); } });
+  for (const id of ["show-borders", "show-ties", "show-places"]) $(`#${id}`).addEventListener("change", () => { if (S.world) render(); });
+}
+
+async function main() {
+  setupControls();
+  setupFlat();
+  setupGlobe();
+  await guard(() => refreshList());
+}
+
+main();

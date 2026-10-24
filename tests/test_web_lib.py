@@ -51,8 +51,11 @@ def test_the_place_key_and_marker_drawing_cover_every_kind_of_place() -> None:
     block = lib[lib.index("export const PLACE_LABELS") :]
     block = block[: block.index("};")]
     assert re.findall(r"(\w+):", block) == list(PLACE_KINDS)  # the key lists them all, in order
-    main = (web / "main.js").read_text()
-    drawing = main[main.index("function drawPlaceMark") : main.index("function drawPlaces")]
+    drawing = lib[
+        lib.index("export function drawPlaceMark") : lib.index("export const SIDE_MIN_REM")
+    ]
+    for page in ("main.js", "planet.js"):  # (both pages draw them with the one shared function)
+        assert "drawPlaceMark" in (web / page).read_text()
     for kind in PLACE_KINDS:
         if kind != "city":  # (a city is the default square)
             assert f'"{kind}"' in drawing, f"{kind} has no marker shape"

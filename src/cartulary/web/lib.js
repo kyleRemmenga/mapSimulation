@@ -444,6 +444,38 @@ export function placeLabel(places) {
   return chosen && typeof chosen.name === "string" ? chosen.name : "";
 }
 
+/** Draws one place marker of `kind` centred on (x, y): a ruin is hollow and grey. */
+export function drawPlaceMark(ctx, kind, ruin, x, y, r) {
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = ruin ? "#555" : "#111";
+  ctx.fillStyle = ruin ? "rgba(255,255,255,0)" : "#fff";
+  ctx.beginPath();
+  if (kind === "capital") {
+    for (let k = 0; k < 10; k++) { // a five-pointed star
+      const rad = k % 2 === 0 ? r * 1.5 : r * 0.65;
+      const a = -Math.PI / 2 + (k * Math.PI) / 5;
+      ctx.lineTo(x + rad * Math.cos(a), y + rad * Math.sin(a));
+    }
+    ctx.closePath();
+  } else if (kind === "fortress") {
+    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r); ctx.lineTo(x - r, y + r); ctx.closePath();
+  } else if (kind === "port") {
+    ctx.arc(x, y, r * 0.9, 0, 2 * Math.PI);
+  } else if (kind === "holy_site") {
+    ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
+  } else if (kind === "monument") {
+    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+  } else if (kind === "battlefield") {
+    ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
+  } else {
+    ctx.rect(x - r * 0.8, y - r * 0.8, r * 1.6, r * 1.6); // a city, or anything unknown
+  }
+  if (kind !== "holy_site" && kind !== "battlefield") ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 export const SIDE_MIN_REM = 24;
 export const SIDE_MAX_REM = 60;
 export const SIDE_DEFAULT_REM = 32;

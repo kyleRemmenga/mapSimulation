@@ -184,3 +184,16 @@ def test_the_flat_projection_and_the_globe_name_the_same_place_for_a_click() -> 
         row = int((90.0 - spot[1]) / 180.0 * 60)
         assert abs(int(col_img[py, px, 0]) - col) <= 1
         assert abs(int(row_img[py, px, 0]) - row) <= 1
+
+
+@settings(max_examples=12, deadline=None)
+@given(frequency=st.integers(3, 30), seed=st.integers(0, 10_000))
+def test_the_fast_nearest_cell_search_agrees_with_brute_force(frequency: int, seed: int) -> None:
+    from cartulary.planet.render import nearest_cells
+
+    sphere = make_sphere(frequency)
+    rng = np.random.default_rng(seed)
+    directions = rng.normal(size=(400, 3))
+    directions /= np.linalg.norm(directions, axis=1)[:, None]
+    brute = (directions @ sphere.points.T).argmax(axis=1)
+    assert np.array_equal(nearest_cells(sphere, directions), brute)

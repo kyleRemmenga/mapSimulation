@@ -1,0 +1,47 @@
+/* The planet page: two views of one world side by side, a timeline, and a side panel. */
+.planet-page { min-height: 100vh; }
+#planet-workspace {
+  display: grid; gap: .75rem 1rem; padding: .75rem 1rem 2rem;
+  grid-template-columns: minmax(0, 1fr) clamp(18rem, 26vw, 26rem);
+  grid-template-areas: "stage side";
+  align-items: start;
+}
+.planet-stage { grid-area: stage; display: grid; gap: .75rem; min-width: 0; }
+.views { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start; }
+.timeline { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; padding: .5rem .75rem; }
+.timeline input[type="range"] { flex: 1 1 14rem; min-width: 8rem; }
+.timeline output { min-width: 6rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.side { grid-area: side; display: grid; gap: .5rem; max-height: calc(100vh - var(--topbar-h) - 1.5rem); overflow: auto; position: sticky; top: calc(var(--topbar-h) + .5rem); }
+.side details { background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; padding: .35rem .6rem; }
+.side summary { cursor: pointer; font-weight: 600; }
+.view { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; padding: .5rem; }
+.view figcaption { display: flex; gap: .5rem .75rem; align-items: center; flex-wrap: wrap; margin-bottom: .4rem; }
+.view figcaption .muted { font-size: .85rem; }
+.canvas-wrap { position: relative; line-height: 0; }
+.canvas-wrap canvas { width: 100%; height: auto; display: block; border-radius: .3rem; }
+.canvas-wrap #flat-overlay { position: absolute; inset: 0; pointer-events: none; }
+.canvas-wrap.round { max-width: 34rem; margin-inline: auto; }
+#flat { cursor: crosshair; }
+#globe { cursor: grab; touch-action: none; background: #0e121c; }
+#globe.dragging { cursor: grabbing; }
+.hover { margin: .35rem 0 0; min-height: 1.3em; font-size: .85rem; }
+.empty { padding: 2rem 1rem; }
+.swatch { display: inline-block; width: .8rem; height: .8rem; border-radius: .2rem; margin-right: .4rem; vertical-align: -.1rem; border: 1px solid rgba(0,0,0,.35); }
+.people-row, .event-row, .neighbour-row { display: flex; gap: .5rem; align-items: baseline; padding: .15rem 0; }
+.people-row { justify-content: space-between; }
+.people-row .name { flex: 1; min-width: 0; }
+.people-row.dead .name { text-decoration: line-through; opacity: .6; }
+.people-row .stats { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.event-row { cursor: pointer; border-radius: .3rem; padding: .2rem .25rem; }
+.event-row:hover, .event-row:focus-visible { background: var(--panel-2); }
+.event-row .when { color: var(--muted); font-size: .8rem; min-width: 4.5rem; font-variant-numeric: tabular-nums; }
+.event-row .what { flex: 1; }
+.event-row.kind-war_declared .what, .event-row.kind-war_ended .what { color: var(--danger); }
+#new-dialog form { display: grid; gap: .6rem; min-width: min(24rem, 90vw); }
+#new-dialog label { display: grid; gap: .2rem; }
+#new-dialog menu { display: flex; gap: .5rem; justify-content: flex-end; padding: 0; margin: .25rem 0 0; }
+@media (max-width: 900px) {
+  #planet-workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "stage" "side"; }
+  .views { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; max-height: none; }
+}

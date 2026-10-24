@@ -14,7 +14,55 @@ from numpy.typing import NDArray
 from cartulary.mapgrid import DEFAULT_PALETTE, Terrain
 from cartulary.planet.sphere import Sphere
 
-_CHUNK_ENTRIES = 2**24  # pixel x cell products held at once (about 64 MB of float32)
+_CHUNK_ENTRIES = 2**23  # pixel x cell products held at once (about 64 MB of float64)
+
+
+def _directions(width: int, height: int) -> NDArray[np.float64]:
+    """Unit vectors of the pixel centres of a ``width`` x ``height`` equirectangular image."""
+    lon = (np.arange(width) + 0.5) / width * 2.0 * math.pi - math.pi
+    lat = math.pi / 2.0 - (np.arange(height) + 0.5) / height * math.pi
+    lon_grid, lat_grid = np.meshgrid(lon, lat)
+    return np.stack(
+        [
+            (np.cos(lat_grid) * np.cos(lon_grid)).ravel(),
+            (np.cos(lat_grid) * np.sin(lon_grid)).ravel(),
+            np.sin(lat_grid).ravel(),
+        ],
+        axis=1,
+    )
+
+
+def nearest_cells(sphere: Sphere, directions: NDArray[np.float64]) -> NDArray[np.int32]:
+    """The cell nearest each unit vector in ``directions`` (an (n, 3) array).
+
+    A coarse set of directions is matched against every cell, and each direction then walks the
+    sphere's neighbour graph from the cell of its nearest coarse neighbour to the nearest cell: the
+    graph is close to a Delaunay triangulation, on which that walk always ends at the nearest
+    point, so this agrees with a brute-force search while costing a few dozen steps per pixel.
+    """
+    points = sphere.points
+    coarse = _directions(64, 32)
+    first = np.empty(len(coarse), dtype=np.int64)
+    chunk = max(1, _CHUNK_ENTRIES // len(points))
+    for start in range(0, len(coarse), chunk):
+        first[start : start + chunk] = (coarse[start : start + chunk] @ points.T).argmax(axis=1)
+    lon = np.arctan2(directions[:, 1], directions[:, 0])
+    lat = np.arcsin(np.clip(directions[:, 2], -1.0, 1.0))
+    col = np.clip(((lon + math.pi) / (2.0 * math.pi) * 64).astype(np.intp), 0, 63)
+    row = np.clip(((math.pi / 2.0 - lat) / math.pi * 32).astype(np.intp), 0, 31)
+    guess = first[row * 64 + col]
+    table = np.array(
+        [list(around) + [cell] * (6 - len(around)) for cell, around in enumerate(sphere.neighbors)],
+        dtype=np.int64,
+    )
+    for _ in range(200):
+        around = np.concatenate([guess[:, None], table[guess]], axis=1)  # (n, 7)
+        score = np.einsum("nk,nck->nc", directions, points[around])
+        best = around[np.arange(len(guess)), score.argmax(axis=1)]
+        if np.array_equal(best, guess):
+            break
+        guess = best
+    return guess.astype(np.int32)
 
 
 def cell_raster(sphere: Sphere, width: int, height: int) -> NDArray[np.int32]:
@@ -22,25 +70,7 @@ def cell_raster(sphere: Sphere, width: int, height: int) -> NDArray[np.int32]:
 
     Row 0 is the north pole's edge and column 0 is longitude -180; pixel centres are sampled.
     """
-    lon = (np.arange(width) + 0.5) / width * 2.0 * math.pi - math.pi
-    lat = math.pi / 2.0 - (np.arange(height) + 0.5) / height * math.pi
-    lon_grid, lat_grid = np.meshgrid(lon, lat)
-    direction = np.stack(
-        [
-            (np.cos(lat_grid) * np.cos(lon_grid)).ravel(),
-            (np.cos(lat_grid) * np.sin(lon_grid)).ravel(),
-            np.sin(lat_grid).ravel(),
-        ],
-        axis=1,
-    ).astype(np.float32)
-    points = sphere.points.astype(np.float32)
-    nearest = np.empty(len(direction), dtype=np.int32)
-    chunk = max(1, _CHUNK_ENTRIES // len(points))
-    for start in range(0, len(direction), chunk):
-        nearest[start : start + chunk] = (direction[start : start + chunk] @ points.T).argmax(
-            axis=1
-        )
-    return nearest.reshape(height, width)
+    return nearest_cells(sphere, _directions(width, height)).reshape(height, width)
 
 
 def terrain_colors(cells: NDArray[np.uint8]) -> NDArray[np.uint8]:
