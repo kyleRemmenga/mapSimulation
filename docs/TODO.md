@@ -37,7 +37,6 @@ Add one with `/todo <idea>` or by editing this file.
 - [ ] Rename the project to Cartulary: the Python package (`mapsimulation`), the repo and folder, the README and docs, the web UI title and header. Needs a decision on whether saved projects and existing imports keep working (a package rename touches every import and the `python -m mapsimulation.api` command).
 
 ## Inbox
-- [ ] Bug report: planets may not be saving (the DM's report; not reproduced yet). Check by creating a planet, restarting the server with the same `--root`, and reloading the page. Planets are stored in a hidden `<root>/.planets/<slug>/planet.json`, apart from the flat projects, so they may look missing if the server was started with a different `--root` or the folder is hidden; also check for a failure that the page only shows briefly as a toast, an old schema-1 planet file that is now refused, and the "unreadable" entries in the planet list.
 - [ ] A province that secedes after drifting regionally should take its regional culture as its inherited one, and a regional culture could feed `kinship` (today it is lore only).
 (new ideas land here; sort them into a heading when we next look)
 
