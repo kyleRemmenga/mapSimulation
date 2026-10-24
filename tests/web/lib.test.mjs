@@ -265,7 +265,11 @@ test("describeWar copes with missing lore, open wars, stalemates and civil wars"
 
 test("describeRuler gives a title, a span and how they came to power", () => {
   const sitting = describeRuler({ title: "Doric II the Bold", start: 12, end: null, reason: "usurpation" });
-  assert.deepEqual(sitting, { title: "Doric II the Bold", span: "Year 12 to the present", note: "Seized power" });
+  assert.deepEqual(sitting, { title: "Doric II the Bold", span: "Year 12 to the present", note: "Seized power", deeds: [] });
+  const figure = describeRuler({ title: "Doric the Conqueror", start: 1, end: 5, reason: "heir", gift: "conqueror", deeds: ["Led the Conqueror's War", 7] });
+  assert.equal(figure.note, "Came to power as heir. Key figure: a conqueror");
+  assert.deepEqual(figure.deeds, ["Led the Conqueror's War"]);
+  assert.deepEqual(describeRuler({ title: "X", start: 1, reason: "heir", deeds: ["ignored"] }).deeds, []); // (an ordinary ruler has none)
   assert.equal(describeRuler({ title: "X", start: -5, end: 3, reason: "founding" }).span, "5 BE to Year 3");
   assert.equal(describeRuler({ title: "X", start: 1, end: 2, reason: "something new" }).note, "");
   assert.equal(describeRuler({ title: "X", start: 1, reason: "secession" }).note, "Led the breakaway");

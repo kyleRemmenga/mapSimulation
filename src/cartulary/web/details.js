@@ -59,9 +59,10 @@ export function renderPeopleDetails(panel, detail, person, status, ctx) {
   const steps = (list) => list.map((step) => h("div", { className: "relation" },
     h("strong", {}, step.title), h("span", { className: "stats" }, step.span), step.note ? h("span", { className: "stats" }, step.note) : null));
   const rulerRow = (ruler) => {
-    const { title, span, note } = describeRuler(ruler);
+    const { title, span, note, deeds } = describeRuler(ruler);
     return h("div", { className: "relation" }, h("strong", {}, title), h("span", { className: "stats" }, span),
-      note ? h("span", { className: "stats" }, note) : null);
+      note ? h("span", { className: "stats" }, note) : null,
+      ...deeds.map((deed) => h("span", { className: "stats" }, deed)));
   };
   const warCard = (war) => {
     const { title, status: kind, lines } = describeWar(war, person.id, nameOf, regionName);
