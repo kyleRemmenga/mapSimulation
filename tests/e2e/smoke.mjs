@@ -795,7 +795,8 @@ await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
   const flat = await page.locator("#flat").boundingBox();
   for (const fraction of [0.2, 0.3, 0.4, 0.5, 0.6]) {
     await page.mouse.click(flat.x + flat.width * fraction, flat.y + flat.height * 0.45);
-    if (await page.locator("#region strong").count()) break;
+    // (the panel fills a moment after the click; a slow runner must not count it as a miss)
+    if (await page.locator("#region strong").first().waitFor({ timeout: 1500 }).then(() => true, () => false)) break;
   }
   assert.ok(await page.locator("#region strong").count(), "clicking the projection selects a region");
   assert.equal(await page.isDisabled("#centre"), false);
@@ -861,7 +862,8 @@ await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
   // the DM's hand and the event editor: order a disaster, see it pinned as ours, reword it, delete it
   for (const fraction of [0.2, 0.3, 0.4, 0.5, 0.6]) {
     await page.mouse.click(flat.x + flat.width * fraction, flat.y + flat.height * 0.45);
-    if (await page.locator("#region strong").count()) break;
+    // (the panel fills a moment after the click; a slow runner must not count it as a miss)
+    if (await page.locator("#region strong").first().waitFor({ timeout: 1500 }).then(() => true, () => false)) break;
   }
   if (!(await page.evaluate(() => document.querySelector('[data-fold="hand"]').open))) await page.click('[data-fold="hand"] > summary');
   await page.fill('#hand input[name="time"]', "100");
