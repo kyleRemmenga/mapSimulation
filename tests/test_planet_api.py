@@ -870,3 +870,16 @@ def test_settings_can_repair_an_unreadable_planet_and_a_missing_one_is_a_404(
     assert client.put("/api/planets/gaia", json=settings).status_code == 200
     assert client.get("/api/planets/gaia").status_code == 200
     assert client.put("/api/planets/nope", json=settings).status_code == 404
+
+
+def test_an_old_schema_planet_is_listed_as_unreadable(client: TestClient, tmp_path: Path) -> None:
+    make(client)
+    folder = tmp_path / ".planets" / "gaia"
+    path = folder / PLANET_FILE
+    if not path.exists():  # (the fixture's root may differ: find the saved file)
+        path = next(tmp_path.rglob(PLANET_FILE))
+    document = json.loads(path.read_text())
+    document["schema_version"] = 1
+    path.write_text(json.dumps(document))
+    listed = client.get("/api/planets").json()["planets"]
+    assert [(p["slug"], p["broken"]) for p in listed] == [("gaia", True)]

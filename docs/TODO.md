@@ -45,7 +45,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Inbox
 - [ ] Bug report: planets may not be saving (the DM's report; not reproduced yet). Check by creating a planet, restarting the server with the same `--root`, and reloading the page. Planets are stored in a hidden `<root>/.planets/<slug>/planet.json`, apart from the flat projects, so they may look missing if the server was started with a different `--root` or the folder is hidden; also check for a failure that the page only shows briefly as a toast, an old schema-1 planet file that is now refused, and the "unreadable" entries in the planet list.
-- [ ] Several projects at once: keep and work on more than one world at the same time. Projects (and planets) are already saved side by side, so this needs pinning down: several open at once in the page (tabs or a switcher that keeps each one's view), running two simulations without one refusing the other (a project's change takes a fail-fast lock and heavy work has a few global slots), or keeping several saved versions of one world to branch from.
 - [ ] Share the page code the planet page copied from `main.js` (`h`, `section`, `setChildren`, and the people-details builder in `planet_details.js`) so the flat and planet pages use one set; `main.js` has slightly different `h` semantics, so move it carefully.
 - [ ] Isolation could also drift a cut-off province's culture without a full secession (a regional culture inside one realm).
 (new ideas land here; sort them into a heading when we next look)

@@ -93,7 +93,8 @@ async function refreshList(select = null) {
     S.slug = null;
     return;
   }
-  const target = select ?? (planets.some((p) => p.slug === S.slug) ? S.slug : planets[0].slug);
+  const readable = planets.filter((p) => !p.broken); // (an unreadable one must not be the default)
+  const target = select ?? (planets.some((p) => p.slug === S.slug) ? S.slug : (readable[0] ?? planets[0]).slug);
   picker.value = target;
   if (target !== S.slug) await loadPlanet(target);
 }
