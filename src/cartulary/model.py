@@ -128,6 +128,7 @@ class EventKind(StrEnum):
     CULTURE = "culture"  # a people founds, inherits, drifts into or adopts a culture
     FAITH = "faith"  # a people founds, adopts, splits from or forsakes a faith
     PLACE = "place"  # a named place is founded on the map, or falls to ruin (lore: decides nothing)
+    ZONE = "zone"  # the DM paints (or lifts) a dead zone over some regions: land hard to live on
     NOTE = "note"  # free-form DM entry
 
 

@@ -1,10 +1,12 @@
 """Request bodies and views shared by the flat-project and planet routes (editing and the hand)."""
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
 from cartulary.edit import EditWarning, Mode
+from cartulary.sim.state import MAX_ZONE_REGIONS
+from cartulary.zones import MAX_ZONE_CELLS
 
 
 class EditBody(BaseModel):
@@ -23,6 +25,46 @@ class HandBody(BaseModel):
     severity: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = 0.5
     gift: Annotated[str, Field(max_length=20)] | None = None  # crown_figure: a lore.GIFTS gift
     name: Annotated[str, Field(max_length=120)] | None = None  # crown_figure: the figure's name
+
+
+Year = Annotated[float, Field(ge=-1e12, le=1e12, allow_inf_nan=False)]
+MinCover = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+
+
+class ZonePreviewBody(BaseModel):
+    """Painted cells of a flat map, ``[x, y]`` each (origin top-left): which regions would a zone
+    cover? A region counts when at least ``min_cover`` of its cells are painted."""
+
+    cells: Annotated[
+        list[tuple[Annotated[int, Field(ge=0, le=10**9)], Annotated[int, Field(ge=0, le=10**9)]]],
+        Field(max_length=MAX_ZONE_CELLS),
+    ]
+    min_cover: MinCover = 0.5
+
+
+class PlanetZonePreviewBody(BaseModel):
+    """Painted sphere cells (indexes) and/or whole regions picked by id."""
+
+    cells: Annotated[
+        list[Annotated[int, Field(ge=0, le=10**9)]], Field(max_length=MAX_ZONE_CELLS)
+    ] = []
+    regions: Annotated[
+        list[Annotated[int, Field(ge=0, le=10**9)]], Field(max_length=MAX_ZONE_REGIONS)
+    ] = []
+    min_cover: MinCover = 0.5
+
+
+class ZoneBody(BaseModel):
+    """Lay (``paint``) or lift (``clear``) a dead zone over ``regions`` from ``time`` on."""
+
+    action: Literal["paint", "clear"] = "paint"
+    time: Year
+    regions: Annotated[
+        list[Annotated[int, Field(ge=0, le=10**9)]], Field(max_length=MAX_ZONE_REGIONS)
+    ]
+    strength: Annotated[float, Field(gt=0.0, le=1.0, allow_inf_nan=False)] = 1.0
+    until: Year | None = None
+    label: Annotated[str, Field(max_length=120)] | None = None
 
 
 class RerollBody(BaseModel):

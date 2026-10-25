@@ -304,6 +304,36 @@ await page.click('#panel-log button:has-text("Make it so")');
 await page.waitForSelector("#confirm-dialog[open]");
 await page.click("#confirm-ok");
 await page.waitForSelector(".toast:has-text('It happens')");
+// a dead zone: paint an area with the brush, the preview lists the regions under it, declare it from a year,
+// and the history gains a pinned zone event while the state shows a dead scar over those regions
+{
+  await page.click("#tab-log");
+  await openFold(page, "log-zone");
+  await page.selectOption('#panel-log select[aria-label="Brush size"]', "12");
+  await page.click("#zone-brush");
+  await page.waitForSelector("#mode-hint:not([hidden])");
+  assert.ok(await page.isDisabled("#zone-apply"), "nothing painted yet: nothing to declare");
+  await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.52, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(() => /\d+ regions?:/.test(document.querySelector("#zone-status").textContent) && !document.querySelector("#zone-apply").disabled, null, { timeout: 15000 });
+  await assertNoStrayText(page, "#panel-log");
+  await page.fill("#zone-time", "60");
+  await page.fill("#zone-label", "Ashen Waste");
+  await page.click("#zone-apply");
+  await page.waitForSelector("#confirm-dialog[open]");
+  await page.click("#confirm-ok");
+  await page.waitForSelector(".toast:has-text('zone is declared')");
+  const slug = await page.evaluate(() => localStorage.getItem("slug"));
+  const scars = await page.evaluate(async (s) => (await (await fetch(`/api/projects/${s}/state`)).json()).scars, slug);
+  assert.ok(Object.values(scars).some((scar) => scar.kind === "dead"), `a dead scar stands at the end: ${JSON.stringify(scars)}`);
+  assert.equal(await page.isHidden("#mode-hint"), true, "the brush is put down once the zone is declared");
+  await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Disaster');
+  await page.waitForFunction(() => document.querySelector("#panel-log").innerText.includes("dead zone"), null, { timeout: 15000 });
+  await page.click('#panel-log [aria-label="Filter by kind of event"] >> text=Disaster'); // off again
+  await assertNoStrayText(page, "#panel-log");
+}
 // a people can be ordered out of history too (one picker only)
 await page.click("#tab-log");
 await page.selectOption('#panel-log select[name="order"]', "extinction");
@@ -383,7 +413,7 @@ await page.click("#layers > summary");
 await page.uncheck("#show-places");
 assert.ok(await page.locator("#place-key").isHidden(), "the key hides with the markers");
 assert.ok(await page.locator("#scar-key").isVisible(), "the scar key stays while scars are shown");
-assert.equal(await page.locator("#scar-key canvas").count(), 2, "one drawn mark each for a lake and rich ore");
+assert.equal(await page.locator("#scar-key canvas").count(), 3, "one drawn mark each for a lake, rich ore and a dead zone");
 await page.uncheck("#show-scars");
 assert.ok(await page.locator("#place-key-wrap").isHidden(), "the heading goes when neither is shown");
 await page.check("#show-scars");
@@ -888,6 +918,28 @@ await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
   page.once("dialog", (d) => d.accept());
   await page.click('#edit-dialog button.danger');
   await page.waitForFunction(() => !document.querySelector("#log").innerText.includes("The Great Flood of the smoke test."), null, { timeout: 30000 });
+  await page.uncheck("#log-pinned");
+
+  // a dead zone: pick regions on the flat view, declare the zone from a year, and see the state and log carry it
+  await openFold(page, "zone");
+  await page.click("#zone-pick");
+  assert.equal(await page.getAttribute("#zone-pick", "aria-pressed"), "true");
+  for (const fraction of [0.2, 0.3, 0.4, 0.5, 0.6]) {
+    await page.mouse.click(flat.x + flat.width * fraction, flat.y + flat.height * 0.45);
+    if (await page.locator("#zone-apply:not([disabled])").waitFor({ timeout: 1500 }).then(() => true, () => false)) break;
+  }
+  assert.match(await page.locator("#zone-status").innerText(), /\d+ regions?:/, "the picked regions are listed");
+  await assertNoStrayText(page, "#zone");
+  await page.fill("#zone-time", "120");
+  page.once("dialog", (d) => d.accept());
+  await page.click("#zone-apply");
+  await page.waitForFunction(async () => {
+    const state = await (await fetch("/api/planets/smoke/state")).json();
+    return Object.values(state.scars).some((scar) => scar.kind === "dead");
+  }, null, { timeout: 30000 });
+  await page.check("#log-pinned");
+  await page.waitForFunction(() => /dead zone/.test(document.querySelector("#log").innerText), null, { timeout: 30000 });
+  await assertNoStrayText(page, "#log");
   await page.uncheck("#log-pinned");
 
   // dragging the globe turns it (the picture changes) and a click on it selects too

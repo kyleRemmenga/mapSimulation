@@ -70,6 +70,14 @@ place      event.region (a region on the map) and payload.action (one of lore.PL
            region and payload.cause (one of lore.PLACE_CAUSES); it becomes a ruin. Places are
            lore, except that a standing one raises its region's capacity by SimParams.place_effect
            (``place_boost``). Who holds one is whoever owns its region now.
+zone       actors=() and payload.action "paint" or "clear"; payload.regions (distinct region ids on
+           the map, at most MAX_ZONE_REGIONS); event.region, if set, is one of them. "paint" lays a
+           ``dead`` scar from the event's time over every region: payload.strength (0, 1], optional
+           payload.until (a later year; null or absent = for ever) and payload.label (text). It
+           replaces whatever scar stood there. "clear" ends the dead scars standing on those
+           regions at the event's time (at least one must stand); other scars are left alone. The
+           DM's order, never the engine's: it acts whatever ``scar_effect`` is, draws nothing, and
+           its holders' growth is committed first.
 succession actors=(people,), alive; payload.figure {id, name, number?, epithet?, gift?, renown?}
            (the new ruler; a gift, one of lore.GIFTS, makes them a key figure and needs a renown
            of 0.5..1) and payload.reason (one of lore.SUCCESSION_REASONS). Replaces the people's
@@ -153,13 +161,16 @@ TRADE_ROUTE_CAP = 3  # routes beyond this add no further capacity (and the engin
 # Scars: a region's time-stamped trait laid over its terrain (the map, regions and layout never
 # change). A lake (water: little or no capacity, unsettleable, a barrier), rich ground (a mining
 # bonanza: more capacity and value), a mountain (hook: harder to live on and to cross) or a dead
-# zone (hook: hard to live on, a barrier). Recorded in a disaster's payload (``payload.scars``)
-# so changing ``SimParams`` later cannot invalidate history; sea links ignore them.
+# zone (hard to live on, a barrier; laid only by the DM's ``zone`` event). Recorded in a disaster's
+# or zone's payload so changing ``SimParams`` later cannot invalidate history; sea links ignore
+# them.
 SCAR_KINDS = ("lake", "rich", "mountain", "dead")
-SCAR_BLOCKS_SETTLEMENT = 0.9  # a lake of at least this strength cannot be founded in or settled
+SCAR_BLOCKS_SETTLEMENT = 0.9  # a lake or dead zone this strong cannot be founded in or settled
 SCAR_RICH_CAPACITY = 0.75  # capacity gained per unit of a rich zone's strength
 SCAR_MOUNTAIN_LOSS = 0.5  # capacity lost per unit of a mountain scar's strength
-SCAR_DEAD_LOSS = 0.8  # capacity lost per unit of a dead zone's strength
+SCAR_DEAD_LOSS = 0.95  # capacity lost per unit of a dead zone's strength (5% always remains)
+MAX_ZONE_REGIONS = 5000  # most regions one ``zone`` event may name
+ZONE_ACTIONS = ("paint", "clear")
 SCAR_RICH_VALUE = 1.0  # value gained per unit of a rich zone's strength (times ``land_value``)
 MAX_VASSALS = 3  # vassals one suzerain holds (the engine takes no more; the reducer refuses more)
 MAX_POPULATION = 1e12
@@ -373,9 +384,13 @@ class WorldState:
         return scar if scar is not None and scar.stands(time) else None
 
     def scar_blocks(self, region: int, time: float) -> bool:
-        """Is ``region`` a lake nobody may found or settle at ``time``?"""
+        """Is ``region`` a lake or dead zone nobody may found or settle at ``time``?"""
         scar = self.scar_at(region, time)
-        return scar is not None and scar.kind == "lake" and scar.strength >= SCAR_BLOCKS_SETTLEMENT
+        return (
+            scar is not None
+            and scar.kind in ("lake", "dead")
+            and scar.strength >= SCAR_BLOCKS_SETTLEMENT
+        )
 
     def scar_barrier(self, region: int, time: float) -> float:
         """How much a standing scar hardens the borders of ``region`` (0 for none)."""
@@ -517,6 +532,7 @@ class WorldState:
             EventKind.CULTURE: self._culture,
             EventKind.FAITH: self._faith,
             EventKind.PLACE: self._place,
+            EventKind.ZONE: self._zone,
             EventKind.NOTE: self._note,
         }.get(event.kind)
         if handler is None:
@@ -1060,6 +1076,54 @@ class WorldState:
         self.places[place.id] = replace(place, fell=e.time, fell_cause=str(cause))
         self._refresh_boost(region)
 
+    def _zone(self, e: Event) -> None:
+        if e.actors:
+            msg = f"event {e.id}: a zone event names no peoples"
+            raise InvalidEventError(msg)
+        action = e.payload.get("action")
+        if action not in ZONE_ACTIONS:
+            msg = f"event {e.id}: action must be one of {ZONE_ACTIONS}"
+            raise InvalidEventError(msg)
+        regions = _int_list(e.payload.get("regions"), e, "regions")
+        if not regions or len(regions) > MAX_ZONE_REGIONS or len(set(regions)) != len(regions):
+            msg = f"event {e.id}: a zone names between 1 and {MAX_ZONE_REGIONS} distinct regions"
+            raise InvalidEventError(msg)
+        if any(not 0 <= r < len(self.owner) for r in regions):
+            msg = f"event {e.id}: regions must exist"
+            raise InvalidEventError(msg)
+        if e.region is not None and e.region not in regions:
+            msg = f"event {e.id}: the zone's region must be one of its regions"
+            raise InvalidEventError(msg)
+        if action == "clear":
+            changed = {
+                r: Scar("dead", scar.since, e.time, scar.strength)
+                for r in regions
+                if (scar := self.scar_at(r, e.time)) is not None and scar.kind == "dead"
+            }
+            if not changed:
+                msg = f"event {e.id}: no dead zone stands on those regions"
+                raise InvalidEventError(msg)
+        else:
+            strength = _number(e.payload.get("strength"), e, "strength")
+            if not math.isfinite(strength) or not 0.0 < strength <= 1.0:
+                msg = f"event {e.id}: a zone's strength must be above 0 and at most 1"
+                raise InvalidEventError(msg)
+            until_raw = e.payload.get("until")
+            until = None if until_raw is None else _number(until_raw, e, "until")
+            if until is not None and (not math.isfinite(until) or until <= e.time):
+                msg = f"event {e.id}: a zone must end after it starts (or never)"
+                raise InvalidEventError(msg)
+            label = e.payload.get("label")
+            if label is not None and not isinstance(label, str):
+                msg = f"event {e.id}: a zone's label must be text"
+                raise InvalidEventError(msg)
+            changed = {r: Scar("dead", e.time, until, strength) for r in regions}
+        for region in changed:  # (a zone changes what the holder's land supports: growth first)
+            holder = self.owner[region]
+            if holder is not None:
+                self._commit_line(holder, e.time)
+        self.scars.update(changed)
+
     def _commit_region(self, region: int, time: float) -> None:
         """Fold growth into whoever holds ``region`` before a place changes its capacity.
 
@@ -1349,7 +1413,7 @@ class WorldState:
             msg = f"event {e.id}: region {region} lies in ruins until year {until:g}"
             raise InvalidEventError(msg)
         if self.scar_blocks(region, e.time):
-            msg = f"event {e.id}: region {region} lies under a lake"
+            msg = f"event {e.id}: region {region} lies under a lake or dead zone"
             raise InvalidEventError(msg)
         return region
 

@@ -202,6 +202,16 @@ export function scarTints(scars) {
   return out;
 }
 
+/** The red the regions picked for a dead zone are painted while the tool is picking. */
+export const ZONE_PICK_TINT = [210, 30, 60];
+
+/** `{ region: tint }` for the picked regions (junk and duplicates dropped); painted over owners and scars. */
+export function zoneTints(regions) {
+  const out = {};
+  for (const r of regions ?? []) if (Number.isInteger(r) && r >= 0) out[r] = ZONE_PICK_TINT;
+  return out;
+}
+
 /**
  * The legend for colouring by culture or faith: one entry per group that holds land, with the
  * number of regions it covers (biggest first). Empty when colouring by people.

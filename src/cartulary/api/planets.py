@@ -30,8 +30,10 @@ from cartulary.api.models import (
     CompareBody,
     EditBody,
     HandBody,
+    PlanetZonePreviewBody,
     RerollBody,
     VariantBody,
+    ZoneBody,
     warning_view,
 )
 from cartulary.api.store import (
@@ -48,6 +50,7 @@ from cartulary.api.views import (
     place_view,
     relation_view,
     scars_view,
+    zone_preview_view,
 )
 from cartulary.compare import timeline_stats
 from cartulary.edit import (
@@ -90,6 +93,7 @@ from cartulary.planet.service import (
 from cartulary.project import ProjectError
 from cartulary.relations import relations
 from cartulary.sim.state import WorldState
+from cartulary.zones import regions_under, zone_event
 
 MAX_PLANETS = 30
 MAX_HEAVY = 2
@@ -563,6 +567,39 @@ def planet_router(root: Path) -> APIRouter:
                 severity=body.severity,
                 gift=body.gift,
                 name=body.name,
+            )
+            return insert_event(p, event, mode="resimulate")
+
+        return edited(slug, change)
+
+    @router.post("/{slug}/zone-preview")
+    def preview_zone(slug: Slug, body: PlanetZonePreviewBody) -> dict[str, Any]:
+        """The regions a painted area (sphere cells and/or picked regions) would turn into a dead
+        zone; read-only, nothing is saved."""
+        planet = store.load(slug)
+        pm = planet.map
+        if any(c >= len(pm.labels) for c in body.cells) or any(
+            r >= len(pm.regions) for r in body.regions
+        ):
+            msg = "painted cells and regions must lie on the planet"
+            raise ProjectError(msg)
+        covered = set(regions_under(pm.labels, body.cells, body.min_cover)) | set(body.regions)
+        return zone_preview_view(planet.region_names(), sorted(covered))
+
+    @router.post("/{slug}/zones", status_code=201)
+    def lay_zone(slug: Slug, body: ZoneBody) -> dict[str, Any]:
+        """Lay or lift a dead zone from a year on (the future re-runs from there)."""
+
+        def change(p: Planet) -> EditResult[Planet]:
+            event = zone_event(
+                p,
+                new_event_id(p),
+                body.action,
+                body.time,
+                body.regions,
+                strength=body.strength,
+                until=body.until,
+                label=body.label,
             )
             return insert_event(p, event, mode="resimulate")
 

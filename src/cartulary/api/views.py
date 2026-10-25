@@ -101,6 +101,14 @@ def scars_view(state: WorldState, at: float) -> dict[str, dict[str, Any]]:
     }
 
 
+def zone_preview_view(names: Sequence[str], regions: Sequence[int]) -> dict[str, Any]:
+    """The regions a painted area would cover, with their names (read-only; nothing is saved)."""
+    return {
+        "regions": list(regions),
+        "names": [names[r] if 0 <= r < len(names) else f"Region {r}" for r in regions],
+    }
+
+
 def place_view(p: Place) -> dict[str, Any]:
     return {
         "id": p.id,

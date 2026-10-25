@@ -133,6 +133,14 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - **History > The DM's hand** makes something happen at a year you choose: a disaster (kind, severity, centred on the
   region selected on the map), a war, an alliance or its breaking, a trade route opening or closing, a people bowing to another as its vassal or being released, or a people dying out. The facts are
   worked out from the world at that moment (no dice), the event is pinned, and everything after it is re-simulated.
+- **History > Dead zone** (and the *Dead zone* section on the planet page) declares land hard or impossible to live on
+  from a year you choose: a wasteland, a plague land, a barrier that cuts a realm in two. On a flat map, pick *Paint a
+  dead zone* and drag a brush over the map (a region counts when half of it is painted; the preview tints it); on a
+  planet, click regions on the flat view or the globe. Set a strength (the share of the usual people the land loses; from
+  0.9 nobody can settle it; from 0.5 it also walls a realm in two, which splits it when *Chance a cut-off province
+  secedes* is above 0), a start year, an optional end year and a name, then declare it. The event is pinned and everything
+  after it is re-simulated; the terrain and regions never change (the zone shows as a layer, "Scars"). It acts whatever
+  *scar_effect* is. *Lift a dead zone* ends it from a year, and the zone can be edited or deleted like any event.
 - **Settings > Alternate timelines** re-rolls the whole history with other dice (a variant number) and sets it
   beside the current one without saving; **Keep the other timeline** makes it the history. (It compares
   timelines, not seeds: a new seed redraws the map.)
