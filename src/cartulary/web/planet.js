@@ -9,8 +9,9 @@ import { h, setChildren } from "./dom.js";
 import { renderPeopleDetails } from "./details.js";
 import { eventBadges, nameForm, openEventEditor, renderHand } from "./planet_edit.js";
 import { openSetup } from "./planet_setup.js";
+import { newZone, pickRegion, renderZone } from "./planet_zone.js";
 import {
-  colorOf, compareRows, filterEvents, labelSpots, legendFor, regionTints, scarTints,
+  colorOf, compareRows, filterEvents, labelSpots, legendFor, regionTints, scarTints, zoneTints,
   dragView, eventText, globePoint, globePosition, pack, paintFlat, paintGlobe, pixelLonLat, rasterPixel, variantNote,
 } from "./planet_lib.js";
 
@@ -44,6 +45,7 @@ const S = {
   relations: [], // the dealings between peoples at the year shown (loaded while that fold is open)
   ages: [],
   handKept: {}, // what the DM's hand form was left showing (it survives re-renders)
+  zone: newZone(), // the dead-zone tool: while `zone.on`, a click on either view picks or drops a region
   freeze: null, variants: [], variant: null, // a frozen year, the variant numbers tried from it, and the one on the map (null = the real history)
   compare: null, // the last compare result (POST /compare), dropped on any change
   generation: 0, // bumped on every planet switch: late replies for another planet are dropped
@@ -122,6 +124,7 @@ async function loadPlanet(slug) {
   const sameplanet = S.summary?.slug === slug; // (a reload keeps the filters; another planet resets them)
   S.slug = slug;
   S.handKept = {}; // (a year typed for another planet means nothing here)
+  S.zone = newZone();
   S.detail = null;
   S.story = null;
   if (!sameplanet) {
@@ -180,7 +183,8 @@ async function loadWorld() {
 
 function tints() {
   const owned = regionTints(S.world, S.colorBy);
-  return $("#show-scars").checked ? { ...owned, ...scarTints(S.world?.scars) } : owned;
+  const withScars = $("#show-scars").checked ? { ...owned, ...scarTints(S.world?.scars) } : owned;
+  return S.zone.on ? { ...withScars, ...zoneTints(S.zone.regions) } : withScars; // (regions picked for a dead zone)
 }
 
 /** The key to the scar symbols, drawn with the same code as the markers on the views. */
@@ -190,7 +194,7 @@ function renderScarKey() {
     drawScarMark(canvas.getContext("2d"), kind, 13, 13, 6);
     return canvas;
   };
-  $("#scar-key").replaceChildren(...["lake", "rich"].map((kind) => h("span", { className: "legend-item" }, swatch(kind), SCAR_LABELS[kind])));
+  $("#scar-key").replaceChildren(...["lake", "rich", "dead"].map((kind) => h("span", { className: "legend-item" }, swatch(kind), SCAR_LABELS[kind])));
   $("#scar-key").hidden = !$("#show-scars").checked;
 }
 
@@ -353,6 +357,7 @@ function render() {
   renderPeoples();
   renderRegion();
   renderHand($("#hand"), editing());
+  renderZone($("#zone"), { ...editing(), zone: S.zone, redraw: render });
   renderLog();
   renderLegend();
   if (!S.playing) refreshReadings();
@@ -575,6 +580,11 @@ function renderLog() {
 // ---- interaction ----------------------------------------------------------------------------
 
 function select(region, faceIt = false) {
+  if (S.zone.on && !faceIt) { // (picking regions for a dead zone: a click on the map picks, it does not select)
+    pickRegion(S.zone, region);
+    render();
+    return;
+  }
   S.selected = region;
   if (faceIt && region !== null) face(region);
   render();

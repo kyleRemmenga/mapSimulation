@@ -3,6 +3,7 @@
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, vassalEdges, cellAt, correctionCount, debounce,
   decodeRle, describePlace, describeRelation, PLACE_LABELS, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, SCAR_LABELS, scarMarks, drawScarMark, scarTint, scarTintAmount, describeScar, SIM_LABELS, HAND_ORDERS, DISASTERS, GIFTS, ONE_PEOPLE_ORDERS, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
+  paintDisc, zonePreviewBody, zoneRequest, zoneSummary, describeZoneStrength, parseYear,
 } from "./lib.js";
 import { h, readFold, section, setChildren } from "./dom.js";
 import { renderPeopleDetails } from "./details.js";
@@ -58,6 +59,7 @@ const S = {
   slug: null, summary: null, terrain: null, regions: null, labels: null, masks: null,
   world: null, time: 0, selected: null, mode: null, homelandFor: null,
   paint: new Map(), brush: "water", radius: 0,
+  zone: { painted: new Set(), radius: 3, strength: 1, minCover: 0.5, regions: [], names: [], token: 0, time: null, until: "", label: "" }, // the dead-zone brush (S.mode === "zone"); `time` null follows the year shown
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
   freeze: null, variants: [], variant: null, // a frozen year, the variant numbers tried from it, and the one on the map (null = the real history)
@@ -153,6 +155,7 @@ async function loadProject(slug) {
   S.stamps = [];
   S.mode = null;
   S.homelandFor = null;
+  resetZone();
   const [summary, terrain] = await Promise.all([api(`/projects/${slug}`), api(`/projects/${slug}/terrain`)]);
   S.summary = summary;
   S.terrain = terrain;
@@ -311,6 +314,7 @@ function drawMap() {
   const showBorders = $("#show-borders").checked;
   const showScars = $("#show-scars").checked;
   const dim = Boolean(S.log.touched) && $("#dim-filtered").checked;
+  const zoneRegions = new Set(S.mode === "zone" ? S.zone.regions : []);
   const palette = Object.fromEntries(
     Object.entries(S.terrain.legend).map(([ch, name]) => [ch, hexToRgb(TERRAIN_COLORS[name])]),
   );
@@ -336,8 +340,10 @@ function drawMap() {
         const scarColor = scar ? scarTint(scar) : null;
         if (scarColor) rgb = mix(rgb, scarColor, scarTintAmount(scar)); // (a lake: the region reads as water, its borders unchanged)
         if (dim && !S.log.touched[region]) rgb = mix(rgb, [70, 70, 70], 0.65); // outside the log filter
+        if (zoneRegions.has(region)) rgb = mix(rgb, [150, 40, 60], 0.45); // (regions the brush would turn into a dead zone)
         if (region === S.selected) rgb = mix(rgb, [255, 255, 255], 0.4);
       }
+      if (S.zone.painted.has(i)) rgb = mix(rgb, [210, 30, 60], 0.55); // (the brush strokes themselves)
       cellColor[i] = rgb;
     }
   }
@@ -461,7 +467,7 @@ function renderPlaceKey() {
     return canvas;
   };
   $("#scar-key").replaceChildren(
-    ...["lake", "rich"].map((kind) => h("span", { className: "legend-item" }, scarSwatch(kind), SCAR_LABELS[kind])),
+    ...["lake", "rich", "dead"].map((kind) => h("span", { className: "legend-item" }, scarSwatch(kind), SCAR_LABELS[kind])),
   );
   syncKeys();
 }
@@ -719,6 +725,7 @@ function setupMapEvents() {
   const pointerCell = (event) =>
     cellAt(event.clientX, event.clientY, canvas.getBoundingClientRect(), S.terrain.width, S.terrain.height);
   let painting = false;
+  let zoning = false; // dragging the dead-zone brush
   let dragPath = null; // cells visited while dragging a stamp
 
   const paintAt = (cell) => {
@@ -743,6 +750,12 @@ function setupMapEvents() {
       painting = true;
       canvas.setPointerCapture(event.pointerId);
       paintAt(cell);
+      return;
+    }
+    if (S.mode === "zone") {
+      zoning = true;
+      canvas.setPointerCapture(event.pointerId);
+      zonePaintAt(cell);
       return;
     }
     if (S.mode === "stamp") {
@@ -771,6 +784,7 @@ function setupMapEvents() {
     if (!S.terrain) return;
     const cell = pointerCell(event);
     if (painting) paintAt(cell);
+    if (zoning) zonePaintAt(cell);
     if (dragPath && cell) {
       const last = dragPath[dragPath.length - 1];
       if (last.x !== cell.x || last.y !== cell.y) dragPath.push(cell);
@@ -779,11 +793,13 @@ function setupMapEvents() {
     $("#hover-info").textContent = info;
     $("#hover-info").title = info; // (the line is cut to one row; the tooltip has all of it)
   });
-  const stop = () => { painting = false; dragPath = null; };
+  const stop = () => { painting = false; zoning = false; dragPath = null; };
   canvas.addEventListener("pointerup", () => {
     const path = dragPath;
+    const brushed = zoning;
     stop();
     if (path) placeStamp(path);
+    if (brushed) previewZone();
   });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
@@ -793,7 +809,7 @@ function setupMapEvents() {
 // ---- timeline -------------------------------------------------------------------------------------------------
 
 const scrub = debounce(async () => {
-  await guard(async () => { await loadWorld(); drawMap(); renderLegend(); renderPeoples(); renderRegion(); renderVariants(); });
+  await guard(async () => { await loadWorld(); drawMap(); renderLegend(); renderPeoples(); renderRegion(); renderVariants(); syncZoneTime(); });
 }, 50);
 
 // Playback is one frame at a time: wait for the map to be drawn, then pause, then step. A timer would
@@ -1128,6 +1144,8 @@ function renderHint() {
     text = `Click a land region to make it the homeland of ${p ? p.name : S.homelandFor}.`;
   } else if (S.mode === "paint") {
     text = "Paint mode: drag over the map to correct terrain, then apply the corrections in Settings.";
+  } else if (S.mode === "zone") {
+    text = "Dead-zone brush: drag over the map to paint the area (the regions it covers are tinted red), then declare it in the History tab. Set “Chance a cut-off province secedes” above 0 in Settings if a painted band should split a realm.";
   } else if (S.mode === "stamp") {
     const what = S.stamp === "mountains" || S.stamp === "river" ? "drag along the path you want" : "click where you want it";
     text = `Stamp mode (${S.stamp}): ${what}. Features are shaped from the saved map (not your unsaved paint), previewed here, and saved when you apply the corrections in Settings.`;
@@ -1406,7 +1424,123 @@ function renderLogPanel() {
     ...(events.length ? events : [h("p", { className: "muted" }, "No history yet. Add peoples and press “Simulate history”.")]),
     more,
   ], { open: true, count: S.log.total });
-  setChildren(panel, ages, eventsFold, addNote, hand);
+  setChildren(panel, ages, eventsFold, addNote, hand, zoneForm());
+}
+
+// ---- dead zones: the brush, its preview and the two orders (lay, lift) ---------------------------------------------
+
+function resetZone() {
+  const { radius, strength } = S.zone;
+  S.zone = { painted: new Set(), radius, strength, minCover: 0.5, regions: [], names: [], token: 0, time: null, until: "", label: "" };
+}
+
+/** Forget the strokes and the regions they covered (the map is redrawn by the caller). */
+function clearZoneBrush() {
+  const z = S.zone;
+  z.painted.clear();
+  z.regions = [];
+  z.names = [];
+  z.token += 1;
+}
+
+function updateZoneStatus() {
+  const status = $("#zone-status");
+  if (status) status.textContent = S.zone.painted.size ? zoneSummary(S.zone.names) : "Drag over the map to paint the area.";
+  const apply = $("#zone-apply");
+  if (apply) apply.disabled = S.zone.regions.length === 0;
+}
+
+/** The year field follows the year shown on the timeline until the DM types one. */
+function syncZoneTime() {
+  const input = $("#zone-time");
+  if (input && S.zone.time === null) input.value = String(Math.round(S.time));
+}
+
+function zonePaintAt(cell) {
+  if (!cell) return;
+  if (paintDisc(S.zone.painted, cell.x, cell.y, S.zone.radius, S.terrain.width, S.terrain.height) === 0) return;
+  drawMap();
+  updateZoneStatus();
+}
+
+// (a preview is asked for once the brush has rested a moment; a late answer for an older brush is dropped)
+const previewZone = debounce(async () => {
+  const z = S.zone;
+  const body = zonePreviewBody(z.painted, S.terrain.width, z.minCover);
+  const token = ++z.token;
+  if (!body) {
+    z.regions = [];
+    z.names = [];
+    drawMap();
+    updateZoneStatus();
+    return;
+  }
+  const slug = S.slug;
+  const generation = S.generation;
+  await guard(async () => {
+    const result = await api(`/projects/${slug}/zone-preview`, { method: "POST", json: body });
+    if (slug !== S.slug || generation !== S.generation || token !== z.token) return;
+    z.regions = result.regions;
+    z.names = result.names;
+    drawMap();
+    updateZoneStatus();
+  });
+}, 120);
+
+async function sendZone(action) {
+  const z = S.zone;
+  // lifting with nothing painted acts on the region selected on the map
+  const regions = z.regions.length ? z.regions : action === "clear" && S.selected !== null ? [S.selected] : [];
+  const { body, error } = zoneRequest({
+    action, regions, time: parseYear($("#zone-time")?.value, Math.round(S.time)),
+    strength: z.strength, until: parseYear(z.until, null), label: z.label,
+  });
+  if (error) { toast(error, "error"); return; }
+  const names = regions.map((r) => S.regions.regions[r]?.name ?? `region ${r}`);
+  const what = action === "clear" ? "Lift the dead zone over" : "Declare a dead zone over";
+  if (!(await ask(`${what} ${zoneSummary(names).replace(/^\d+ regions?: /, "").replace(/\.$/, "")} in ${formatYear(body.time)} and re-simulate everything after it? Your pinned events stay.`, action === "clear" ? "Lift it" : "Declare it"))) return;
+  const summary = await mutate("/zones", { method: "POST", json: body }, action === "clear" ? "The dead zone is lifted. The future was re-simulated." : "The zone is declared. The future was re-simulated from there.");
+  if (summary) {
+    clearZoneBrush();
+    S.mode = null;
+    renderHint();
+    renderLogPanel();
+    drawMap();
+  }
+}
+
+/** The brush for a dead zone, with its year, strength, optional end and name, and the two orders. */
+function zoneForm() {
+  const z = S.zone;
+  const on = S.mode === "zone";
+  const strengthNote = h("p", { className: "muted", id: "zone-strength-note" }, describeZoneStrength(z.strength));
+  const radius = h("select", { "aria-label": "Brush size", onchange: (e) => { z.radius = Number(e.target.value); } },
+    [1, 2, 3, 5, 8, 12].map((r) => h("option", { value: r, selected: r === z.radius }, `radius ${r}`)));
+  const strength = h("input", {
+    id: "zone-strength", type: "range", min: "0.1", max: "1", step: "0.05", value: String(z.strength), "aria-label": "Strength",
+    oninput: (e) => { z.strength = Number(e.target.value); strengthNote.textContent = describeZoneStrength(z.strength); },
+  });
+  return section("log-zone", "Dead zone", [
+    h("p", { className: "muted" }, "Paint land that is hard (or impossible) to live on, from a year on: a wasteland, a plague land, a barrier that cuts a realm in two. Only the future changes. Terrain and regions stay as they are. A region counts when half of it is painted."),
+    h("div", { className: "filters" },
+      h("button", { type: "button", id: "zone-brush", "aria-pressed": String(on), onclick: () => {
+        S.mode = on ? null : "zone";
+        renderHint();
+        renderLogPanel();
+        drawMap();
+      } }, on ? "Stop painting" : "Paint a dead zone"),
+      radius,
+      h("button", { type: "button", onclick: () => { clearZoneBrush(); drawMap(); updateZoneStatus(); } }, "Clear brush")),
+    h("p", { className: "muted", id: "zone-status", "aria-live": "polite" }, z.painted.size ? zoneSummary(z.names) : "Pick the brush, then drag over the map to paint the area."),
+    h("label", {}, "Strength", strength),
+    strengthNote,
+    h("label", { className: "inline" }, "From year", h("input", { id: "zone-time", name: "zone-time", type: "number", step: "any", value: String(z.time ?? Math.round(S.time)), style: "width:6rem", oninput: (e) => { z.time = parseYear(e.target.value, null); } })),
+    h("label", { className: "inline" }, "Until (blank = for ever)", h("input", { id: "zone-until", type: "number", step: "any", value: z.until, style: "width:6rem", oninput: (e) => { z.until = e.target.value; } })),
+    h("label", {}, "Name (optional)", h("input", { id: "zone-label", type: "text", maxlength: "120", value: z.label, oninput: (e) => { z.label = e.target.value; } })),
+    h("div", { className: "buttons left" },
+      h("button", { type: "button", id: "zone-apply", className: "primary", disabled: z.regions.length === 0, onclick: () => sendZone("paint") }, "Declare the dead zone"),
+      h("button", { type: "button", id: "zone-lift", title: "Lifts the dead zone over the painted regions, or over the region selected on the map", onclick: () => sendZone("clear") }, "Lift a dead zone")),
+  ], { open: false });
 }
 
 /**

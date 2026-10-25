@@ -169,7 +169,7 @@ export const EVENT_CATEGORIES = [
   { id: "culture", label: "Culture", kinds: ["culture"] },
   { id: "faith", label: "Faith", kinds: ["faith"] },
   { id: "places", label: "Places", kinds: ["place"] },
-  { id: "disasters", label: "Disasters", kinds: ["disaster", "extinction"] },
+  { id: "disasters", label: "Disasters", kinds: ["disaster", "extinction", "zone"] },
   { id: "notes", label: "Notes", kinds: ["note"] },
 ];
 
@@ -516,7 +516,7 @@ export function drawPlaceMark(ctx, kind, ruin, x, y, r) {
 // ---- scars: a time-stamped trait laid over a region (a meteor's crater lake, rich ore) -------------------------------
 // The terrain and region borders never change; `GET /state` lists the scars standing at the year shown.
 
-export const SCAR_LABELS = { lake: "Crater lake", rich: "Rich ore", mountain: "Raised ground", dead: "Dead land" };
+export const SCAR_LABELS = { lake: "Crater lake", rich: "Rich ore", mountain: "Raised ground", dead: "Dead zone" };
 const SCAR_TINTS = { lake: [58, 112, 176], dead: [112, 98, 84] };
 
 /** The [r, g, b] a scar tints its region toward (water-blue for a lake), or null when it only gets a symbol. */
@@ -543,7 +543,7 @@ export function describeScar(scar, regionName = (r) => `region ${r}`, region = n
   const label = SCAR_LABELS[scar.kind] ?? "Scar";
   const lines = [region === null ? label : `${label} in ${regionName(region)}`];
   lines.push(`Since ${formatYear(scar.from)}`);
-  lines.push(scar.until === null || scar.until === undefined ? "Lasts for ever" : `Recovers in ${formatYear(scar.until)}`);
+  lines.push(scar.until === null || scar.until === undefined ? "Lasts for ever" : `${scar.kind === "dead" ? "Lifted" : "Recovers"} in ${formatYear(scar.until)}`);
   return { title: label, lines };
 }
 
@@ -588,6 +588,98 @@ export function drawScarMark(ctx, kind, x, y, r) {
     ctx.stroke();
   }
   ctx.restore();
+}
+
+// ---- dead zones: land the DM declares hard (or impossible) to live on, from a chosen year ---------------------------
+// The brush paints cells (a Set of y * width + x), the server maps them to regions (`POST .../zone-preview`), and
+// applying lays a pinned `zone` event; the terrain, regions and layout never change.
+
+/** Most cells one preview may send, and most regions one zone may name (the server's limits). */
+export const ZONE_MAX_CELLS = 200000;
+export const ZONE_MAX_REGIONS = 5000;
+
+/**
+ * Paint a round brush of `radius` cells (0 = one cell) centred on (cx, cy) into `painted`, clipped to the map and
+ * to `ZONE_MAX_CELLS`. Returns how many cells were new.
+ */
+export function paintDisc(painted, cx, cy, radius, width, height) {
+  let added = 0;
+  const r = Math.max(0, Math.floor(radius));
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > r * r + r) continue; // (a disc: radius 1 is a plus with its corners dropped)
+      const x = cx + dx;
+      const y = cy + dy;
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
+      const key = y * width + x;
+      if (painted.has(key)) continue;
+      if (painted.size >= ZONE_MAX_CELLS) return added;
+      painted.add(key);
+      added += 1;
+    }
+  }
+  return added;
+}
+
+/** The body of `POST .../zone-preview` for painted cells: `[x, y]` pairs in row order, or null when nothing is painted. */
+export function zonePreviewBody(painted, width, minCover = 0.5) {
+  if (!painted.size) return null;
+  const cells = [...painted].sort((a, b) => a - b).map((key) => [key % width, Math.floor(key / width)]);
+  return { cells, min_cover: minCover };
+}
+
+/** Add `id` to the picked regions, or take it out when already there (sorted, a new array). */
+export function toggleRegion(regions, id) {
+  const set = new Set(regions);
+  if (set.has(id)) set.delete(id);
+  else set.add(id);
+  return [...set].sort((a, b) => a - b);
+}
+
+/** A year typed in a form field: its number, or `fallback` when blank or not a finite number. */
+export function parseYear(text, fallback) {
+  const trimmed = String(text ?? "").trim();
+  if (trimmed === "") return fallback;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * The body of `POST .../zones` from the form values, or `{ error }` saying what is missing. `until` null means for
+ * ever; `strength` is above 0 and at most 1; a lifting (`action: "clear"`) needs no strength.
+ */
+export function zoneRequest({ action = "paint", time, regions, strength = 1, until = null, label = "" }) {
+  if (!Array.isArray(regions) || regions.length === 0) return { error: "Pick or paint at least one region first." };
+  if (regions.length > ZONE_MAX_REGIONS) return { error: `A zone may cover at most ${ZONE_MAX_REGIONS} regions.` };
+  if (!Number.isFinite(time)) return { error: "Give the year the zone takes effect." };
+  const body = { action, time, regions: [...regions] };
+  if (action === "clear") return { body };
+  if (!Number.isFinite(strength) || strength <= 0 || strength > 1) return { error: "Strength must be above 0 and at most 1." };
+  if (until !== null && until !== undefined) {
+    if (!Number.isFinite(until) || until <= time) return { error: "The zone must end after the year it starts." };
+    body.until = until;
+  }
+  body.strength = strength;
+  const name = String(label ?? "").trim();
+  if (name) body.label = name.slice(0, 120);
+  return { body };
+}
+
+/** The line under the brush: how many regions are covered, and which (the first few by name). */
+export function zoneSummary(names, shown = 4) {
+  if (!names.length) return "No region is covered yet.";
+  const listed = names.slice(0, shown).join(", ");
+  const more = names.length > shown ? ` and ${names.length - shown} more` : "";
+  return `${names.length} region${names.length === 1 ? "" : "s"}: ${listed}${more}.`;
+}
+
+/** What a zone of this strength does, in plain words (the server's thresholds: settlement stops from 0.9, a wall from 0.5). */
+export function describeZoneStrength(strength) {
+  const pct = Math.round(Math.min(1, Math.max(0, strength)) * 100);
+  const parts = [`supports ${100 - pct}% of the usual people`];
+  if (strength >= 0.9) parts.push("nobody can settle it");
+  if (strength >= 0.5) parts.push("a wall that can split a realm in two (“Chance a cut-off province secedes” in Settings must be above 0)");
+  return parts.join("; ");
 }
 
 /** What each rule setting (`SimParams` field) is called on the settings forms. */
