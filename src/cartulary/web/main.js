@@ -343,7 +343,7 @@ function drawMap() {
         if (zoneRegions.has(region)) rgb = mix(rgb, [150, 40, 60], 0.45); // (regions the brush would turn into a dead zone)
         if (region === S.selected) rgb = mix(rgb, [255, 255, 255], 0.4);
       }
-      if (S.zone.painted.has(i)) rgb = mix(rgb, [210, 30, 60], 0.55); // (the brush strokes themselves)
+      if (S.mode === "zone" && S.zone.painted.has(i)) rgb = mix(rgb, [210, 30, 60], 0.55); // (the brush strokes themselves)
       cellColor[i] = rgb;
     }
   }
@@ -1459,6 +1459,9 @@ function syncZoneTime() {
 function zonePaintAt(cell) {
   if (!cell) return;
   if (paintDisc(S.zone.painted, cell.x, cell.y, S.zone.radius, S.terrain.width, S.terrain.height) === 0) return;
+  S.zone.token += 1; // (any preview in flight is for fewer strokes; the next one will say which regions)
+  S.zone.regions = [];
+  S.zone.names = [];
   drawMap();
   updateZoneStatus();
 }
@@ -1524,7 +1527,7 @@ function zoneForm() {
     h("p", { className: "muted" }, "Paint land that is hard (or impossible) to live on, from a year on: a wasteland, a plague land, a barrier that cuts a realm in two. Only the future changes. Terrain and regions stay as they are. A region counts when half of it is painted."),
     h("div", { className: "filters" },
       h("button", { type: "button", id: "zone-brush", "aria-pressed": String(on), onclick: () => {
-        S.mode = on ? null : "zone";
+        S.mode = S.mode === "zone" ? null : "zone";
         renderHint();
         renderLogPanel();
         drawMap();

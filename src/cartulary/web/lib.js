@@ -607,7 +607,7 @@ export function paintDisc(painted, cx, cy, radius, width, height) {
   const r = Math.max(0, Math.floor(radius));
   for (let dy = -r; dy <= r; dy++) {
     for (let dx = -r; dx <= r; dx++) {
-      if (dx * dx + dy * dy > r * r + r) continue; // (a disc: radius 1 is a plus with its corners dropped)
+      if (dx * dx + dy * dy > r * r + r) continue; // (a disc: radius 1 is the 3x3 square, radius 2 drops its corners)
       const x = cx + dx;
       const y = cy + dy;
       if (x < 0 || y < 0 || x >= width || y >= height) continue;

@@ -91,9 +91,9 @@ def test_strength_scales_capacity_from_full_to_nothing() -> None:
     base = state.ctx.capacity[5]
     state.apply(zone("paint", [5], strength=0.25))
     state.now = 20.0
-    assert state.region_capacity(5) == pytest.approx(base * 0.75)
+    assert state.region_capacity(5) == pytest.approx(base * (1 - 0.95 * 0.25))
     state.apply(zone("paint", [5], time=30.0, strength=1.0))
-    assert state.region_capacity(5) == 0.0
+    assert state.region_capacity(5) == pytest.approx(base * 0.05)
 
 
 def test_a_strong_zone_cannot_be_settled_a_weak_one_can() -> None:
@@ -105,7 +105,7 @@ def test_a_strong_zone_cannot_be_settled_a_weak_one_can() -> None:
     weak.apply(zone("paint", [5], strength=0.5))
     weak.apply(make_event(K.EXPANSION, ("a",), time=20.0, region=5))
     assert weak.owner[5] == "a"
-    assert weak.region_capacity(5) == pytest.approx(weak.ctx.capacity[5] * 0.5)
+    assert weak.region_capacity(5) == pytest.approx(weak.ctx.capacity[5] * (1 - 0.95 * 0.5))
 
 
 def test_a_zone_ending_makes_the_land_settleable_again() -> None:
@@ -199,16 +199,21 @@ def test_the_holder_of_zoned_land_is_committed_first_with_its_suzerain() -> None
     state.apply(zone("paint", [6], strength=1.0))
     assert state.peoples["b"].as_of == 10.0
     assert state.peoples["b"].population == pytest.approx(grown)
-    assert state.capacity_of("b") == pytest.approx(state.ctx.capacity[1])  # (region 6 yields none)
+    assert state.capacity_of("b") == pytest.approx(
+        state.ctx.capacity[1] + 0.05 * state.ctx.capacity[6]
+    )
 
 
-def test_a_people_on_dead_land_shrinks_toward_what_is_left() -> None:
+def test_a_people_on_dead_land_shrinks_and_recovers_when_the_zone_is_lifted() -> None:
     state = fresh()
+    full = state.capacity_of("a")
     state.apply(zone("paint", [0], strength=1.0))  # a's only region (the founding region 0)
-    before = state.peoples["a"].population
-    assert state.capacity_of("a") == 0.0
-    assert state.population_at("a", 500.0) == 0.0  # (no capacity: nothing is left of it)
-    assert before > 0
+    assert state.capacity_of("a") == pytest.approx(full * 0.05)
+    low = state.population_at("a", 400.0)
+    assert 0 < low < state.peoples["a"].population
+    state.apply(zone("clear", [0], time=410.0))
+    assert state.capacity_of("a") == pytest.approx(full)
+    assert state.population_at("a", 900.0) > low
 
 
 def test_a_zone_acts_whatever_scar_effect_is_and_changes_nothing_else() -> None:
@@ -374,7 +379,6 @@ def test_zone_land_is_not_settleable_and_a_zone_adds_no_draw_of_its_own() -> Non
     engine.state.apply(zone("paint", [order[1]], time=1.0, strength=1.0))
     assert not engine._settleable(order[1], 2.0)  # pyright: ignore[reportPrivateUsage]
     assert order[1] not in engine._free_neighbors("a", 2.0)  # pyright: ignore[reportPrivateUsage]
-    assert engine._appeal(order[1], 2.0) == 0.0  # pyright: ignore[reportPrivateUsage]
     assert (engine.rng.getstate(), engine.lrng.getstate(), engine.frng.getstate()) == before
 
 
