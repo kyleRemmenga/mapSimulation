@@ -428,9 +428,13 @@ def test_naming_settlements_after_figures_never_changes_a_decision(
 
     def decisions(share: float) -> list[tuple[str, float, tuple[str, ...]]]:
         monkeypatch.setattr(engine, "_NAMESAKE", share)
-        # (isolation off: regional drift is also rolled on the lore stream, see docs/TODO.md)
-        _, result = run(5, figure_chance=0.5, figure_effect=0.3, isolation_effect=0.0)
-        return [(e.kind.value, e.time, e.actors) for e in result.events if e.kind != K.PLACE]
+        _, result = run(5, figure_chance=0.5, figure_effect=0.3)
+        # (places and regional cultures are pure lore: a shifted lore stream may add or drop one)
+        return [
+            (e.kind.value, e.time, e.actors)
+            for e in result.events
+            if e.kind != K.PLACE and not (e.kind == K.CULTURE and e.region is not None)
+        ]
 
     assert decisions(0.0) == decisions(1.0)
 

@@ -33,7 +33,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Inbox
 - [ ] A province that secedes after drifting regionally should take its regional culture as its inherited one, and a regional culture could feed `kinship` (today it is lore only).
-- [ ] Check regional culture drift against "lore never changes a decision": `_drift_region` rolls on `lrng`, but a different lore stream (e.g. settlements named for a key figure, seed 5 in `test_figures.run`, `isolation_effect` on) gave a different faith spread after a drift event, so a lore draw can still change later decisions through it. Find the link (an event-order or `pinned_lore` effect?) and fix it or move the roll to the fate stream.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
