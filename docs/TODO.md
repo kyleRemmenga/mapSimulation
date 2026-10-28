@@ -18,10 +18,10 @@ Add one with `/todo <idea>` or by editing this file.
 
 
 ## Lore
+- [ ] Name capitals and holy sites after rulers and prophets too (only new settlements of a gifted ruler are named for them so far).
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
 - [ ] Ask questions across the whole history: index the events (RAG over the chronicle, lore and state) so the DM can prompt about details anywhere in the sim and get answers that cite events. Shares the open model/key question with the AI summaries above.
 
-- [ ] Name places after great rulers and key figures: monuments already take their ruler's name ("Tower of Doric II"), but cities, settlements and holy sites do not. A great ruler or a key figure (a gifted ruler, see Done) could have a city or other place named after them, drawn on the lore stream only so it never changes a decision, and shown in the Gazetteer and on their Details page.
 
 ## Export and sharing
 
@@ -33,9 +33,12 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Inbox
 - [ ] A province that secedes after drifting regionally should take its regional culture as its inherited one, and a regional culture could feed `kinship` (today it is lore only).
+- [ ] Check regional culture drift against "lore never changes a decision": `_drift_region` rolls on `lrng`, but a different lore stream (e.g. settlements named for a key figure, seed 5 in `test_figures.run`, `isolation_effect` on) gave a different faith spread after a drift event, so a lore draw can still change later decisions through it. Find the link (an event-order or `pinned_lore` effect?) and fix it or move the roll to the fate stream.
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+
+- [x] Name places after key figures: a gifted ruler's new city, port or fortress is named for them half the time ("Doricford", lore stream only), shown in the Gazetteer and as a "Founded ..." deed on their Details page.
 - [x] Dead zones: the DM paints an area where living is difficult or impossible (a wasteland, a plague land, a barrier) from a chosen year, to split a people or a realm in two, and the future re-simulates from there. A pinned DM `zone` event (paint with strength, optional end and name, or clear) folds `kind: "dead"` scars into `WorldState.scars`; it acts whatever `scar_effect` is and adds no draw. A brush on the flat map (History > Dead zone, with a live preview of the regions it covers), region picking on both planet views, `POST .../zone-preview` and `POST .../zones`; terrain, regions and the layout never change. A painted band at strength 0.5+ splits a realm into pieces for `isolation_effect`.
 - [x] Meteor aftermath: a meteor may leave a crater lake in some of the regions it ruins (recovering after `SimParams.scar_lake_years`, or never at 0) and rich ore in some others, as a time-stamped region trait (`payload.scars`, `WorldState.scars`, `scar_at`) laid over the terrain, which never changes. Lakes cannot be settled and support nothing; ore raises capacity and value; the map draws lakes as water-tinted regions and ore as a gem, with a key. Rolled on the fate stream behind `scar_effect` (schema 10 and planet schema 4 turn it off for saved worlds). The shared overlay for the geography and dead-zone items above.
 - [x] Key figures: a gifted ruler (`succession.payload.figure.gift/renown`; conqueror, prophet, reformer, builder) rolled on the fate stream at heir/usurper coronations (`SimParams.figure_chance`), acting at once (a forced war, a faith or schism, a reform, a monument) and with a small lingering boost (`figure_effect`); the DM's hand can crown one (`crown_figure`) or end a reign (`end_figure`), and the Details page shows gift and deeds. Off for saved projects (schema 9) and planets with stored rules (planet schema 3).

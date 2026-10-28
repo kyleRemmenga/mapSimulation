@@ -379,3 +379,76 @@ def test_a_history_with_key_figures_replays_to_the_same_world(
 def test_a_world_without_wars_has_no_conquerors_war() -> None:
     engine = crowned("conqueror", war_chance=0.0)
     assert not [e for e in engine.events if e.kind == K.WAR_DECLARED]
+
+
+# ---- places named for a key figure -------------------------------------------------------------
+
+
+def reigning(figure: bool) -> _Engine:
+    engine = engine_with_duo(duo())
+    engine.frng.random = lambda: 0.0  # type: ignore[method-assign]  # (the settlement roll passes)
+    engine.state.apply(figure_event("builder" if figure else None, 0.9 if figure else None))
+    return engine
+
+
+def test_a_key_figures_settlement_may_bear_their_name() -> None:
+    named = 0
+    for seed in range(60):
+        engine = reigning(True)
+        engine.lrng = random.Random(seed)
+        region = min(engine.state.regions_of["a"])
+        engine._maybe_settlement("a", region, 2.0, by_sea=False)  # pyright: ignore[reportPrivateUsage]
+        (event,) = [e for e in engine.events if e.kind == K.PLACE]
+        place: Any = event.payload["place"]
+        if place["name"].startswith("Doric"):
+            named += 1
+            assert place["kind"] in lore.SETTLEMENT_KINDS
+            assert event.payload["deed"] == "f1"
+            assert event.text.endswith("named for Doric.")
+            deeds = lore.rulers_of([figure_event("builder", 0.9), *engine.events], "a")
+            assert any(f"Founded {place['name']}" in d for r in deeds for d in r["deeds"])  # type: ignore[attr-defined]
+        else:
+            assert "deed" not in event.payload
+    assert 0 < named < 60
+
+
+def test_an_ordinary_ruler_names_no_settlement_for_themselves() -> None:
+    engine = reigning(False)
+    region = min(engine.state.regions_of["a"])
+    engine._maybe_settlement("a", region, 2.0, by_sea=False)  # pyright: ignore[reportPrivateUsage]
+    (event,) = [e for e in engine.events if e.kind == K.PLACE]
+    assert "deed" not in event.payload
+    assert "named for" not in event.text
+
+
+def test_naming_settlements_after_figures_never_changes_a_decision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cartulary.sim import engine
+
+    def decisions(share: float) -> list[tuple[str, float, tuple[str, ...]]]:
+        monkeypatch.setattr(engine, "_NAMESAKE", share)
+        # (isolation off: regional drift is also rolled on the lore stream, see docs/TODO.md)
+        _, result = run(5, figure_chance=0.5, figure_effect=0.3, isolation_effect=0.0)
+        return [(e.kind.value, e.time, e.actors) for e in result.events if e.kind != K.PLACE]
+
+    assert decisions(0.0) == decisions(1.0)
+
+
+@pytest.mark.parametrize("gift", ["conqueror", "prophet", "reformer", "builder"])
+def test_the_namesake_roll_decides_and_repeats_differ(gift: str) -> None:
+    def settle(roll: float, times: int = 1) -> list[str]:
+        engine = reigning(True)
+        engine.state.apply(figure_event(gift, 0.9, time=1.5))
+        engine.lrng.random = lambda: roll  # type: ignore[method-assign]
+        region = min(engine.state.regions_of["a"])
+        for t in range(times):
+            engine._maybe_settlement("a", region, 2.0 + t, by_sea=False)  # pyright: ignore[reportPrivateUsage]
+        return [e.payload["place"]["name"] for e in engine.events if e.kind == K.PLACE]  # type: ignore[index]
+
+    (named,) = settle(0.0)
+    assert named.startswith("Doric")
+    (plain,) = settle(0.99)
+    assert not plain.startswith("Doric")
+    first, second = settle(0.0, 2)
+    assert first != second  # (a repeat is told apart: another suffix, or an ordinal)

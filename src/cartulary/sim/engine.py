@@ -160,6 +160,7 @@ _DRIFT = 0.25  # chance a people born of a split drifts into a culture of its ow
 _DRIFT_CIVIL_WAR = 0.5  # the same for rebels, who break from the old ways more often
 _SETTLEMENT = 0.12  # chance a newly settled region becomes a named settlement
 _SACK = 0.25  # chance a conquered city or fortress is sacked and falls
+_NAMESAKE = 0.5  # chance a key figure's new settlement is named for them
 _MONUMENT = 0.05  # chance a new ruler raises a monument
 _HOLY_SITE = 0.6  # chance a new faith has a holy site
 _FAITH_AT_FOUNDING = 0.8  # chance a starting people follows a faith of its own (else it has none)
@@ -596,10 +597,12 @@ class _Engine:
         name: str | None = None,
         moved_from: Place | None = None,
         deed: str | None = None,
+        namesake: str | None = None,
     ) -> None:
         """``pid`` founds a named place of ``kind`` in ``region`` (lore stream only).
 
         ``moved_from`` is the capital being replaced: the new one is its seat moved, not a founding.
+        ``namesake`` is the title of the ruler the place is named for (the name is given too).
         """
         if (
             not self.state.is_alive(pid)
@@ -630,6 +633,8 @@ class _Engine:
             if kind == "battlefield"
             else f"The {_p(pid)} {what} in {_r(region)}."
         )
+        if namesake:
+            text = f"{text.removesuffix('.')}, named for {namesake}."
         payload: dict[str, JsonValue] = {"action": "found", "place": place}
         if deed is not None:
             payload["deed"] = deed
@@ -706,6 +711,13 @@ class _Engine:
             kind = "fortress"
         else:
             kind = "city"
+        ruler = self.state.rulers.get(pid)
+        if ruler is not None and ruler.gift is not None and self.lrng.random() < _NAMESAKE:
+            title = lore.figure_title({"name": ruler.name, "number": ruler.number})
+            if title:  # (a key figure puts their own name on a new settlement)
+                name = lore.namesake_name(self.lrng, ruler.name, kind)
+                self._new_place(pid, region, time, kind, name=name, deed=ruler.id, namesake=title)
+                return
         self._new_place(pid, region, time, kind)
 
     def _ruin_places(self, regions: Iterable[int], time: float, cause: str) -> None:
