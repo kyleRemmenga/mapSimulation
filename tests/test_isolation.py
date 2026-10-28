@@ -9,7 +9,7 @@ from cartulary.model import Event, SimParams
 from cartulary.model import EventKind as K
 from cartulary.sim.engine import _Engine  # pyright: ignore[reportPrivateUsage]
 from cartulary.sim.state import SimContext
-from sim_helpers import make_ctx, make_event, make_people
+from sim_helpers import make_ctx, make_event, make_event_with, make_people
 
 P, M, F = Terrain.PLAINS, Terrain.MOUNTAIN, Terrain.FOREST
 
@@ -332,3 +332,109 @@ def test_a_simulated_history_with_regional_drift_replays_exactly() -> None:
         assert isinstance(culture, dict)
         line = culture_history(result.events, e.actors[0])
         assert all(step["id"] != culture["id"] for step in line)
+
+
+def test_a_province_that_secedes_takes_its_regional_culture() -> None:
+    for seed in range(400):
+        engine, region = drifting_realm(1.0, seed)
+        engine._drift_region("a", [region["MOUNTAIN"]], 1.0, 1.0)  # pyright: ignore[reportPrivateUsage]
+        if not regional_events(engine):
+            continue
+        rid = engine.state.regional_culture_of(region["MOUNTAIN"])
+        assert rid is not None
+        assert engine._inheritance("a", [region["MOUNTAIN"]]) == rid  # pyright: ignore[reportPrivateUsage]
+        # a piece mostly outside the regional culture inherits the people's own
+        both = [region["MOUNTAIN"], region["PLAINS"]]
+        assert engine._inheritance("a", both) == engine.state.culture_of["a"]  # pyright: ignore[reportPrivateUsage]
+        assert engine._inheritance("a", [region["PLAINS"]]) == engine.state.culture_of["a"]  # pyright: ignore[reportPrivateUsage]
+        return
+    raise AssertionError("no seed drifted")
+
+
+def drifted_realm(held: list[str] | None = None) -> tuple[_Engine, dict[str, int], str]:
+    for seed in range(400):
+        engine, region = realm(1.0, seed, held or ["PLAINS", "MOUNTAIN"])
+        engine.lrng = random.Random(seed)
+        engine._new_culture("a", 0.5, "founding")  # pyright: ignore[reportPrivateUsage]
+        engine._drift_region("a", [region["MOUNTAIN"]], 1.0, 1.0)  # pyright: ignore[reportPrivateUsage]
+        rid = engine.state.regional_culture_of(region["MOUNTAIN"])
+        if rid is not None:
+            return engine, region, rid
+    raise AssertionError("no seed drifted")
+
+
+def child_payload(pid: str) -> dict[str, object]:
+    return {"id": pid, "name": pid.title(), "origin": "split"}
+
+
+def culture_after_birth(engine: _Engine, child: str, rid: str) -> str:
+    """The culture a born people took, whether it joined the regional one or drifted from it."""
+    culture = engine.state.culture_of[child]
+    assert culture == rid or engine.state.cultures[culture].parent == rid
+    return culture
+
+
+def test_a_forced_split_and_a_forced_collapse_inherit_the_regional_culture() -> None:
+    engine, region, rid = drifted_realm()
+    mountain = region["MOUNTAIN"]
+    engine._apply_forced(  # pyright: ignore[reportPrivateUsage]
+        make_event_with(
+            K.SPLIT,
+            ("a", "c"),
+            2.0,
+            {
+                "child": child_payload("c"),
+                "cause": "isolation",
+                "regions": [mountain],
+                "population_share": 0.3,
+            },
+        )
+    )
+    culture_after_birth(engine, "c", rid)
+
+    engine, region, rid = drifted_realm(["PLAINS", "MOUNTAIN", "FOREST"])
+    engine._apply_forced(  # pyright: ignore[reportPrivateUsage]
+        make_event_with(
+            K.COLLAPSE,
+            ("a", "d", "e"),
+            2.0,
+            {
+                "children": [
+                    {
+                        "child": child_payload("d"),
+                        "regions": [region["MOUNTAIN"]],
+                        "population_share": 0.3,
+                    },
+                    {
+                        "child": child_payload("e"),
+                        "regions": [region["FOREST"]],
+                        "population_share": 0.2,
+                    },
+                ]
+            },
+        )
+    )
+    culture_after_birth(engine, "d", rid)
+    # (the forest successor drifted nowhere: it takes the people's own culture)
+    assert engine.state.culture_of["e"] != rid
+
+
+def test_a_natural_isolation_split_inherits_the_regional_culture() -> None:
+    for seed in range(400):
+        engine, region = drifting_realm(1.0, seed)
+        engine._drift_region("a", [region["MOUNTAIN"]], 1.0, 1.0)  # pyright: ignore[reportPrivateUsage]
+        rid = engine.state.regional_culture_of(region["MOUNTAIN"])
+        if rid is None:
+            continue
+        if engine._split(  # pyright: ignore[reportPrivateUsage]
+            "a",
+            engine.state.person("a"),
+            sorted(engine.state.regions_of["a"]),
+            2.0,
+            civil_war=False,
+            cut_off=[region["MOUNTAIN"]],
+        ):
+            (child,) = [p for p in engine.state.living() if p not in ("a", "b")]
+            culture_after_birth(engine, child, rid)
+            return
+    raise AssertionError("no seed split")

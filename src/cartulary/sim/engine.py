@@ -27,6 +27,7 @@ import math
 import random
 import re
 import time
+from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import chain
@@ -556,6 +557,19 @@ class _Engine:
             f"The {_p(pid)} keep the {culture.name} ways.",
             payload={"culture": {"id": culture_id}, "reason": reason},
         )
+
+    def _inheritance(self, pid: str, regions: list[int]) -> str | None:
+        """The culture a province leaving ``pid`` carries away: its regional one, else the people's.
+
+        Read before the split is applied (a region no longer held has no regional culture). A
+        regional culture counts when it covers more than half of the leaving regions.
+        """
+        local = Counter(c for r in regions if (c := self.state.regional_culture_of(r)) is not None)
+        if local:
+            ident, count = min(local.items(), key=lambda kv: (-kv[1], kv[0]))
+            if 2 * count > len(regions):
+                return ident
+        return self.state.culture_of.get(pid)
 
     def _inherit_culture(
         self,
@@ -1094,6 +1108,22 @@ class _Engine:
         births = event.kind in (EventKind.SPLIT, EventKind.COLLAPSE) and bool(event.actors)
         # (read before applying: a collapse can end the parent, and with it its culture and faith)
         inherited = self.state.culture_of.get(event.actors[0]) if births else None
+        held = event.payload.get("regions")
+        if event.kind == EventKind.SPLIT and isinstance(held, list):
+            inherited = self._inheritance(event.actors[0], [r for r in held if isinstance(r, int)])
+        by_child: dict[str, str | None] = {}
+        entries = event.payload.get("children")
+        if event.kind == EventKind.COLLAPSE and isinstance(entries, list):
+            for entry in entries:  # (each successor carries its own provinces' culture)
+                if not isinstance(entry, dict):
+                    continue
+                child, group = entry.get("child"), entry.get("regions")
+                if isinstance(child, dict) and isinstance(group, list):
+                    ident = child.get("id")
+                    if isinstance(ident, str):
+                        by_child[ident] = self._inheritance(
+                            event.actors[0], [r for r in group if isinstance(r, int)]
+                        )
         inherited_faith = self.state.faith_of.get(event.actors[0]) if births else None
         try:
             self.state.apply(event)
@@ -1101,7 +1131,7 @@ class _Engine:
             self._skip_forced(event, str(exc))
             return
         self.events.append(event)
-        self._after_forced(event, inherited, inherited_faith)
+        self._after_forced(event, inherited, inherited_faith, by_child)
 
     def _war_is_possible(self, event: Event) -> bool:
         """Dry-run a pinned war (as if any treaty or route between the pair were already gone).
@@ -1152,12 +1182,17 @@ class _Engine:
             )
 
     def _after_forced(
-        self, event: Event, inherited: str | None = None, inherited_faith: str | None = None
+        self,
+        event: Event,
+        inherited: str | None = None,
+        inherited_faith: str | None = None,
+        inherited_by: dict[str, str | None] | None = None,
     ) -> None:
         """Do what the engine would have done right after generating this kind of event.
 
         ``inherited`` and ``inherited_faith`` are the parent's culture and faith before a forced
-        split or collapse was applied.
+        split or collapse was applied; ``inherited_by`` gives a forced collapse's successors
+        theirs one by one (a successor not listed takes ``inherited``).
         """
         time = event.time
         if event.kind == EventKind.FOUNDING:
@@ -1202,7 +1237,7 @@ class _Engine:
                 self._schedule_action(child, time)
                 self._inherit_culture(
                     child,
-                    inherited,
+                    (inherited_by or {}).get(child, inherited),
                     time,
                     civil_war=event.kind == EventKind.SPLIT
                     and event.payload.get("cause") == "civil_war",
@@ -1641,7 +1676,7 @@ class _Engine:
         }
         if name:
             payload["war_name"] = name
-        inherited = self.state.culture_of.get(pid)
+        inherited = self._inheritance(pid, regions)
         inherited_faith = self.state.faith_of.get(pid)
         self._emit(
             time,
@@ -1689,7 +1724,7 @@ class _Engine:
             for c, g, share in zip(children, groups, shares, strict=True)
         ]
         names = ", ".join(_p(c.id) for c in children)
-        inherited = self.state.culture_of.get(pid)
+        inherits = {c.id: self._inheritance(pid, g) for c, g in zip(children, groups, strict=True)}
         inherited_faith = self.state.faith_of.get(pid)
         self._emit(
             time,
@@ -1701,7 +1736,7 @@ class _Engine:
         )
         for child in children:
             self._schedule_action(child.id, time)
-            self._inherit_culture(child.id, inherited, time, civil_war=False)
+            self._inherit_culture(child.id, inherits[child.id], time, civil_war=False)
             self._inherit_faith(child.id, inherited_faith, time, civil_war=False)
             self._seat_of_power(child.id, time)
             self._crown(child.id, time, "secession")

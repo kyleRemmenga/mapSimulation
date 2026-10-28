@@ -36,10 +36,11 @@ Add one with `/todo <idea>` or by editing this file.
 ## Tooling
 
 ## Inbox
-- [ ] A province that secedes after drifting regionally should take its regional culture as its inherited one, and a regional culture could feed `kinship` (today it is lore only).
+- [ ] A regional culture could feed `kinship` (today it is lore only; a seceding province now inherits it, so its kinship to the parent people is 0.5 rather than 1).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
+- [x] A province that secedes (or a collapse successor) inherits the regional culture it had drifted into, when that covers more than half the leaving regions (`engine._inheritance`, read before the split is applied). A DM-forced collapse still inherits the people's own culture.
 - [x] Key figures: a gifted ruler (`succession.payload.figure.gift/renown`; conqueror, prophet, reformer, builder) rolled on the fate stream at heir/usurper coronations (`SimParams.figure_chance`), acting at once (a forced war, a faith or schism, a reform, a monument) and with a small lingering boost (`figure_effect`); the DM's hand can crown one (`crown_figure`) or end a reign (`end_figure`), and the Details page shows gift and deeds. Off for saved projects (schema 9) and planets with stored rules (planet schema 3).
 - [x] Real maps: rivers. A thin water line in an uploaded picture (a few pixels wide) is no longer outvoted by the land when the picture is shrunk: `ProjectConfig.keep_rivers` (a layout input, off for saved projects, on by default in the New project form) keeps it as a one-cell, 4-connected line (`mapgrid.thin_water_cells`) that layout 3 reads as a river.
 - [x] Visual styles: a medieval look for the flat map UI (parchment, manuscript type, inked borders) and a sci-fi look for the planet UI (dark console panels, glowing globe and grid, monospace readouts). Shipped as `style-medieval.css` (`body.flat-page`) and `style-scifi.css` (`body.planet-page`), token-only layers over `style.css`.
