@@ -30,7 +30,7 @@ import time
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import chain
-from typing import Literal
+from typing import Literal, TypedDict
 
 from pydantic import JsonValue, TypeAdapter
 
@@ -160,6 +160,16 @@ _DRIFT = 0.25  # chance a people born of a split drifts into a culture of its ow
 _DRIFT_CIVIL_WAR = 0.5  # the same for rebels, who break from the old ways more often
 _SETTLEMENT = 0.12  # chance a newly settled region becomes a named settlement
 _SACK = 0.25  # chance a conquered city or fortress is sacked and falls
+
+
+class _Namesake(TypedDict, total=False):
+    """``_new_place`` arguments for a place named for a gifted ruler (empty: not named)."""
+
+    name: str
+    deed: str
+    namesake: str
+
+
 _NAMESAKE = 0.5  # chance a key figure's new settlement is named for them
 _MONUMENT = 0.05  # chance a new ruler raises a monument
 _HOLY_SITE = 0.6  # chance a new faith has a holy site
@@ -633,8 +643,6 @@ class _Engine:
             if kind == "battlefield"
             else f"The {_p(pid)} {what} in {_r(region)}."
         )
-        if namesake:
-            text = f"{text.removesuffix('.')}, named for {namesake}."
         payload: dict[str, JsonValue] = {"action": "found", "place": place}
         if deed is not None:
             payload["deed"] = deed
@@ -645,6 +653,8 @@ class _Engine:
             )
             payload["reason"] = "relocation"
             payload["replaces"] = moved_from.id
+        if namesake:
+            text = f"{text.removesuffix('.')}, named for {namesake}."
         self._emit(time, EventKind.PLACE, (pid,), text, region=region, payload=payload)
 
     def _seat_of_power(self, pid: str, time: float) -> None:
@@ -681,7 +691,9 @@ class _Engine:
         ]
         if sites:  # (not among its own ruins if there is anywhere else)
             seat = max(sites, key=lambda r: (r != old.region, self.state.region_capacity(r), -r))
-            self._new_place(pid, seat, time, "capital", moved_from=old)
+            self._new_place(
+                pid, seat, time, "capital", moved_from=old, **self._namesake_for(pid, "capital")
+            )
 
     def _fall(self, place: Place, time: float, cause: str) -> None:
         """A place falls to ruin: destroyed by a disaster, sacked in a war, or abandoned."""
@@ -711,14 +723,22 @@ class _Engine:
             kind = "fortress"
         else:
             kind = "city"
+        self._new_place(pid, region, time, kind, **self._namesake_for(pid, kind))
+
+    def _namesake_for(self, pid: str, kind: str) -> _Namesake:
+        """``_new_place`` arguments naming a place for the gifted ruler of ``pid``, or none.
+
+        One ``lrng`` roll while a key figure reigns (half the time they put their name on it),
+        none otherwise, so no draw at ``figure_chance`` 0 and no decision ever changes.
+        """
         ruler = self.state.rulers.get(pid)
-        if ruler is not None and ruler.gift is not None and self.lrng.random() < _NAMESAKE:
-            title = lore.figure_title({"name": ruler.name, "number": ruler.number})
-            if title:  # (a key figure puts their own name on a new settlement)
-                name = lore.namesake_name(self.lrng, ruler.name, kind)
-                self._new_place(pid, region, time, kind, name=name, deed=ruler.id, namesake=title)
-                return
-        self._new_place(pid, region, time, kind)
+        if ruler is None or ruler.gift is None or self.lrng.random() >= _NAMESAKE:
+            return _Namesake()
+        title = lore.figure_title({"name": ruler.name, "number": ruler.number})
+        if not title:
+            return _Namesake()
+        name = lore.namesake_name(self.lrng, ruler.name, kind)
+        return _Namesake(name=name, deed=ruler.id, namesake=title)
 
     def _ruin_places(self, regions: Iterable[int], time: float, cause: str) -> None:
         """Every settlement, holy site or monument in ``regions`` falls (a battlefield cannot)."""
@@ -779,7 +799,10 @@ class _Engine:
         self._emit(time, EventKind.FAITH, (pid,), text, payload=payload)
         owned = sorted(self.state.regions_of.get(pid, ()))
         if owned and self.frng.random() < _HOLY_SITE:
-            self._new_place(pid, self.frng.choice(owned), time, "holy_site")
+            site = self.frng.choice(owned)
+            # (a prophet or reformer's own deed hallows a site in their name half the time)
+            named = self._namesake_for(pid, "holy_site") if deed is not None else _Namesake()
+            self._new_place(pid, site, time, "holy_site", **named)
 
     def _adopt_faith(self, pid: str, time: float, faith_id: str, via: str) -> None:
         faith = self.state.faiths.get(faith_id)

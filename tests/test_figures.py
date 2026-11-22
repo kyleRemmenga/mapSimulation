@@ -456,3 +456,44 @@ def test_the_namesake_roll_decides_and_repeats_differ(gift: str) -> None:
     assert not plain.startswith("Doric")
     first, second = settle(0.0, 2)
     assert first != second  # (a repeat is told apart: another suffix, or an ordinal)
+
+
+def test_a_prophets_holy_site_and_a_new_capital_may_bear_their_name() -> None:
+    engine = reigning(True)
+    engine.lrng.random = lambda: 0.0  # type: ignore[method-assign]  # (the namesake roll passes)
+    seat = min(engine.state.regions_of["a"])
+    engine._new_place("a", seat, 1.5, "capital")  # pyright: ignore[reportPrivateUsage]
+    engine._new_faith("a", 2.0, "prophecy", deed="f1")  # pyright: ignore[reportPrivateUsage]
+    sites = [
+        e
+        for e in engine.events
+        if e.kind == K.PLACE and e.payload["place"]["kind"] == "holy_site"  # type: ignore[index]
+    ]
+    assert len(sites) == 1
+    place: Any = sites[0].payload["place"]
+    assert place["name"].startswith("Doric's ")
+    assert sites[0].payload["deed"] == "f1"
+    assert sites[0].text.endswith("named for Doric.")
+
+    capital = next(p for p in engine.state.places.values() if p.kind == "capital")
+    engine._fall(capital, 3.0, "war")  # pyright: ignore[reportPrivateUsage]
+    engine._reseat("a", 3.0)  # pyright: ignore[reportPrivateUsage]
+    moved = [e for e in engine.events if e.payload.get("reason") == "relocation"]
+    assert moved
+    assert moved[0].payload["place"]["name"].startswith("Doric")  # type: ignore[index]
+    assert moved[0].text.endswith("named for Doric.")
+    assert moved[0].payload["deed"] == "f1"
+
+
+def test_a_holy_site_without_a_figures_deed_is_not_named_for_the_ruler() -> None:
+    engine = reigning(True)
+    engine.lrng.random = lambda: 0.0  # type: ignore[method-assign]
+    engine._new_faith("a", 2.0, "founding")  # pyright: ignore[reportPrivateUsage]
+    sites = [
+        e
+        for e in engine.events
+        if e.kind == K.PLACE and e.payload["place"]["kind"] == "holy_site"  # type: ignore[index]
+    ]
+    assert len(sites) == 1
+    assert "deed" not in sites[0].payload
+    assert "named for" not in sites[0].text

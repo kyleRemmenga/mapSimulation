@@ -984,9 +984,12 @@ def monument_name(rng: random.Random, ruler: str) -> str:
 
 def namesake_name(rng: random.Random, ruler: str, kind: str) -> str:
     """A settlement named for ``ruler``'s given name ("Doricford"), before it is made unique."""
-    suffixes = _PLACE_SUFFIXES.get(kind) or _PLACE_SUFFIXES["city"]
     given = ruler.strip().split(maxsplit=1)[0]  # (the first word; keep inner capitals)
-    return given[:1].upper() + given[1:] + rng.choice(suffixes)
+    given = given[:1].upper() + given[1:]
+    if kind == "holy_site":  # ("Doric's Minster")
+        return f"{given}'s {rng.choice(_HOLY_WORDS)}"
+    suffixes = _PLACE_SUFFIXES.get(kind) or _PLACE_SUFFIXES["city"]
+    return given + rng.choice(suffixes)
 
 
 def battlefield_name(battle: str) -> str:

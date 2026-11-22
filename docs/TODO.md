@@ -18,7 +18,6 @@ Add one with `/todo <idea>` or by editing this file.
 
 
 ## Lore
-- [ ] Name capitals and holy sites after rulers and prophets too (only new settlements of a gifted ruler are named for them so far).
 - [ ] AI summary of the largest events for each region and each people (a short narrative on the region panel and the Details page). Needs a decision on how it stays derived and deterministic (generated on request, cached outside the project's events, never read by the rules) and on which model/API key the DM supplies.
 - [ ] Ask questions across the whole history: index the events (RAG over the chronicle, lore and state) so the DM can prompt about details anywhere in the sim and get answers that cite events. Shares the open model/key question with the AI summaries above.
 
@@ -37,6 +36,7 @@ Add one with `/todo <idea>` or by editing this file.
 
 ## Done
 
+- [x] Name capitals and holy sites after key figures too: a gifted ruler's replacement capital and a prophet's or reformer's holy site ("Doric's Minster") bear their name half the time (`_namesake_for`, lore stream only, no draw without a gifted ruler). `GOLDEN` re-pinned (place names only; `DECISIONS` unchanged).
 - [x] Name places after key figures: a gifted ruler's new city, port or fortress is named for them half the time ("Doricford", lore stream only), shown in the Gazetteer and as a "Founded ..." deed on their Details page.
 - [x] Dead zones: the DM paints an area where living is difficult or impossible (a wasteland, a plague land, a barrier) from a chosen year, to split a people or a realm in two, and the future re-simulates from there. A pinned DM `zone` event (paint with strength, optional end and name, or clear) folds `kind: "dead"` scars into `WorldState.scars`; it acts whatever `scar_effect` is and adds no draw. A brush on the flat map (History > Dead zone, with a live preview of the regions it covers), region picking on both planet views, `POST .../zone-preview` and `POST .../zones`; terrain, regions and the layout never change. A painted band at strength 0.5+ splits a realm into pieces for `isolation_effect`.
 - [x] Meteor aftermath: a meteor may leave a crater lake in some of the regions it ruins (recovering after `SimParams.scar_lake_years`, or never at 0) and rich ore in some others, as a time-stamped region trait (`payload.scars`, `WorldState.scars`, `scar_at`) laid over the terrain, which never changes. Lakes cannot be settled and support nothing; ore raises capacity and value; the map draws lakes as water-tinted regions and ore as a gem, with a key. Rolled on the fate stream behind `scar_effect` (schema 10 and planet schema 4 turn it off for saved worlds). The shared overlay for the geography and dead-zone items above.
