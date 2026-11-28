@@ -586,8 +586,10 @@ def _deeds_by_figure(events: Sequence[Event], people_id: str) -> dict[str, list[
             place = payload.get("place")
             name = clean_name(place.get("name")) if isinstance(place, dict) else None
             settled = isinstance(place, dict) and place.get("kind") in SETTLEMENT_KINDS
+            holy = isinstance(place, dict) and place.get("kind") == "holy_site"
+            verb = "Founded" if settled else ("Hallowed" if holy else "Raised")
             text = (
-                f"{'Founded' if settled else 'Raised'} {name}"
+                f"{verb} {name}"
                 if name
                 else ("Founded a settlement" if settled else "Raised a monument")
             )
@@ -984,7 +986,8 @@ def monument_name(rng: random.Random, ruler: str) -> str:
 
 def namesake_name(rng: random.Random, ruler: str, kind: str) -> str:
     """A settlement named for ``ruler``'s given name ("Doricford"), before it is made unique."""
-    given = ruler.strip().split(maxsplit=1)[0]  # (the first word; keep inner capitals)
+    words = ruler.split()
+    given = words[0] if words else "Old"  # (the first word; keep inner capitals)
     given = given[:1].upper() + given[1:]
     if kind == "holy_site":  # ("Doric's Minster")
         return f"{given}'s {rng.choice(_HOLY_WORDS)}"

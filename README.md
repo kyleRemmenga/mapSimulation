@@ -125,7 +125,7 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 - `figure_chance`, `figure_effect`: now and then a new ruler is a key figure (a conqueror, prophet, reformer or builder
   of some renown) who acts at once (a war, a faith or schism, a reform, a monument); `figure_effect` adds a small
   boost while they reign (a conqueror's strength and war odds, a builder's hold on a large realm). The Details page lists
-  their gift and deeds, and the DM's hand can crown one or end a reign. Projects and planets saved with their own rules keep both off (a planet saved with default rules takes the new defaults when it is run again).
+  their gift and deeds, and half the time a gifted ruler's new settlement, replacement capital or (for a prophet or reformer) holy site is named for them ("Doricford"; flavour only). The DM's hand can crown one or end a reign. Projects and planets saved with their own rules keep both off (a planet saved with default rules takes the new defaults when it is run again).
 
 **Editing and comparing**
 - Every event is editable from the **History** tab, either as a record edit (rewrite only) or by re-simulating
