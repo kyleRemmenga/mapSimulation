@@ -70,7 +70,7 @@ def reference_run(params: SimParams | None = None) -> SimResult:
 # but later lore names shifted; the decisions are identical, as DECISIONS shows.)
 # (The reference map is flat, so it has no border barriers: barrier_effect is not exercised here,
 # but in tests/test_barrier_effect.py.)
-GOLDEN = "75e6c5e4d95281619c24b8628a4907448ea9632c681a1afa0573263a5683fd60"
+GOLDEN = "4f62760a505daa76ee95fb60c4a3505df930562bbb4e29c0fdbe6aec6c9fbbfb"
 
 
 LORE_KEYS = frozenset({"war_name", "cause", "battle", "commander", "treaty"})

@@ -1,11 +1,11 @@
 # Project status
 
-Last updated: 2026-10-23. The project was renamed Cartulary (branch `chore/rename-cartulary`): the package is `cartulary`, and every older mention of `mapsimulation` below is that package under its former name. PRs #1-#26 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
+Last updated: 2026-11-28. The project was renamed Cartulary (branch `chore/rename-cartulary`): the package is `cartulary`, and every older mention of `mapsimulation` below is that package under its former name. PRs #1-#26 are merged into `main` (#14: map dimming, timelines, export, epithets, sea gaps and bridges, crisp
 markers, plot armor, README; #15: sharper terrain, the hover fix, the DM's hand, three more map templates). Branch
 `feature/small-todos` (PR #16) is merged (an `extinction` order for the hand; first step of real-map uploads). Branch
 `feature/reread-map` (PR #17) is merged (re-reading a saved project's picture from Settings, suggesting a palette from a picture; below).
 `feature/richer-terrain` (PR #18, merged: richer generated terrain, and the DM's hand after a split) and `fix/time-slider-follows-end` (PR #19, merged)
-followed. `feature/war-fronts` (PR #21, merged) added wars on several fronts (below). `feature/layout-3` (PR #22, merged) added region layout 3 (rivers only; Geography phase 1 below). `feature/fold-history` (PR #23, merged), `feature/map-scale` (PR #20, merged; the map scale, below) and `fix/pause-playback` (PR #24, merged) followed, and PR #25 (TODO list) is merged. `feature/freeze-variants` (PR #26, merged) added freezing a year and previewing variants (below). PR #27 (STATUS update) is merged. `feature/vassalization` (PR #28, merged) added vassalage (below). PR #29 (vassalage follow-ups) is merged; PRs #30 (picture rivers) and #31 (rename) are open. Branch `feature/planet-core` (no PR yet, built on the rename branch; the planet work through colour/relations/ages/export is committed, the people and region stories are uncommitted) adds the planet-mode prototype (below).
+followed. `feature/war-fronts` (PR #21, merged) added wars on several fronts (below). `feature/layout-3` (PR #22, merged) added region layout 3 (rivers only; Geography phase 1 below). `feature/fold-history` (PR #23, merged), `feature/map-scale` (PR #20, merged; the map scale, below) and `fix/pause-playback` (PR #24, merged) followed, and PR #25 (TODO list) is merged. `feature/freeze-variants` (PR #26, merged) added freezing a year and previewing variants (below). PR #27 (STATUS update) is merged. `feature/vassalization` (PR #28, merged) added vassalage (below). PR #29 (vassalage follow-ups) is merged; PRs #30 (picture rivers) and #31 (rename) are open. PRs #45 (terrain scars) and #46 (dead zones) are merged; PR #47 (`feature/regional-culture-inheritance`) and PR #48 (`feature/places-after-rulers`, key figures' namesake settlements, replacement capitals and holy sites) are open. Branch `feature/planet-core` (no PR yet, built on the rename branch; the planet work through colour/relations/ages/export is committed, the people and region stories are uncommitted) adds the planet-mode prototype (below).
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -96,7 +96,7 @@ usage is in `README.md`.
   settlement; 12% of newly settled regions become a named settlement (port if coastal and sea-linked, fortress if
   mountain-dominant, else city; every sea settlement is a port); battlefields at decisive wars' battle regions;
   conquered settlements sacked 25% (cause war); every standing non-battlefield place in a disaster-ruined region falls
-  (cause disaster); a new ruler raises a monument 5% of the time, named for them; a new faith gets a holy site 60% of
+  (cause disaster); a new ruler raises a monument 5% of the time, named for them; while a key figure reigns, half of their new city/port/fortress settlements, replacement capitals and (for a prophet or reformer's faith) holy sites are named for them (`_NAMESAKE`, `lore.namesake_name`, e.g. "Doricford"; roll and name on `lrng`, none when `figure_chance` is 0; the event text ends ", named for Doric II." and `payload.deed` is the figure's id, so the Details page lists "Founded Doricford"; founding and secession capitals, and holy sites of a faith that is no figure's deed, are not); a new faith gets a holy site 60% of
   the time; `resume` gives a capital to each living people that has founded no place and holds no settlement (a pre-places history, or a people the DM added). Names are a culture-palette root plus a
   kind suffix (holy sites are two words); fixed names (battles, monuments) get an ordinal if repeated
   (`lore.unique_name`); ids are name hashes (`plc-...`). `lore.py` adds `PLACE_KINDS`, `place_name`, `monument_name`,
@@ -305,7 +305,7 @@ usage is in `README.md`.
   (not run by the docs update).
 
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1514 tests collected; runs in the pre-commit hook, ~150 s).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1865 tests collected; runs in the pre-commit hook, ~150 s).
 - Last recorded run (older: reported by the author on `feature/reread-map`, PR #17, when the suite had fewer tests than now; nothing later is recorded and the docs update did not re-run it): `./scripts/check.sh` passed (1299 passed, 1 skipped) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
