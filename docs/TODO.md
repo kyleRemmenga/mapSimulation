@@ -31,11 +31,11 @@ Add one with `/todo <idea>` or by editing this file.
 ## Tooling
 
 ## Inbox
-- [ ] A province that secedes after drifting regionally should take its regional culture as its inherited one, and a regional culture could feed `kinship` (today it is lore only).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
 
+- [x] A province that secedes after drifting regionally takes its regional culture as its inherited one (`regional_culture_of_all`); it reaches `kinship` only through that child. No new draw, so `GOLDEN` and `DECISIONS` are unchanged. Regional culture feeding a people that keeps the province stays lore only.
 - [x] Name capitals and holy sites after key figures too: a gifted ruler's replacement capital and a prophet's or reformer's holy site ("Doric's Minster") bear their name half the time (`_namesake_for`, lore stream only, no draw without a gifted ruler). `GOLDEN` re-pinned (place names only; `DECISIONS` unchanged).
 - [x] Name places after key figures: a gifted ruler's new city, port or fortress is named for them half the time ("Doricford", lore stream only), shown in the Gazetteer and as a "Founded ..." deed on their Details page.
 - [x] Dead zones: the DM paints an area where living is difficult or impossible (a wasteland, a plague land, a barrier) from a chosen year, to split a people or a realm in two, and the future re-simulates from there. A pinned DM `zone` event (paint with strength, optional end and name, or clear) folds `kind: "dead"` scars into `WorldState.scars`; it acts whatever `scar_effect` is and adds no draw. A brush on the flat map (History > Dead zone, with a live preview of the regions it covers), region picking on both planet views, `POST .../zone-preview` and `POST .../zones`; terrain, regions and the layout never change. A painted band at strength 0.5+ splits a realm into pieces for `isolation_effect`.

@@ -103,7 +103,7 @@ Coordinates and regions come from ``cartulary.regions``.
 
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 from pydantic import JsonValue
@@ -992,6 +992,22 @@ class WorldState:
         """
         entry = self.regional_cultures.get(region)
         return entry[0] if entry is not None and self.owner_is(region, entry[1]) else None
+
+    def regional_culture_of_all(self, regions: Sequence[int]) -> str | None:
+        """The regional culture most of ``regions`` stand in, if more than half of them share one.
+
+        What a breakaway province carries with it: read *before* the split is applied, because
+        once the child holds the regions the old holder's regional culture no longer stands there.
+        """
+        counts: dict[str, int] = {}
+        for region in regions:
+            ident = self.regional_culture_of(region)
+            if ident is not None:
+                counts[ident] = counts.get(ident, 0) + 1
+        if not counts:
+            return None
+        best = min(counts, key=lambda ident: (-counts[ident], ident))
+        return best if counts[best] * 2 > len(regions) else None
 
     def kinship(self, a: str, b: str) -> float:
         """How close two peoples' cultures are: 1 the same, 0.5 related (a common ancestor), else 0.

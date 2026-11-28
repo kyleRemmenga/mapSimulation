@@ -332,3 +332,51 @@ def test_a_simulated_history_with_regional_drift_replays_exactly() -> None:
         assert isinstance(culture, dict)
         line = culture_history(result.events, e.actors[0])
         assert all(step["id"] != culture["id"] for step in line)
+
+
+def test_a_province_that_drifted_regionally_takes_that_culture_when_it_secedes() -> None:
+    joined = drifted_from_regional = 0
+    for seed in range(300):
+        engine, region = drifting_realm(1.0, seed)
+        engine.frng = random.Random(seed)  # (the default fate stream is one fixed seed)
+        engine._drift_region("a", [region["MOUNTAIN"]], 1.0, 1.0)  # pyright: ignore[reportPrivateUsage]
+        regional = engine.state.regional_culture_of(region["MOUNTAIN"])
+        if regional is None:
+            continue
+        parent = engine.state.culture_of["a"]
+        assert engine.state.regional_culture_of_all([region["MOUNTAIN"], region["PLAINS"]]) is None
+        assert engine._split(  # pyright: ignore[reportPrivateUsage]
+            "a",
+            engine.ctx.peoples["a"],
+            [region["PLAINS"], region["MOUNTAIN"]],
+            2.0,
+            civil_war=False,
+            cut_off=[region["MOUNTAIN"]],
+        )
+        (split,) = [e for e in engine.events if e.kind == K.SPLIT]
+        child = split.actors[1]
+        got = engine.state.culture_of[child]
+        assert engine.state.culture_of["a"] == parent  # the parent keeps its own
+        if got == regional:
+            joined += 1
+        else:  # it may still drift on, but from the regional culture, not the parent's
+            assert engine.state.cultures[got].parent == regional
+            drifted_from_regional += 1
+        assert engine.state.kinship(child, "a") == 0.5
+    assert joined > 0
+    assert drifted_from_regional > 0
+
+
+def test_regional_culture_of_all_needs_a_strict_majority_and_breaks_ties_by_id() -> None:
+    engine, region = drifting_realm(1.0, 0)
+    state = engine.state
+    state.regional_cultures[region["PLAINS"]] = ("cul-b", "a")
+    state.regional_cultures[region["MOUNTAIN"]] = ("cul-a", "a")
+    both = [region["PLAINS"], region["MOUNTAIN"]]
+    assert state.regional_culture_of_all(both) is None  # one each is not a majority
+    assert state.regional_culture_of_all([region["MOUNTAIN"]]) == "cul-a"
+    assert state.regional_culture_of_all([]) is None
+    forest = next(r for r in range(3) if r not in both)
+    state.regional_cultures[forest] = ("cul-a", "a")
+    engine.state.owner[forest] = "a"
+    assert state.regional_culture_of_all([*both, forest]) == "cul-a"  # two of three
