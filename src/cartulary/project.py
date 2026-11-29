@@ -13,8 +13,9 @@ generated map, so they are checked by ``region_map()`` rather than at constructi
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
+import numpy as np
 from pydantic import ValidationError
 
 from cartulary.mapgrid import (
@@ -22,6 +23,7 @@ from cartulary.mapgrid import (
     TerrainGrid,
     detection_palette,
     grid_from_image_bytes,
+    roads_from_image_bytes,
 )
 from cartulary.model import (
     Event,
@@ -33,7 +35,11 @@ from cartulary.model import (
 )
 from cartulary.names import anchor_for, orphaned, resolve_names, resolve_region
 from cartulary.regions import RegionMap, build_regions
+from cartulary.roads import apply_edits, road_links
 from cartulary.sim.state import SimContext
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 LayoutStatus = Literal["not-applicable", "unverified", "ok", "changed"]
 
@@ -171,14 +177,65 @@ class Project:
             raise ProjectError(str(exc)) from exc
 
     def region_map(self) -> RegionMap:
-        """Regions for this project, checking that peoples/events point at real regions.
+        """Regions for this project (with its roads laid over them).
 
-        Computed once per project; a changed project (seed, map, ...) is a new object.
+        Computed once per project; a changed project (seed, map, ...) is a new object. The bare
+        layout is cached across changes that cannot affect it (``evolve``); the roads are an overlay
+        that never changes the layout, so they are added here and are not part of that cache.
         """
-        if "regions" not in self._derived:
-            self._derived["regions"] = self._build_region_map()
-        regions: RegionMap = self._derived["regions"]
+        if "roads_map" not in self._derived:
+            if "regions" not in self._derived:
+                self._derived["regions"] = self._build_region_map()
+            bare: RegionMap = self._derived["regions"]
+            mask = self.road_mask()
+            if mask is None or not mask.any():
+                self._derived["roads_map"] = bare
+            else:
+                self._derived["roads_map"] = replace(bare, roads=road_links(bare.labels, mask))
+        regions: RegionMap = self._derived["roads_map"]
         return regions
+
+    def _check_road_edits(self) -> None:
+        """Raise ``ProjectError`` if a road edit lies outside the map."""
+        if not self.config.road_edits:
+            return
+        grid = self.terrain_grid()
+        for edit in self.config.road_edits:
+            if edit.x >= grid.width or edit.y >= grid.height:
+                msg = (
+                    f"road cell ({edit.x}, {edit.y}) is outside the {grid.width}x{grid.height} map"
+                )
+                raise ProjectError(msg)
+
+    def road_mask(self) -> "NDArray[np.bool_] | None":
+        """The road cells, as a ``[y, x]`` mask on the terrain grid, or ``None`` when there are no
+        roads: the picture's (``config.road_color``) with the DM's ``road_edits`` laid over."""
+        if "road_mask" not in self._derived:
+            self._derived["road_mask"] = self._build_road_mask()
+        mask: NDArray[np.bool_] | None = self._derived["road_mask"]
+        return mask
+
+    def _build_road_mask(self) -> "NDArray[np.bool_] | None":
+        config = self.config
+        if config.road_color is None and not config.road_edits:
+            return None
+        grid = self.terrain_grid()
+        try:
+            if config.road_color is None:
+                mask = np.zeros((grid.height, grid.width), dtype=np.bool_)
+            else:
+                if "picture_roads" not in self._derived:
+                    self._derived["picture_roads"] = roads_from_image_bytes(
+                        self.map_bytes,
+                        _rgb(config.road_color),
+                        max_dimension=config.max_dimension,
+                    )
+                mask = self._derived["picture_roads"]
+            # (an edit off the map is skipped: modified() refuses new ones, but a saved project
+            # whose picture is read at another size must stay readable)
+            return apply_edits(mask, ((e.x, e.y, e.road) for e in config.road_edits), strict=False)
+        except (MapImageError, IndexError, ValueError) as exc:
+            raise ProjectError(str(exc)) from exc
 
     def _build_region_map(self) -> RegionMap:
         return build_regions(
@@ -250,6 +307,7 @@ class Project:
             config=config or self.config,
             map_bytes=self.map_bytes if map_bytes is None else map_bytes,
         )
+        candidate._check_road_edits()  # pyright: ignore[reportPrivateUsage]
         if not self.has_region_references():
             return candidate.evolve(layout=None)  # nothing to protect; drop any stale record
         inputs_changed = _layout_inputs_differ(self, candidate)
@@ -324,6 +382,12 @@ class Project:
             for key in ("grid", "regions"):
                 if key in self._derived:
                     new._derived[key] = self._derived[key]
+            if (self.map_bytes, self.config.max_dimension, self.config.road_color) == (
+                new.map_bytes,
+                new.config.max_dimension,
+                new.config.road_color,
+            ) and "picture_roads" in self._derived:
+                new._derived["picture_roads"] = self._derived["picture_roads"]
         return new
 
     def _homes_chosen(self) -> bool:
@@ -419,6 +483,11 @@ def _entry(x: int, y: int, name: str) -> RegionName:
         return RegionName(x=x, y=y, name=name)
     except ValueError as exc:  # pydantic's ValidationError: empty name, control characters, ...
         raise ProjectError(short_error(exc)) from exc
+
+
+def _rgb(color: str) -> tuple[int, int, int]:
+    """``(r, g, b)`` of a ``#rrggbb`` colour."""
+    return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
 
 
 def _layout_inputs_differ(a: Project, b: Project) -> bool:

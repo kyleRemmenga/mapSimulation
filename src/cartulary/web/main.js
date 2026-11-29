@@ -3,7 +3,7 @@
 import {
   DETECT_COLORS, EVENT_CATEGORIES, MAX_CORRECTIONS, TERRAIN_COLORS, applyStamp, borderMasks, vassalEdges, cellAt, correctionCount, debounce,
   decodeRle, describePlace, describeRelation, PLACE_LABELS, describeWarning, borderWord, formatYear, groupColor, hexToRgb, kindsFor, mix, readFavor, readTraits, FAVOR, simplifyPoints, slugify, TRAIT_GROUPS, undoStamp, placeMark, drawPlaceMark, SCAR_LABELS, scarMarks, drawScarMark, scarTint, scarTintAmount, describeScar, SIM_LABELS, HAND_ORDERS, DISASTERS, GIFTS, ONE_PEOPLE_ORDERS, placeLabel, clampSideWidth, tabAfterKey, zoomStep, clampZoom, timeAfterChange, nextPlayTime, nextVariant, usesVariant, freezeFraction, scaleBar, pinchZoom, savedZoom, scrollForZoom, panStep, ZOOM_MAX, SIDE_DEFAULT_REM, SIDE_MIN_REM, SIDE_MAX_REM, hexOf, paletteFor,
-  paintDisc, zonePreviewBody, zoneRequest, zoneSummary, describeZoneStrength, parseYear,
+  paintDisc, roadLinkSet, borderWithRoad, brushRoad, mergeRoadEdits, isRoadCell, zonePreviewBody, zoneRequest, zoneSummary, describeZoneStrength, parseYear,
 } from "./lib.js";
 import { h, readFold, section, setChildren } from "./dom.js";
 import { renderPeopleDetails } from "./details.js";
@@ -59,6 +59,8 @@ const S = {
   slug: null, summary: null, terrain: null, regions: null, labels: null, masks: null,
   world: null, time: 0, selected: null, mode: null, homelandFor: null,
   paint: new Map(), brush: "water", radius: 0,
+  roads: { mask: null, links: new Set() }, // the saved roads (a 0/1 array over the map) and the region pairs they join
+  roadPending: new Map(), roadErase: false, roadRadius: 1, // the road brush (S.mode === "road"): "x,y" -> true (lay) or false (clear)
   zone: { painted: new Set(), radius: 3, strength: 1, minCover: 0.5, regions: [], names: [], token: 0, time: null, until: "", label: "" }, // the dead-zone brush (S.mode === "zone"); `time` null follows the year shown
   stamp: "mountains", stampSize: 6, stamps: [], // stamps: undo records for stamps still in the pending paint
   settingsDraft: null, // unsaved Settings form values for the open project
@@ -152,6 +154,8 @@ async function loadProject(slug) {
   S.detail = null;
   S.generation += 1;
   S.paint.clear();
+  S.roadPending.clear();
+  S.roads = { mask: null, links: new Set() };
   S.stamps = [];
   S.mode = null;
   S.homelandFor = null;
@@ -188,6 +192,15 @@ async function loadRegions() {
   S.regions = await api(`/projects/${S.slug}/regions`);
   S.labels = decodeRle(S.regions.labels_rle, S.regions.width * S.regions.height);
   S.masks = borderMasks(S.labels, S.regions.width, S.regions.height);
+  await loadRoads();
+}
+
+async function loadRoads() {
+  const roads = await api(`/projects/${S.slug}/roads`);
+  S.roads = {
+    mask: roads.roads_rle.length ? decodeRle(roads.roads_rle, roads.width * roads.height) : null,
+    links: roadLinkSet(roads.links),
+  };
 }
 
 async function loadWorld() {
@@ -313,6 +326,7 @@ function drawMap() {
   const showOwners = $("#show-owners").checked;
   const showBorders = $("#show-borders").checked;
   const showScars = $("#show-scars").checked;
+  const showRoads = $("#show-roads").checked;
   const dim = Boolean(S.log.touched) && $("#dim-filtered").checked;
   const zoneRegions = new Set(S.mode === "zone" ? S.zone.regions : []);
   const palette = Object.fromEntries(
@@ -344,6 +358,7 @@ function drawMap() {
         if (region === S.selected) rgb = mix(rgb, [255, 255, 255], 0.4);
       }
       if (S.mode === "zone" && S.zone.painted.has(i)) rgb = mix(rgb, [210, 30, 60], 0.55); // (the brush strokes themselves)
+      if (showRoads && isRoadCell(S.roads.mask, S.roadPending, i, x, y)) rgb = mix(rgb, [150, 100, 50], 0.8); // (a road, unsaved ones too)
       cellColor[i] = rgb;
     }
   }
@@ -726,6 +741,7 @@ function setupMapEvents() {
     cellAt(event.clientX, event.clientY, canvas.getBoundingClientRect(), S.terrain.width, S.terrain.height);
   let painting = false;
   let zoning = false; // dragging the dead-zone brush
+  let roading = false; // dragging the road brush
   let dragPath = null; // cells visited while dragging a stamp
 
   const paintAt = (cell) => {
@@ -743,9 +759,21 @@ function setupMapEvents() {
     renderSettings();
   };
 
+  const roadAt = (cell) => {
+    if (!cell || brushRoad(S.roadPending, cell.x, cell.y, S.roadRadius, S.roadErase, S.terrain.width, S.terrain.height) === 0) return;
+    drawMap();
+    renderRoadStatus();
+  };
+
   canvas.addEventListener("pointerdown", (event) => {
     if (!S.terrain) return;
     const cell = pointerCell(event);
+    if (S.mode === "road") {
+      roading = true;
+      canvas.setPointerCapture(event.pointerId);
+      roadAt(cell);
+      return;
+    }
     if (S.mode === "paint") {
       painting = true;
       canvas.setPointerCapture(event.pointerId);
@@ -785,6 +813,7 @@ function setupMapEvents() {
     const cell = pointerCell(event);
     if (painting) paintAt(cell);
     if (zoning) zonePaintAt(cell);
+    if (roading) roadAt(cell);
     if (dragPath && cell) {
       const last = dragPath[dragPath.length - 1];
       if (last.x !== cell.x || last.y !== cell.y) dragPath.push(cell);
@@ -793,7 +822,7 @@ function setupMapEvents() {
     $("#hover-info").textContent = info;
     $("#hover-info").title = info; // (the line is cut to one row; the tooltip has all of it)
   });
-  const stop = () => { painting = false; zoning = false; dragPath = null; };
+  const stop = () => { painting = false; zoning = false; roading = false; dragPath = null; };
   canvas.addEventListener("pointerup", () => {
     const path = dragPath;
     const brushed = zoning;
@@ -803,7 +832,7 @@ function setupMapEvents() {
   });
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { $("#hover-info").textContent = ""; });
-  for (const id of ["show-owners", "show-borders", "show-places", "show-scars", "show-place-names", "show-vassal-ties", "dim-filtered", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
+  for (const id of ["show-owners", "show-borders", "show-places", "show-scars", "show-place-names", "show-vassal-ties", "show-roads", "dim-filtered", "show-backdrop"]) $(`#${id}`).addEventListener("change", drawMap);
 }
 
 // ---- timeline -------------------------------------------------------------------------------------------------
@@ -1144,6 +1173,8 @@ function renderHint() {
     text = `Click a land region to make it the homeland of ${p ? p.name : S.homelandFor}.`;
   } else if (S.mode === "paint") {
     text = "Paint mode: drag over the map to correct terrain, then apply the corrections in Settings.";
+  } else if (S.mode === "road") {
+    text = `Road brush: drag over the map to ${S.roadErase ? "clear roads" : "lay roads"}, then save them in Settings. A road eases the border it crosses (Settings > How the world behaves); the history follows once you re-roll it.`;
   } else if (S.mode === "zone") {
     text = "Dead-zone brush: drag over the map to paint the area (the regions it covers are tinted red), then declare it in the History tab. Set “Chance a cut-off province secedes” above 0 in Settings if a painted band should split a realm.";
   } else if (S.mode === "stamp") {
@@ -1863,7 +1894,7 @@ function renderRegion() {
     S.world.scars?.[region.id] ? h("p", { className: "muted" }, describeScar(S.world.scars[region.id], (r) => S.regions.regions[r]?.name ?? `region ${r}`, region.id).lines.join(" · ")) : null,
     h("p", { className: "muted" }, region.neighbors.length ? "Borders:" : "Borders: none (an island)"),
     region.neighbors.length ? h("ul", { className: "muted" }, ...region.neighbors.map((n) =>
-      h("li", {}, `${S.regions.regions[n].name} (${borderWord(region.barriers?.[String(n)])})`))) : null,
+      h("li", {}, `${S.regions.regions[n].name} (${borderWithRoad(region.barriers?.[String(n)], S.roads.links.has(`${Math.min(region.id, n)}|${Math.max(region.id, n)}`))})`))) : null,
     h("form", { onsubmit: (event) => { event.preventDefault(); renameRegion(region, nameInput.value.trim()); } },
       h("label", {}, "Name", nameInput),
       h("div", { className: "buttons left" },
@@ -1964,12 +1995,59 @@ function renderSettings() {
           S.mode === "stamp" ? "Stop stamping" : "Place features"),
         h("button", { type: "button", disabled: S.stamps.length === 0, title: "Hand-painting after a feature makes it permanent until you discard", onclick: undoLastStamp }, "Undo last feature")),
     ], { open: false }),
+    roadsSection(c),
     h("div", { className: "buttons left" },
       h("button", { type: "button", className: "primary", disabled: S.paint.size === 0, onclick: applyTerrain }, `Apply ${S.paint.size} correction${S.paint.size === 1 ? "" : "s"}`),
       h("button", { type: "button", disabled: S.paint.size === 0, onclick: () => { S.paint.clear(); S.stamps = []; drawMap(); renderSettings(); } }, "Discard"),
       h("span", { className: "muted" }, `${c.terrain_overrides.length} saved correction${c.terrain_overrides.length === 1 ? "" : "s"}`)),
   );
   setChildren(panel, form, compare, terrain);
+}
+
+/** The Settings section for roads: read them from the picture, and lay or clear them with a brush. */
+function roadsSection(c) {
+  const colorBox = h("input", { type: "checkbox", checked: c.road_color !== null && c.road_color !== undefined });
+  const color = h("input", { type: "color", value: c.road_color ?? "#c82828", "aria-label": "Road colour in the picture" });
+  const erase = h("select", { "aria-label": "Lay or clear roads", onchange: (e) => { S.roadErase = e.target.value === "erase"; renderHint(); } },
+    h("option", { value: "lay", selected: !S.roadErase }, "Lay roads"), h("option", { value: "erase", selected: S.roadErase }, "Clear roads"));
+  const radius = h("select", { "aria-label": "Road brush size", onchange: (e) => { S.roadRadius = Number(e.target.value); } },
+    [0, 1, 2, 3].map((r) => h("option", { value: r, selected: r === S.roadRadius }, r === 0 ? "1 cell" : `${2 * r + 1}×${2 * r + 1}`)));
+  return section("settings-roads", "Roads", [
+    h("p", { className: "muted" }, "A road joining two neighbouring regions eases the barrier between them (mountains, hills, rivers), so peoples settle, trade and fight across it more readily. A road over a narrow river counts as a bridge; a road over the sea does not. Roads never change the terrain or the regions, so your history stays; re-roll it for the future to follow them."),
+    h("div", { className: "filters" },
+      h("label", { className: "inline" }, colorBox, "Read roads from the picture, drawn in"), color),
+    h("div", { className: "filters" },
+      erase, radius,
+      h("button", { type: "button", "aria-pressed": String(S.mode === "road"), onclick: () => { S.mode = S.mode === "road" ? null : "road"; renderHint(); renderSettings(); } },
+        S.mode === "road" ? "Stop drawing" : "Draw roads")),
+    h("div", { className: "buttons left" },
+      h("button", { type: "button", className: "primary", onclick: () => applyRoads(colorBox.checked ? color.value : null) }, "Save roads"),
+      h("button", { type: "button", disabled: S.roadPending.size === 0, onclick: () => { S.roadPending.clear(); drawMap(); renderSettings(); } }, "Discard"),
+      h("span", { id: "road-status", className: "muted" }, roadStatus(c))),
+  ], { open: false });
+}
+
+function roadStatus(c) {
+  const saved = c.road_edits?.length ?? 0;
+  return `${S.roadPending.size} unsaved cell${S.roadPending.size === 1 ? "" : "s"} · ${saved} saved edit${saved === 1 ? "" : "s"}`;
+}
+
+function renderRoadStatus() {
+  const status = $("#road-status");
+  if (status) status.textContent = roadStatus(S.summary.config);
+}
+
+async function applyRoads(roadColor) {
+  const edits = mergeRoadEdits(S.summary.config.road_edits ?? [], S.roadPending);
+  await guard(async () => {
+    const summary = await withDiscardRetry((discard) =>
+      api(`/projects/${S.slug}/roads`, { method: "PUT", json: { road_color: roadColor, edits, discard_history: discard } }));
+    if (!summary) return;
+    S.roadPending.clear();
+    S.mode = null;
+    await applyChange(summary);
+    toast("Roads saved. Re-roll the history for the future to follow them.");
+  });
 }
 
 async function compareTimelines(variant) {

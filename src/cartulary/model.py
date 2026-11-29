@@ -38,6 +38,7 @@ from cartulary.regions import DEFAULT_TARGET_CELLS
 MAX_ACTORS = 64
 MAX_PAYLOAD_CHARS = 200_000  # an event payload; real ones (a conquest's regions) are far smaller
 MAX_TERRAIN_OVERRIDES = 200_000
+MAX_ROAD_EDITS = 200_000
 MAX_REGION_NAMES = 20_000
 _STRICT_SHAPE = ConfigDict(extra="forbid", strict=True)
 
@@ -288,6 +289,15 @@ class TerrainOverride:
     terrain: TerrainName
 
 
+@dataclass(frozen=True, config=_STRICT_SHAPE)
+class RoadEdit:
+    """A DM change to the roads at cell ``(x, y)``: lay a road cell there, or clear one."""
+
+    x: Annotated[int, Field(ge=0)]
+    y: Annotated[int, Field(ge=0)]
+    road: bool
+
+
 _Positive = Annotated[float, Field(gt=0.0, le=1e6, allow_inf_nan=False)]
 _Fraction = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
 
@@ -362,6 +372,12 @@ class SimParams:
     # on existing odds, never an extra draw); 0 = off. Sea links are unaffected. Expansion feels it
     # twice: its chance scales with the easiest way in, then each region's weight with its own.
     barrier_effect: _Fraction = 0.5
+    # Roads: a road joining two neighbouring regions (``ProjectConfig`` reads them from the picture
+    # and the DM draws them) eases the barrier between them, to ``barrier x (1 - effect x road)``
+    # in the weights ``barrier_effect`` makes. No road, or 0 here, leaves every weight exactly as
+    # it was; no extra draw. It does not stop a cut-off province seceding (isolation reads the
+    # border itself).
+    road_effect: _Fraction = 0.5
     # Isolation: a people holding land cut off from its core (behind a mountain wall or river,
     # across the sea, or beyond a gap another people holds) may see that piece secede peacefully,
     # however modest its realm. A chance per decision scaled by how much of the realm is cut off;
@@ -475,6 +491,12 @@ class ProjectConfig:
     # ``max_dimension``; otherwise the land around them outvotes them. Changing it redetects the
     # terrain. Off for every project made before it existed.
     keep_rivers: bool = False
+    # Roads: pixels of an uploaded picture near this colour are read as road cells (None = do not
+    # read any), and the DM's edits are laid over them in order. Roads are an overlay on the
+    # terrain, not a layout input: changing them never redraws regions or trips the history guard
+    # (a re-simulation is what makes the history follow them).
+    road_color: HexColor | None = None
+    road_edits: Annotated[tuple[RoadEdit, ...], Field(max_length=MAX_ROAD_EDITS)] = ()
 
     @model_validator(mode="after")
     def _palette_names(self) -> Self:

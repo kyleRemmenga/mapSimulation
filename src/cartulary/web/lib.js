@@ -701,6 +701,7 @@ export const SIM_LABELS = {
   sea_gap_effect: "Difficulty of crossing wide water (0 = none)",
   sea_bridge: "Extra reach to join far-off islands (cells; 0 = none)",
   barrier_effect: "Difficulty of crossing mountains, hills and rivers (0 = none)",
+  road_effect: "How much a road eases the border it crosses (0 = not at all, 1 = as open ground)",
   front_strain: "Strength lost to each extra war a people fights at once (0 = one war at a time)",
   vassal_chance: "Chance a decisive victor binds the loser as a vassal instead of taking land (0 = never)",
   tribute_share: "Share of a vassal's capacity paid to its suzerain", revolt_chance: "Vassal revolt chance",
@@ -779,6 +780,43 @@ export function borderWord(barrier) {
   if (b < 0.62) return "over a river"; // a river crossing is exactly 0.6 (RIVER_BARRIER)
   if (b < 0.8) return "over hills";
   return "across mountains";
+}
+
+/** Does a road join this region pair? `links` is the set of "low|high" keys built by `roadLinkSet`. */
+export function roadLinkSet(links) {
+  return new Set((links ?? []).map(([a, b]) => `${Math.min(a, b)}|${Math.max(a, b)}`));
+}
+
+/** A border in words: its barrier, and ", with a road" when a road joins the two regions. */
+export function borderWithRoad(barrier, linked) {
+  return linked ? `${borderWord(barrier)}, with a road` : borderWord(barrier);
+}
+
+/**
+ * Lays (or, with `erase`, clears) a disc of road cells around `(cx, cy)` into `pending`, a Map from
+ * "x,y" to true (a road) or false (cleared). Returns how many cells it touched.
+ */
+export function brushRoad(pending, cx, cy, radius, erase, width, height) {
+  const disc = new Set();
+  paintDisc(disc, cx, cy, radius, width, height);
+  for (const key of disc) pending.set(`${key % width},${Math.floor(key / width)}`, !erase);
+  return disc.size;
+}
+
+/** The saved road edits with `pending` laid over them (later wins): the list `PUT .../roads` takes. */
+export function mergeRoadEdits(saved, pending) {
+  const all = new Map(saved.map((e) => [`${e.x},${e.y}`, e.road]));
+  for (const [key, road] of pending) all.set(key, road);
+  return [...all].map(([key, road]) => {
+    const [x, y] = key.split(",").map(Number);
+    return { x, y, road };
+  });
+}
+
+/** Is cell `i` (`x,y`) a road once `pending` is laid over the saved `mask` (a 0/1 array or null)? */
+export function isRoadCell(mask, pending, i, x, y) {
+  const edit = pending.size ? pending.get(`${x},${y}`) : undefined; // (no string key per cell when nothing is unsaved)
+  return edit === undefined ? Boolean(mask && mask[i]) : edit;
 }
 
 /**

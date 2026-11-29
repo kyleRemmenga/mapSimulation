@@ -98,18 +98,22 @@ from cartulary.mapgrid import (
     suggest_palette,
 )
 from cartulary.model import (
+    MAX_ROAD_EDITS,
     TRAIT_FIELDS,
     Event,
     EventKind,
+    HexColor,
     People,
     ProjectConfig,
     RegionName,
+    RoadEdit,
     TerrainOverride,
     scaled_sea,
 )
 from cartulary.project import EventNotFoundError, Project, ProjectError, short_error
 from cartulary.regions import LAYOUT_RIVERS
 from cartulary.relations import relations
+from cartulary.roads import compact_edits
 from cartulary.sim.run import MAX_PEOPLES, fill_peoples, simulate_project
 from cartulary.sim.state import (
     InvalidEventError,
@@ -199,6 +203,15 @@ class ReadingBody(BaseModel):
     detail: Annotated[int, Field(ge=16, le=1024)]
     palette: dict[str, str] = {}
     keep_rivers: bool = False
+    road_color: str | None = None  # "#rrggbb": also read the picture's roads in this colour
+
+
+class RoadsBody(BaseModel):
+    """The project's roads: the picture's road colour (None: read none) and the DM's edits."""
+
+    road_color: str | None = None
+    edits: Annotated[list[dict[str, Any]], Field(max_length=MAX_ROAD_EDITS)] = []
+    discard_history: bool = False
 
 
 class FillBody(BaseModel):
@@ -261,14 +274,17 @@ def _short(exc: ValidationError) -> str:
     return "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in errors[:4])
 
 
-def terrain_payload(grid: TerrainGrid) -> dict[str, Any]:
+def terrain_payload(grid: TerrainGrid, roads: np.ndarray | None = None) -> dict[str, Any]:
     rows = ["".join(TERRAIN_CHARS[Terrain(int(v))] for v in row) for row in grid.cells]
-    return {
+    payload: dict[str, Any] = {
         "width": grid.width,
         "height": grid.height,
         "legend": {c: t.name.lower() for t, c in TERRAIN_CHARS.items()},
         "rows": rows,
     }
+    if roads is not None:  # (run-length encoded, row-major: 1 is a road cell)
+        payload["roads_rle"] = rle(roads.astype(np.int8))
+    return payload
 
 
 def people_json(people: People) -> dict[str, Any]:
@@ -564,6 +580,7 @@ def create_app(
         detail: Annotated[int | None, Form()] = None,
         palette: Annotated[str, Form(max_length=1000)] = "",
         keep_rivers: Annotated[bool, Form()] = False,
+        road_color: Annotated[str, Form(max_length=7)] = "",
     ) -> dict[str, Any]:
         if (map is None) == (template is None):
             msg = "give either a map image or a template, not both and not neither"
@@ -581,6 +598,8 @@ def create_app(
                 fields["max_dimension"] = detail
             fields["palette"] = parse_palette(palette)
             fields["keep_rivers"] = keep_rivers
+            if road_color:
+                fields["road_color"] = road_color
         config = parse(ProjectConfig, fields)  # (validates the seed etc. before any real work)
         config = replace(
             config, layout_version=LAYOUT_RIVERS
@@ -619,8 +638,10 @@ def create_app(
         detail: Annotated[int, Form()] = DEFAULT_MAX_DIMENSION,
         palette: Annotated[str, Form(max_length=1000)] = "",
         keep_rivers: Annotated[bool, Form()] = False,
+        road_color: Annotated[str, Form(max_length=7)] = "",
     ) -> dict[str, Any]:
-        """The terrain a picture would be read as with this detail and palette; nothing is saved."""
+        """The terrain a picture would be read as with this detail and palette, and its roads when
+        a road colour is given; nothing is saved."""
         data = map.file.read(MAX_MAP_BYTES + 1)
         if len(data) > MAX_MAP_BYTES:
             return reply(413, "map image is too large")  # type: ignore[return-value]
@@ -631,10 +652,11 @@ def create_app(
                 "max_dimension": detail,
                 "palette": parse_palette(palette),
                 "keep_rivers": keep_rivers,
+                **({"road_color": road_color} if road_color else {}),
             },
         )
         with store.heavy():
-            return terrain_payload(Project(config=config, map_bytes=data).terrain_grid())
+            return _reading(Project(config=config, map_bytes=data))
 
     @router.post("/map-palette")
     def suggest_picture_palette(map: Annotated[UploadFile, File()]) -> dict[str, str]:
@@ -671,12 +693,15 @@ def create_app(
                 "max_dimension": body.detail,
                 "palette": body.palette,
                 "keep_rivers": body.keep_rivers,
+                **({"road_color": body.road_color} if body.road_color else {}),
             },
         )
         with store.heavy():
-            return terrain_payload(
-                Project(config=config, map_bytes=project.map_bytes).terrain_grid()
-            )
+            return _reading(Project(config=config, map_bytes=project.map_bytes))
+
+    def _reading(project: Project) -> dict[str, Any]:
+        """The terrain of a picture read as ``project`` says, plus its roads if it reads any."""
+        return terrain_payload(project.terrain_grid(), project.road_mask())
 
     @router.get("/projects/{slug}")
     def get_project(slug: Slug) -> dict[str, Any]:
@@ -733,6 +758,54 @@ def create_app(
             heavy=True,  # modified() may build the new region layout to check the history
         )
 
+    @router.get("/projects/{slug}/roads")
+    def get_roads(slug: Slug) -> dict[str, Any]:
+        """The road cells (run-length encoded, row-major) and the region pairs they join."""
+        project = store.load(slug)
+        with store.heavy():  # (reading the picture's roads and joining regions is real work)
+            mask = project.road_mask()
+            regions = project.region_map()
+        return {
+            "width": regions.width,
+            "height": regions.height,
+            "road_color": project.config.road_color,
+            "roads_rle": [] if mask is None else rle(mask.astype(np.int8)),
+            # (only regions that border each other: a road elsewhere eases nothing)
+            "links": [[a, b] for a, b in sorted(regions.roads) if b in regions.neighbors[a]],
+        }
+
+    @router.put("/projects/{slug}/roads")
+    def put_roads(slug: Slug, body: RoadsBody) -> dict[str, Any]:
+        """Set the picture's road colour and the DM's road edits. Roads are an overlay, never a
+        layout input, so the history stays; re-simulate for it to follow the new roads."""
+        try:
+            color = TypeAdapter(HexColor | None).validate_python(body.road_color)
+        except ValidationError as exc:
+            raise ProjectError(short_error(exc)) from exc
+        edits = tuple(parse(RoadEdit, e) for e in body.edits)
+
+        def change(p: Project) -> Project:
+            changed = p.modified(  # (refuses an edit off the map before anything is saved)
+                config=replace(p.config, road_color=color, road_edits=edits),
+                discard_history=body.discard_history,
+            )
+            # keep only the edits that change the picture's own roads, so a long session with the
+            # eraser cannot grow the list without bound
+            bare = changed.evolve(config=replace(changed.config, road_edits=()))
+            picture = bare.road_mask()
+            grid = changed.terrain_grid()
+            base = (
+                np.zeros((grid.height, grid.width), dtype=np.bool_) if picture is None else picture
+            )
+            kept = compact_edits(base, ((e.x, e.y, e.road) for e in edits))
+            return changed.evolve(
+                config=replace(
+                    changed.config, road_edits=tuple(RoadEdit(x=x, y=y, road=r) for x, y, r in kept)
+                )
+            )
+
+        return mutate(slug, change, heavy=True)
+
     @router.get("/projects/{slug}/regions")
     def get_regions(slug: Slug) -> dict[str, Any]:
         project = store.load(slug)
@@ -780,8 +853,8 @@ def create_app(
                 before = p.terrain_grid()
                 after = Project(config=chosen, map_bytes=p.map_bytes).terrain_grid()
                 if (before.width, before.height) != (after.width, after.height):
-                    # corrections and region names are cell coordinates, which a new grid moves
-                    chosen = replace(chosen, terrain_overrides=(), region_names=())
+                    # corrections, road edits and region names are cell coordinates a new grid moves
+                    chosen = replace(chosen, terrain_overrides=(), road_edits=(), region_names=())
             return p.modified(config=chosen, discard_history=body.discard_history)
 
         return mutate(

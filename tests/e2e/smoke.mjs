@@ -174,6 +174,41 @@ assert.equal(await page.locator('#panel-settings input[name="sim.war_chance"]').
 await openFold(page, "settings-sim");
 await page.fill('#panel-settings input[name="sim.war_chance"]', "0.2");
 
+// roads: draw a stroke across the map, save it, and the API lists the cells and the region pairs it joins;
+// the region panel then names a road on a border, and nothing about the history changes
+{
+  const slug = await page.evaluate(() => localStorage.getItem("slug"));
+  const eventsBefore = (await page.evaluate(async (s) => (await (await fetch(`/api/projects/${s}`)).json()).event_count, slug));
+  await openFold(page, "settings-roads");
+  await page.selectOption('#panel-settings select[aria-label="Road brush size"]', "0");
+  await page.click('#panel-settings button >> text=Draw roads');
+  await page.waitForSelector("#mode-hint:not([hidden])");
+  const mapBox = await page.locator("#map").boundingBox();
+  await page.mouse.move(mapBox.x + mapBox.width * 0.05, mapBox.y + mapBox.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(mapBox.x + mapBox.width * 0.95, mapBox.y + mapBox.height * 0.5, { steps: 40 });
+  await page.mouse.up();
+  await page.waitForFunction(() => /^[1-9]\d* unsaved cells?/.test(document.querySelector("#road-status").textContent));
+  await assertNoStrayText(page, "#panel-settings");
+  await page.click('#panel-settings button >> text=Save roads');
+  await page.waitForSelector(".toast:has-text('Roads saved')");
+  const roads = await page.evaluate(async (s) => (await fetch(`/api/projects/${s}/roads`)).json(), slug);
+  const cells = roads.roads_rle.filter(([v]) => v === 1).reduce((n, [, c]) => n + c, 0);
+  assert.ok(cells > 20, `the stroke is saved as road cells: ${cells}`);
+  assert.ok(roads.links.length > 0, "a road across the map joins some regions");
+  assert.equal(await page.evaluate(async (s) => (await (await fetch(`/api/projects/${s}`)).json()).event_count, slug), eventsBefore, "roads leave the history alone");
+  assert.equal(await page.isHidden("#mode-hint"), true, "the brush is put down once the roads are saved");
+  // (clear them again so later steps see the map as before)
+  await page.evaluate(async (s) => {
+    const config = (await (await fetch(`/api/projects/${s}`)).json()).config;
+    await fetch(`/api/projects/${s}/roads`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ road_color: null, edits: [] }) });
+    return config;
+  }, slug);
+  await page.reload();
+  await page.waitForSelector("#map");
+  await page.click("#tab-settings");
+}
+
 // alternate timelines: compare a re-roll beside the current history, then change nothing
 await openFold(page, "settings-picture");
 await page.waitForFunction(() => {
