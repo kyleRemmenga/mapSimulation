@@ -219,8 +219,10 @@ def thin_water_cells(labels: NDArray[np.uint8], width: int, height: int) -> NDAr
     return _without_short_runs(marked | bridges)
 
 
-def _without_short_runs(cells: NDArray[np.bool_]) -> NDArray[np.bool_]:
-    """Drop every 4-connected group of fewer than ``MIN_RIVER_LENGTH`` marked cells.
+def _without_short_runs(
+    cells: NDArray[np.bool_], min_length: int = MIN_RIVER_LENGTH
+) -> NDArray[np.bool_]:
+    """Drop every 4-connected group of fewer than ``min_length`` marked cells.
 
     A river is long; a short mark is a pond, a dot or a bit of lettering in the picture's water
     colour, and ``regions`` would not call it a river anyway.
@@ -238,10 +240,64 @@ def _without_short_runs(cells: NDArray[np.bool_]) -> NDArray[np.bool_]:
                 if 0 <= ny < height and 0 <= nx < width and cells[ny, nx] and not seen[ny, nx]:
                     seen[ny, nx] = True
                     group.append((ny, nx))
-        if len(group) >= MIN_RIVER_LENGTH:
+        if len(group) >= min_length:
             for y, x in group:
                 keep[y, x] = True
     return keep
+
+
+MIN_ROAD_LENGTH = 3  # cells; a shorter mark in the road colour is a speck, not a road
+MAX_ROAD_SHARE = (
+    0.3  # a road colour that marks more of the map than this is a mistake (the sea, the land)
+)
+ROAD_TOLERANCE = 40.0  # how far (RGB distance) a pixel may be from the road colour and count
+
+
+def road_cells(
+    rgb: NDArray[np.uint8], color: tuple[int, int, int], width: int, height: int
+) -> NDArray[np.bool_]:
+    """Road cells of a ``width`` x ``height`` reduction of ``rgb``, as a ``[y, x]`` mask.
+
+    A pixel is a road pixel when its colour is within ``ROAD_TOLERANCE`` of ``color``. A road is
+    thin, so, as with rivers, a target cell is marked when road pixels fill at least half a block's
+    side, never a lone speck. Groups of fewer than ``MIN_ROAD_LENGTH`` cells are dropped. Roads are
+    an overlay: the terrain under them is read as usual and is never changed.
+    """
+    src_h, src_w = rgb.shape[:2]
+    target = np.array(color, dtype=np.int32)
+    pixels = np.empty((src_h, src_w), dtype=np.int32)
+    rows_per_chunk = max(1, _CLASSIFY_CHUNK_PIXELS // max(1, src_w))
+    for start in range(
+        0, src_h, rows_per_chunk
+    ):  # (chunked, so a huge picture needs no big temporaries)
+        chunk = rgb[start : start + rows_per_chunk].astype(np.int32) - target
+        pixels[start : start + rows_per_chunk] = (chunk**2).sum(axis=2) <= ROAD_TOLERANCE**2
+    block = max(src_w / width, src_h / height)
+    rows = np.add.reduceat(pixels, _block_edges(src_h, height), axis=0, dtype=np.int32)
+    counts = np.add.reduceat(rows, _block_edges(src_w, width), axis=1)
+    marked = counts >= max(1, round(block) // 2)
+    if marked.mean() > MAX_ROAD_SHARE:
+        msg = "the road colour matches too much of the picture to be roads"
+        raise ValueError(msg)
+    return _without_short_runs(marked, MIN_ROAD_LENGTH)
+
+
+def roads_from_image_bytes(
+    data: bytes, color: tuple[int, int, int], *, max_dimension: int = DEFAULT_MAX_DIMENSION
+) -> NDArray[np.bool_]:
+    """The road cells of an uploaded picture (``road_cells``), on the grid ``grid_from_image_bytes``
+    makes for the same ``max_dimension``."""
+    if not 1 <= max_dimension <= MAX_DIMENSION_LIMIT:
+        msg = f"max_dimension must be between 1 and {MAX_DIMENSION_LIMIT}"
+        raise ValueError(msg)
+    if len(color) != 3 or not all(0 <= c <= 255 for c in color):
+        msg = "road color must be three values in 0..255"
+        raise ValueError(msg)
+    rgb = _decode_rgb(data)
+    src_h, src_w = rgb.shape[:2]
+    scale = min(1.0, max_dimension / max(src_w, src_h))
+    width, height = max(1, round(src_w * scale)), max(1, round(src_h * scale))
+    return road_cells(rgb, color, width, height)
 
 
 def grid_from_image_bytes(

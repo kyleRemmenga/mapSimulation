@@ -10,6 +10,11 @@ import {
   borderMasks,
   vassalEdges,
   borderWord,
+  borderWithRoad,
+  brushRoad,
+  isRoadCell,
+  mergeRoadEdits,
+  roadLinkSet,
   correctionCount,
   hexOf,
   paletteFor,
@@ -603,4 +608,47 @@ test("every scar kind draws a mark, and the key and the map share the one drawin
     drawScarMark(ctx, kind, 10, 10, 5);
     assert.ok(calls > 0, `${kind} drew nothing`);
   }
+});
+
+test("a road is named in a border's description", () => {
+  assert.equal(borderWithRoad(0.9, false), "across mountains");
+  assert.equal(borderWithRoad(0.9, true), "across mountains, with a road");
+  assert.equal(borderWithRoad(0, true), "open, with a road");
+});
+
+test("road links are read as unordered pairs", () => {
+  const links = roadLinkSet([[3, 1], [2, 5]]);
+  assert.ok(links.has("1|3"));
+  assert.ok(links.has("2|5"));
+  assert.ok(!links.has("3|1"));
+  assert.equal(roadLinkSet(undefined).size, 0);
+});
+
+test("the road brush lays and clears a disc, staying on the map", () => {
+  const pending = new Map();
+  assert.equal(brushRoad(pending, 0, 0, 0, false, 5, 5), 1);
+  assert.equal(pending.get("0,0"), true);
+  assert.equal(brushRoad(pending, 0, 0, 1, false, 5, 5), 4); // the 3x3 square at a corner keeps 4 cells
+  assert.ok(![...pending.keys()].some((k) => k.startsWith("-")));
+  brushRoad(pending, 0, 0, 0, true, 5, 5);
+  assert.equal(pending.get("0,0"), false);
+  assert.equal(brushRoad(pending, 9, 9, 1, false, 5, 5), 0); // off the map
+});
+
+test("saved road edits and the unsaved brush merge, later winning", () => {
+  const saved = [{ x: 1, y: 1, road: true }, { x: 2, y: 2, road: true }];
+  const pending = new Map([["2,2", false], ["3,3", true]]);
+  assert.deepEqual(mergeRoadEdits(saved, pending), [
+    { x: 1, y: 1, road: true }, { x: 2, y: 2, road: false }, { x: 3, y: 3, road: true },
+  ]);
+  assert.deepEqual(saved[1], { x: 2, y: 2, road: true }); // (the saved list is untouched)
+});
+
+test("a cell is a road if the picture says so unless an unsaved edit says otherwise", () => {
+  const mask = new Uint8Array([0, 1, 0, 0]); // 2x2: only (1, 0)
+  const pending = new Map([["1,0", false], ["0,1", true]]);
+  assert.equal(isRoadCell(mask, new Map(), 1, 1, 0), true);
+  assert.equal(isRoadCell(mask, pending, 1, 1, 0), false);
+  assert.equal(isRoadCell(mask, pending, 2, 0, 1), true);
+  assert.equal(isRoadCell(null, new Map(), 0, 0, 0), false);
 });

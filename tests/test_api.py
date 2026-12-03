@@ -1564,6 +1564,129 @@ def test_thin_rivers_can_be_kept_when_a_picture_is_shrunk(client: TestClient) ->
     assert not watery(client.get("/api/projects/dry/terrain").json())  # nothing saved
 
 
+def _road_picture() -> bytes:
+    """A 120 x 120 plains picture with a red road along row 60."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from cartulary.mapgrid import DEFAULT_PALETTE, Terrain
+
+    img = Image.new("RGB", (120, 120), DEFAULT_PALETTE[Terrain.PLAINS])
+    for x in range(120):
+        img.putpixel((x, 60), (200, 40, 40))
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _road_cells(payload: dict[str, Any]) -> int:
+    return sum(count for value, count in payload["roads_rle"] if value == 1)
+
+
+def test_roads_are_read_from_a_picture_and_saved_with_the_project(client: TestClient) -> None:
+    files = {"map": ("r.png", _road_picture(), "image/png")}
+    plain = client.post("/api/map-preview", data={"detail": "60"}, files=files).json()
+    assert "roads_rle" not in plain  # (none are read unless a road colour is given)
+    seen = client.post(
+        "/api/map-preview", data={"detail": "60", "road_color": "#c82828"}, files=files
+    ).json()
+    assert _road_cells(seen) == 60  # one row of the 60 cells across
+
+    made = client.post(
+        "/api/projects",
+        data={
+            "slug": "roads",
+            "name": "R",
+            "detail": "60",
+            "target_cells_per_region": "100",
+            "road_color": "#c82828",
+        },
+        files=files,
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["config"]["road_color"] == "#c82828"
+    roads = client.get("/api/projects/roads/roads").json()
+    assert _road_cells(roads) == 60
+    assert roads["links"]  # (the road runs through several regions)
+    again = client.post(
+        "/api/projects/roads/map-reading", json={"detail": 60, "road_color": "#c82828"}
+    ).json()
+    assert _road_cells(again) == 60
+    assert client.get("/api/projects/roads/terrain").status_code == 200  # (terrain unaffected)
+
+
+def test_a_road_colour_that_matches_the_whole_picture_is_refused(client: TestClient) -> None:
+    files = {"map": ("r.png", _road_picture(), "image/png")}
+    from cartulary.mapgrid import DEFAULT_PALETTE, Terrain
+
+    r, g, b = DEFAULT_PALETTE[Terrain.PLAINS]
+    plains = f"#{r:02x}{g:02x}{b:02x}"
+    refused = client.post(
+        "/api/map-preview", data={"detail": "60", "road_color": plains}, files=files
+    )
+    assert refused.status_code == 400
+    assert "too much" in refused.json()["detail"]
+
+
+def test_the_dm_lays_and_clears_roads_and_the_history_stays(client: TestClient) -> None:
+    simulated(client)
+    before = client.get("/api/projects/aldoria").json()
+    assert client.get("/api/projects/aldoria/roads").json()["links"] == []
+    edits = [{"x": x, "y": 3, "road": True} for x in range(12)]
+    saved = client.put("/api/projects/aldoria/roads", json={"road_color": None, "edits": edits})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["event_count"] == before["event_count"]  # (the history is kept)
+    assert saved.json()["layout_status"] == before["layout_status"]
+    assert _road_cells(client.get("/api/projects/aldoria/roads").json()) == 12
+    cleared = client.put(
+        "/api/projects/aldoria/roads",
+        json={"road_color": None, "edits": [*edits, *({**e, "road": False} for e in edits)]},
+    )
+    assert cleared.status_code == 200
+    assert _road_cells(client.get("/api/projects/aldoria/roads").json()) == 0
+
+
+def test_eraser_passes_over_bare_ground_leave_no_edits_behind(client: TestClient) -> None:
+    make(client)
+    url = "/api/projects/aldoria/roads"
+    erased = [{"x": x, "y": 3, "road": False} for x in range(10)]
+    saved = client.put(url, json={"edits": erased})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["config"]["road_edits"] == []  # (nothing there to clear)
+    laid = [{"x": x, "y": 3, "road": True} for x in range(10)]
+    both = client.put(url, json={"edits": [*laid, {"x": 0, "y": 3, "road": False}]}).json()
+    assert len(both["config"]["road_edits"]) == 9  # (one cell laid then cleared)
+
+
+def test_a_new_grid_size_clears_road_edits_with_the_corrections(client: TestClient) -> None:
+    make(client)
+    client.put("/api/projects/aldoria/roads", json={"edits": [{"x": 40, "y": 30, "road": True}]})
+    config = client.get("/api/projects/aldoria").json()["config"]
+    assert config["road_edits"]
+    config["max_dimension"] = 20
+    resized = client.put("/api/projects/aldoria/config", json={"config": config})
+    assert resized.status_code == 200, resized.text
+    assert resized.json()["config"]["road_edits"] == []
+
+
+def test_bad_road_requests_are_refused(client: TestClient) -> None:
+    make(client)
+    url = "/api/projects/aldoria/roads"
+    assert client.put(url, json={"road_color": "red", "edits": []}).status_code == 400
+    assert client.put(url, json={"edits": [{"x": -1, "y": 0, "road": True}]}).status_code == 400
+    assert client.put(url, json={"edits": [{"x": 0, "y": 0}]}).status_code == 400
+    outside = client.put(url, json={"edits": [{"x": 9999, "y": 0, "road": True}]})
+    assert outside.status_code == 400
+    assert "outside" in outside.json()["detail"]
+    assert client.get(url).json()["road_color"] is None  # (nothing was saved)
+    config = client.get("/api/projects/aldoria").json()["config"]
+    config["road_edits"] = [{"x": 9999, "y": 0, "road": True}]
+    assert client.put("/api/projects/aldoria/config", json={"config": config}).status_code == 400
+    assert client.get(url).status_code == 200  # (the bad edit was not saved there either)
+    assert client.get("/api/projects/nope/roads").status_code == 404
+
+
 def test_the_ui_files_are_revalidated_on_every_load(client: TestClient) -> None:
     for path in ("/", "/planet.js", "/main.js"):
         response = client.get(path)
