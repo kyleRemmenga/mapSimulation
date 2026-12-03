@@ -135,6 +135,10 @@ class RegionGraph(Protocol):
 
     def barrier(self, a: int, b: int) -> float: ...
 
+    def road(self, a: int, b: int) -> float:
+        """How well a road joins neighbouring regions ``a`` and ``b``: 0 (none) to 1."""
+        ...
+
     def regions_on_landmass(self, landmass: int) -> tuple[Region, ...]: ...
 
     def sea_gaps(
@@ -153,6 +157,9 @@ class RegionMap:
     neighbors: tuple[frozenset[int], ...]  # land-adjacent region ids, index == region id
     # how hard each neighbouring pair's border is to cross: (low id, high id) -> 0 open .. 1 a wall
     barriers: dict[tuple[int, int], float] = field(default_factory=lambda: {})
+    # the pairs of regions a road joins, (low id, high id) -> strength: an overlay (``roads``) that
+    # never changes the layout, so it is left out of ``fingerprint()``
+    roads: dict[tuple[int, int], float] = field(default_factory=lambda: {})
 
     def __post_init__(self) -> None:
         frozen = self.labels.copy()
@@ -196,6 +203,10 @@ class RegionMap:
     def barrier(self, a: int, b: int) -> float:
         """How hard the border between neighbouring regions ``a`` and ``b`` is to cross (0 to 1)."""
         return self.barriers.get((min(a, b), max(a, b)), 0.0)
+
+    def road(self, a: int, b: int) -> float:
+        """How well a road joins regions ``a`` and ``b`` (0 when none does)."""
+        return self.roads.get((min(a, b), max(a, b)), 0.0)
 
     def sea_gaps(
         self, max_distance: float, bridge_distance: float = 0.0

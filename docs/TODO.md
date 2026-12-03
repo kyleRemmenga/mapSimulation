@@ -5,7 +5,7 @@ build an item just because it is listed. Mark one done by changing `[ ]` to `[x]
 Add one with `/todo <idea>` or by editing this file.
 
 ## Interface
-- [ ] Real maps: roads drawn on the picture (rivers are done). Roads need a rule to mean something, e.g. easing the border barrier between the regions they join (a new `SimParams` effect, schema migration, re-pinned `GOLDEN`).
+- [ ] Roads, follow-ups: pick the road colour by clicking the picture and offer it in the New project dialog (today the New project API takes `road_color` but only Settings sets it in the UI); roads on generated maps and on planets (`PlanetMap.road` is always 0); let a road lift a barrier for isolation (`_holding_pieces` still reads the raw barrier); a road strength below 1 (a track versus a highway).
 
 - [ ] Planet mode, what is left: rivers on the sphere and area-weighted capacity (capacity ignores `Sphere.weight`; cells are within about 15% of equal area). The editing items are listed separately.
 
@@ -36,6 +36,8 @@ Add one with `/todo <idea>` or by editing this file.
 ## Done
 
 - [x] A province that secedes after drifting regionally takes its regional culture as its inherited one (`regional_culture_of_all`); it reaches `kinship` only through that child. No new draw, so `GOLDEN` and `DECISIONS` are unchanged. Regional culture feeding a people that keeps the province stays lore only.
+- [x] Real maps: roads. A thin line in a chosen colour is read from an uploaded picture (`ProjectConfig.road_color`, `mapgrid.roads_from_image_bytes`) and the DM lays or clears road cells with a brush (`road_edits`, Settings > Roads, `PUT /projects/{slug}/roads`). Roads are an overlay (`roads.road_links` -> `RegionMap.roads`, `RegionGraph.road`), never a layout input: terrain, regions and the fingerprint do not change, so the history stays. `SimParams.road_effect` (default 0.5, 0 = off; schema 11 zeroes it for saved projects) eases a crossed border's barrier in `_ease`: `barrier x (1 - effect x road)`; no road means no change and no draw, so `GOLDEN` and `DECISIONS` are unchanged.
+
 - [x] Name capitals and holy sites after key figures too: a gifted ruler's replacement capital and a prophet's or reformer's holy site ("Doric's Minster") bear their name half the time (`_namesake_for`, lore stream only, no draw without a gifted ruler). `GOLDEN` re-pinned (place names only; `DECISIONS` unchanged).
 - [x] Name places after key figures: a gifted ruler's new city, port or fortress is named for them half the time ("Doricford", lore stream only), shown in the Gazetteer and as a "Founded ..." deed on their Details page.
 - [x] Dead zones: the DM paints an area where living is difficult or impossible (a wasteland, a plague land, a barrier) from a chosen year, to split a people or a realm in two, and the future re-simulates from there. A pinned DM `zone` event (paint with strength, optional end and name, or clear) folds `kind: "dead"` scars into `WorldState.scars`; it acts whatever `scar_effect` is and adds no draw. A brush on the flat map (History > Dead zone, with a live preview of the regions it covers), region picking on both planet views, `POST .../zone-preview` and `POST .../zones`; terrain, regions and the layout never change. A painted band at strength 0.5+ splits a realm into pieces for `isolation_effect`.

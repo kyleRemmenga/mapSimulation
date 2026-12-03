@@ -55,6 +55,11 @@ class PlanetMap:
     def barrier(self, a: int, b: int) -> float:
         return self.barriers.get((min(a, b), max(a, b)), 0.0)
 
+    def road(self, a: int, b: int) -> float:
+        """A planet has no roads yet (always 0)."""
+        del a, b
+        return 0.0
+
     def regions_on_landmass(self, landmass: int) -> tuple[Region, ...]:
         return tuple(r for r in self.regions if r.landmass == landmass)
 

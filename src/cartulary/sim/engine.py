@@ -1994,12 +1994,18 @@ class _Engine:
         """How easily one land border is crossed: 1 / (1 + ``barrier_effect`` x its barrier).
 
         Exactly 1.0 when the effect is off or the regions do not touch by land: ships cross
-        water, not mountains, so a sea contact is deliberately unaffected by land barriers.
+        water, not mountains, so a sea contact is deliberately unaffected by land barriers. A road
+        between the two (``road_effect``) lowers the barrier to ``barrier x (1 - road_effect x
+        road)``; with no road, or the effect at 0, the weight is exactly the roadless one.
         """
         effect = self.ctx.params.barrier_effect
         if effect <= 0.0:
             return 1.0
-        return 1.0 / (1.0 + effect * self.ctx.regions.barrier(a, b))
+        barrier = self.ctx.regions.barrier(a, b)
+        road = self.ctx.regions.road(a, b)
+        if road > 0.0:  # a road eases the barrier it crosses (nothing to ease on open ground)
+            barrier *= 1.0 - self.ctx.params.road_effect * road
+        return 1.0 / (1.0 + effect * barrier)
 
     def _route_ease(self, pid: str, region: int) -> float:
         """The easiest way into ``region`` from the land ``pid`` holds (1.0 if only by sea)."""

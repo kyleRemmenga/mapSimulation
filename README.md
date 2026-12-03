@@ -65,11 +65,12 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
   dialog) fills the colour rows with a guess from the colours that cover most of the picture; edit them afterwards.
   **Keep thin river lines** (a checkbox in both places; on by default for a new project) keeps a river drawn a few pixels wide as a one-cell
   river when the picture is shrunk, instead of letting the land around it swallow it; changing it on a saved project redraws the terrain and discards history.
+- **Settings → Roads** reads roads from the picture (thin lines in a colour you choose) and lets you lay or clear road cells with a brush, then **Save roads**. A road joining two neighbouring regions eases the barrier between them (a road over a narrow river counts as a bridge; over the sea it does nothing), so peoples settle, trade and fight across it more readily (**Settings → How the world behaves**, `road_effect`, 0 turns it off). Roads never change the terrain or regions, so the history stays; re-roll it for the future to follow them. The Region panel says 'with a road' for a bordering region joined by one.
 - Zoom from 1x to 8x with the scroll wheel (around the pointer), the **+**, **Fit** and **-** buttons, or, with the
   map focused, `+`, `-`, `0`/`Home` (fit) and the arrow keys (pan); pan by middle-button drag or by holding Space
   and dragging. On a touch screen, pinch to zoom and drag with two fingers to pan. The zoom is remembered per
   project. Set **Settings → Kilometres per cell** to show a scale bar beside the zoom controls (0 hides it; display
-  only). The **Layers** menu switches peoples, borders, places, vassal ties (gold borders between a suzerain's and its vassal's land), place names (from 150% zoom) and the original
+  only). The **Layers** menu switches peoples, borders, places, vassal ties (gold borders between a suzerain's and its vassal's land), roads, place names (from 150% zoom) and the original
   map on and off, and **Colour by** People, Culture or Faith recolours the regions.
 
 **History and the world**
@@ -164,8 +165,8 @@ copy them or put them in git. The default `worlds/` folder is ignored by this re
 1. `POST /api/projects` (multipart: `slug`, `name`, then either a `map` image or a `template`
    (`continent`, `islands`, `mountainous`, `river_valley`, `archipelago`, `wastes`, `tundra`, `pangaea`, `steppe`, `highlands`, `desert_world`, `dry_world`, `ice_world`, `rift`, `cratered`, `jungle`, `marsh`) with optional `width`, `height`,
    `map_seed`; optional `seed`; for an image, optional `detail` and a `palette` JSON object such as `{"water": "#346eaa"}` and `keep_rivers`, default false). A new map's
-   `sea_range` and `sea_bridge` are set from its size. `POST /api/map-templates/preview` shows a template without saving, and `POST /api/map-preview` (`map`, optional `detail`, `palette`, `keep_rivers`) shows the terrain a picture would be read as, and `POST .../map-reading` (`detail`, `palette`, `keep_rivers`) does the same for a saved project's stored picture (nothing saved; saving is `PUT .../config`); `POST /api/map-palette` (`map`) and `GET .../map-palette` suggest a palette from a picture's dominant colours (nothing saved);
-   `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
+   `sea_range` and `sea_bridge` are set from its size. `POST /api/map-templates/preview` shows a template without saving, and `POST /api/map-preview` (`map`, optional `detail`, `palette`, `keep_rivers`, `road_color`) shows the terrain a picture would be read as (and its roads as `roads_rle`), and `POST .../map-reading` (`detail`, `palette`, `keep_rivers`, `road_color`) does the same for a saved project's stored picture (nothing saved; saving is `PUT .../config`); `POST /api/map-palette` (`map`) and `GET .../map-palette` suggest a palette from a picture's dominant colours (nothing saved);
+   `GET /api/projects/{slug}/roads` returns the roads (`width`, `height`, `road_color`, `roads_rle`, and the region pairs they join as `links`) and `PUT` (`road_color`, `edits`, optional `discard_history`) saves a road colour and the DM's edits (the history stays); `GET .../regions` lists each region's neighbours and a `barriers` map (neighbour id to 0 open .. 1 a wall) and a `value` (1 = ordinary); `POST .../terrain-stamp` previews a feature (`kind`, `points`, `size`) as terrain corrections.
 2. `POST /api/projects/{slug}/peoples` or `.../peoples/fill {"count": 8}`
 3. `POST /api/projects/{slug}/simulate`
 4. `GET /api/projects/{slug}/events` (filters: `people`, `region`, repeatable `kind`, `pinned`, `start`, `end`; `touched=true` adds per-region counts of the chosen events),

@@ -91,6 +91,7 @@ NO_LORE_RULES = SimParams(
     figure_chance=0.0,
     figure_effect=0.0,
     scar_effect=0.0,
+    road_effect=0.0,
 )
 # The digest of the reference run's decisions: the history with all lore (names, causes, battles,
 # and the text that mentions them) stripped. It was taken before lore existed and must never

@@ -243,7 +243,7 @@ def _duplicate_first_event(d: dict[str, Any]) -> None:
 
 
 BAD_DOCS: list[tuple[Mutator, str]] = [
-    (_set(schema_version=11), "newer version"),
+    (_set(schema_version=storage.SCHEMA_VERSION + 1), "newer version"),
     (_set(schema_version=0), "unsupported"),
     (_set(schema_version=True), "schema_version"),
     (_drop("schema_version"), "schema_version"),
@@ -627,6 +627,20 @@ def test_a_version_9_project_keeps_its_meteors_without_scars(tmp_path: Path) -> 
     assert load_project(tmp_path).config.sim.scar_effect == 0.0
 
 
+def test_a_version_10_project_keeps_its_borders_without_roads(tmp_path: Path) -> None:
+    save_project(make_project(), tmp_path)
+    doc = read_doc(tmp_path)
+    doc["schema_version"] = 10
+    doc["config"]["sim"].pop("road_effect", None)
+    write_doc(tmp_path, doc)
+
+    project = load_project(tmp_path)
+
+    assert project.config.sim.road_effect == 0.0
+    assert project.config.road_color is None
+    assert project.config.road_edits == ()
+
+
 def test_an_old_file_with_no_sim_block_gets_every_later_setting_switched_off(
     tmp_path: Path,
 ) -> None:
@@ -644,3 +658,4 @@ def test_an_old_file_with_no_sim_block_gets_every_later_setting_switched_off(
     assert (sim.front_strain, sim.vassal_chance) == (0.0, 0.0)
     assert (sim.figure_chance, sim.figure_effect) == (0.0, 0.0)
     assert sim.scar_effect == 0.0
+    assert sim.road_effect == 0.0

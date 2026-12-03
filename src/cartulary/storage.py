@@ -38,7 +38,7 @@ from cartulary.mapgrid import ALLOWED_FORMATS
 from cartulary.model import Event, People, ProjectConfig
 from cartulary.project import Project, ProjectError
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 PROJECT_FILE = "project.json"
 MAX_MAP_BYTES = 50 * 1024 * 1024
 MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -154,6 +154,13 @@ def _migrate_9_to_10(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+# Schema 11 added ``sim.road_effect`` (a road eases the border it crosses) and the road settings
+# in ``config`` (defaulted, so none are needed): the effect is off for a saved project.
+def _migrate_10_to_11(data: dict[str, Any]) -> dict[str, Any]:
+    _switch_off(data, ("road_effect",))
+    return data
+
+
 # version -> function upgrading a parsed document from that version to the next.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _migrate_1_to_2,
@@ -165,6 +172,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     7: _migrate_7_to_8,
     8: _migrate_8_to_9,
     9: _migrate_9_to_10,
+    10: _migrate_10_to_11,
 }
 
 
