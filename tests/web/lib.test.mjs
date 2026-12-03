@@ -56,6 +56,8 @@ import {
   SIDE_MIN_REM,
   describeRelation,
   describeRuler,
+  describeFigure,
+  describeSpell,
   describeWar,
   describeWarning,
   formatYear,
@@ -284,6 +286,30 @@ test("describeRuler gives a title, a span and how they came to power", () => {
   assert.equal(describeRuler({ title: "X", start: -5, end: 3, reason: "founding" }).span, "5 BE to Year 3");
   assert.equal(describeRuler({ title: "X", start: 1, end: 2, reason: "something new" }).note, "");
   assert.equal(describeRuler({ title: "X", start: 1, reason: "secession" }).note, "Led the breakaway");
+});
+
+test("describeFigure words a key figure's reign and says whose it was", () => {
+  const name = (id) => id.toUpperCase();
+  const reigning = describeFigure({ people: "a", title: "Doric the Bold", start: 12, end: null, reason: "heir", gift: "builder", renown: 0.8, deeds: ["Raised a monument"] }, name);
+  assert.equal(reigning.people, "A");
+  assert.equal(reigning.reigning, true);
+  assert.equal(reigning.renown, "80% renown");
+  assert.equal(reigning.span, "Year 12 to the present");
+  assert.deepEqual(reigning.deeds, ["Raised a monument"]);
+  const past = describeFigure({ people: "b", title: "X", start: 1, end: 5, reason: "heir", gift: "prophet" }, name);
+  assert.equal(past.reigning, false);
+  assert.equal(past.renown, ""); // (no renown recorded)
+});
+
+test("describeSpell says who was whose vassal, for how long and how it ended", () => {
+  const name = (id) => id.toUpperCase();
+  const standing = describeSpell({ suzerain: "a", vassal: "b", start: 3, end: null, ended: null }, name);
+  assert.deepEqual(standing, { title: "B, vassal of A", span: "Year 3 to the present", note: "", standing: true });
+  const revolt = describeSpell({ suzerain: "a", vassal: "b", start: 3, end: 9, ended: "revolt" }, name);
+  assert.equal(revolt.note, "ended in a revolt");
+  assert.equal(revolt.standing, false);
+  assert.equal(describeSpell({ suzerain: "a", vassal: "b", start: 3, end: 9, ended: "extinction" }, name).note, "ended when a people died out");
+  assert.equal(describeSpell({ suzerain: "a", vassal: "b", start: 3, end: 9, ended: null }, name).note, "ended");
 });
 
 test("describeWar credits the victorious commander and names the one who beat you", () => {

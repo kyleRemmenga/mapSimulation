@@ -355,6 +355,38 @@ export function describeRuler(ruler) {
   return { title: ruler.title, span: `${formatYear(ruler.start)} to ${to}`, note, deeds };
 }
 
+const SPELL_ENDS = {
+  revolt: "ended in a revolt",
+  war: "ended when war broke out",
+  freed: "ended when the suzerain let it go",
+  extinction: "ended when a people died out",
+};
+
+/**
+ * One vassalage from `GET .../notable` `vassalage.spells`: `title` ("Orsk, vassal of Varn"), `span`
+ * ("Year 12 to Year 40", or "Year 12 to the present") and `note` (how it ended; "" while it stands).
+ */
+export function describeSpell(spell, nameOf) {
+  const standing = spell.end === null || spell.end === undefined;
+  const to = standing ? "the present" : formatYear(spell.end);
+  return {
+    title: `${nameOf(spell.vassal)}, vassal of ${nameOf(spell.suzerain)}`,
+    span: `${formatYear(spell.start)} to ${to}`,
+    note: standing ? "" : SPELL_ENDS[spell.ended] ?? "ended",
+    standing,
+  };
+}
+
+/**
+ * One key figure from `GET .../notable` `figures`: the reign as `describeRuler` words it, plus
+ * `people` (whose ruler it was) and `renown` as a percentage.
+ */
+export function describeFigure(figure, nameOf) {
+  const ruler = describeRuler(figure);
+  const renown = typeof figure.renown === "number" ? `${Math.round(figure.renown * 100)}% renown` : "";
+  return { ...ruler, people: nameOf(figure.people), renown, reigning: figure.end === null || figure.end === undefined };
+}
+
 const CULTURE_NOTES = {
   founding: "Founded it",
   birth: "Born into it",

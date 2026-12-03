@@ -6,7 +6,7 @@ import {
   paintDisc, roadLinkSet, borderWithRoad, brushRoad, mergeRoadEdits, isRoadCell, zonePreviewBody, zoneRequest, zoneSummary, describeZoneStrength, parseYear,
 } from "./lib.js";
 import { h, readFold, section, setChildren } from "./dom.js";
-import { renderPeopleDetails } from "./details.js";
+import { renderNotable, renderPeopleDetails } from "./details.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -69,6 +69,7 @@ const S = {
   eras: [], // the history's named ages (GET /eras), loaded with the log
   log: { events: [], total: 0, people: "", categories: new Set(), pinnedOnly: false, from: "", to: "", region: null, touched: null },
   detailId: null, detail: null, // the people shown on the Details tab and its data at S.time
+  notable: null, // the key figures and vassal ties for the Notable tab at S.time; null = not loaded
   relations: null, relationsPeople: "", // relations: rows for the Relations tab at S.time; null = not loaded
   story: null, // { region, events, total } (or { ..., failed: true }) for the selected region; null = not loaded
   generation: 0, // bumped whenever the project changes, so late responses about the old one are dropped
@@ -149,6 +150,7 @@ async function loadProject(slug) {
   S.story = null;
   setZoom(1, null, { save: false }); // (fitted until the map is drawn; the project's own zoom comes back below)
   S.relations = null;
+  S.notable = null;
   S.relationsPeople = "";
   S.detailId = null;
   S.detail = null;
@@ -213,6 +215,7 @@ async function loadWorld() {
   S.world = world;
   // (the open tab's own data follows the timeline; its failure must not break the world refresh)
   if (!$("#panel-relations").hidden) guard(loadRelations);
+  if (!$("#panel-notable").hidden) guard(loadNotable);
   if (!$("#panel-details").hidden) guard(loadDetails);
   return true;
 }
@@ -225,6 +228,23 @@ async function loadDetails() {
   if (generation !== S.generation || id !== S.detailId || time !== S.time) return; // superseded in flight
   S.detail = body;
   renderDetails();
+}
+
+async function loadNotable() {
+  const { generation, time } = { generation: S.generation, time: S.time };
+  const body = await api(`/projects/${S.slug}/notable?time=${time}`);
+  if (generation !== S.generation || time !== S.time) return; // superseded in flight
+  S.notable = body;
+  renderNotablePanel();
+}
+
+function renderNotablePanel() {
+  const panel = $("#panel-notable");
+  if (!S.summary || panel.hidden || !S.notable) return;
+  const names = peopleById();
+  renderNotable(panel, S.notable, {
+    nameOf: (id) => names.get(id)?.name ?? id, link: (id, name) => nameButton({ id, name }), foldPrefix: "notable",
+  });
 }
 
 async function loadRelations() {
@@ -980,6 +1000,7 @@ function selectTab(name, { focus = false } = {}) {
     $(`#${tab.getAttribute("aria-controls")}`).hidden = !active;
   }
   if (name === "relations" && S.summary) guard(loadRelations);
+  if (name === "notable" && S.summary) { renderNotablePanel(); guard(loadNotable); } // (show what we have while it reloads)
   if (name === "details" && S.summary) guard(loadDetails);
 }
 

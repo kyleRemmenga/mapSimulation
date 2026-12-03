@@ -560,6 +560,27 @@ def test_the_dms_hand_crowns_a_key_figure(client: TestClient) -> None:
     assert mine["start"] == 100.0
 
 
+def test_the_notable_view_lists_a_crowned_figure_at_the_year_asked(client: TestClient) -> None:
+    simulated(client)
+    state = client.get("/api/projects/aldoria/state?time=100").json()
+    pid = next(pid for pid, p in state["peoples"].items() if p["alive"])
+    order = {
+        "order": "crown_figure",
+        "time": 100.0,
+        "actors": [pid],
+        "gift": "reformer",
+        "name": "Vessa",
+    }
+    assert client.post("/api/projects/aldoria/hand", json=order).status_code == 201
+    body = client.get("/api/projects/aldoria/notable").json()
+    mine = next(f for f in body["figures"] if f["name"] == "Vessa")
+    assert (mine["people"], mine["gift"], mine["start"]) == (pid, "reformer", 100.0)
+    assert set(body["vassalage"]) == {"ties", "spells"}
+    before = client.get("/api/projects/aldoria/notable?time=50").json()
+    assert all(f["name"] != "Vessa" for f in before["figures"])  # (not crowned yet)
+    assert client.get("/api/projects/nope/notable").status_code == 404
+
+
 def test_the_dms_hand_orders_a_disaster_and_a_war(client: TestClient) -> None:
     body = simulated(client)
     alive = [

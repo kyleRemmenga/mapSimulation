@@ -54,6 +54,7 @@ from cartulary.api.views import (
     culture_faith_refs,
     details_payload,
     event_view,
+    notable_payload,
     place_view,
     relation_view,
     scars_view,
@@ -1070,6 +1071,16 @@ def create_app(
             raise NotFoundError("people")
         at, chosen, state = replayed_until(project, time)
         return details_payload(project, chosen, state, people_id, at)
+
+    @router.get("/projects/{slug}/notable")
+    def notable_people(
+        slug: Slug,
+        time: Annotated[float | None, Query(allow_inf_nan=False)] = None,
+    ) -> dict[str, Any]:
+        """The key figures and the vassal ties as they stood at ``time`` (default: the end)."""
+        project = store.load(slug)
+        at, chosen, state = replayed_until(project, time)
+        return notable_payload(project, chosen, state, at)
 
     @router.get("/projects/{slug}/eras")
     def list_eras(slug: Slug) -> dict[str, Any]:

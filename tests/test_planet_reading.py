@@ -211,3 +211,17 @@ def test_a_regions_story_refuses_a_region_the_planet_lacks(client: TestClient) -
     assert client.get("/api/planets/gaia/regions/999999/story").status_code == 404
     assert client.get("/api/planets/gaia/regions/-1/story").status_code == 422
     assert client.get("/api/planets/nope/regions/0/story").status_code == 404
+
+
+def test_the_notable_view_lists_figures_and_vassal_ties_at_the_year_asked(
+    client: TestClient,
+) -> None:
+    body = client.get("/api/planets/gaia/notable").json()
+    assert body["time"] == 600.0
+    assert set(body) == {"time", "figures", "vassalage"}
+    assert set(body["vassalage"]) == {"ties", "spells"}
+    assert all(f["gift"] for f in body["figures"])  # (only gifted rulers are notable)
+    early = client.get("/api/planets/gaia/notable?time=1").json()
+    assert early["time"] == 1.0
+    assert len(early["vassalage"]["spells"]) <= len(body["vassalage"]["spells"])
+    assert client.get("/api/planets/nope/notable").status_code == 404

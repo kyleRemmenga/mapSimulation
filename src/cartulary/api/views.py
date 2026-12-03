@@ -20,7 +20,7 @@ from cartulary.lore import (
     rulers_of,
     wars_of,
 )
-from cartulary.model import Event
+from cartulary.model import Event, EventKind
 from cartulary.relations import Relation, relations
 from cartulary.sim.state import Place, WorldState
 
@@ -199,4 +199,72 @@ def details_payload(
         "faith": faith_view(state, people_id),
         "faith_history": faith_history(events, people_id, gone),
         "relations": [relation_view(r) for r in relations(events, state, people_id)],
+    }
+
+
+def notable_payload(
+    world: HistoryWorld, chosen: Sequence[Event], state: WorldState, at: float
+) -> dict[str, Any]:
+    """The notable people and the vassal ties as they stood at ``at`` (``chosen`` are the events
+    up to it, ``state`` the world then).
+
+    ``figures``: every key figure (a gifted ruler) of every people, the reigning ones first, then
+    the rest newest first: ``people``, ``id``, ``name``, ``title``, ``gift``, ``renown``, ``start``,
+    ``end`` (None while reigning) and ``deeds``. ``vassalage``: the ties that stand now (``vassal``,
+    ``suzerain``, ``since``) and the ``spells`` of vassalage there have been (``suzerain``,
+    ``vassal``, ``start``, ``end`` None while it stands, and ``ended``: the reason it ended),
+    oldest first. Folded from events on every read; nothing is stored.
+    """
+    events = tuple(chosen)
+    # (the year each fallen people ended: its extinction or collapse event, not the state's
+    # ``as_of``, which is only when it was last brought up to date)
+    deaths = {pid: s.as_of for pid, s in state.peoples.items() if not s.alive}
+    for event in events:
+        if event.kind in (EventKind.EXTINCTION, EventKind.COLLAPSE) and event.actors:
+            deaths[event.actors[0]] = event.time
+    figures: list[dict[str, Any]] = []
+    for people in world.all_peoples():
+        figures.extend(
+            {"people": people.id, **ruler}
+            for ruler in rulers_of(events, people.id, deaths.get(people.id))
+            if ruler["gift"] is not None
+        )
+    figures.sort(key=lambda f: (f["end"] is not None, -float(f["start"])))
+
+    spells: list[dict[str, Any]] = []
+    open_spell: dict[tuple[str, str], dict[str, Any]] = {}
+    for event in events:
+        if event.kind != EventKind.VASSAL or len(event.actors) < 2:
+            continue
+        suzerain, vassal = event.actors[0], event.actors[1]
+        action, reason = event.payload.get("action"), event.payload.get("reason")
+        if action == "submit":
+            spell: dict[str, Any] = {
+                "suzerain": suzerain,
+                "vassal": vassal,
+                "start": event.time,
+                "end": None,
+                "ended": None,
+            }
+            open_spell[(suzerain, vassal)] = spell
+            spells.append(spell)
+        elif action == "release" and (suzerain, vassal) in open_spell:
+            closed = open_spell.pop((suzerain, vassal))
+            closed["end"] = event.time
+            closed["ended"] = reason if isinstance(reason, str) else None
+    for (suzerain, vassal), spell in open_spell.items():
+        if state.vassals.get(vassal, (None, 0.0))[0] != suzerain:  # (an extinction or collapse
+            ends = [deaths[p] for p in (suzerain, vassal) if p in deaths]  # ended it, no event)
+            spell["end"] = min(ends) if ends else at
+            spell["ended"] = "extinction"
+    return {
+        "time": at,
+        "figures": figures,
+        "vassalage": {
+            "ties": [
+                {"vassal": v, "suzerain": s, "since": since}
+                for v, (s, since) in sorted(state.vassals.items())
+            ],
+            "spells": spells,
+        },
     }

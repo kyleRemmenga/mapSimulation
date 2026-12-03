@@ -3,7 +3,7 @@
 // `GET .../peoples/{id}/details`. The wording comes from the `describe*` helpers in lib.js.
 import {
   describeCulture, describeCultureStep, describeFaith, describeFaithStep, describePlace, describeRelation,
-  describeRuler, describeWar, formatYear,
+  describeFigure, describeRuler, describeSpell, describeWar, formatYear,
 } from "./lib.js";
 import { h, section, setChildren } from "./dom.js";
 
@@ -101,4 +101,38 @@ export function renderPeopleDetails(panel, detail, person, status, ctx) {
     section(`${foldPrefix}-wars`, "Wars", (detail.wars ?? []).length ? detail.wars.map(warCard) : [h("p", { className: "muted" }, "No wars yet.")], { open: false, count: (detail.wars ?? []).length }),
     section(`${foldPrefix}-events`, "Key events", (detail.key_events ?? []).length ? detail.key_events.map(eventRow) : [h("p", { className: "muted" }, "Nothing notable yet.")], { open: false, count: (detail.key_events ?? []).length }),
   );
+}
+
+/**
+ * Fills `panel` with the notable people and the vassal ties from `GET .../notable`. `ctx`:
+ * `nameOf(id)`, `link(id, name)` (a button that opens that people) and `foldPrefix`.
+ */
+export function renderNotable(panel, data, ctx) {
+  const { nameOf, link, foldPrefix } = ctx;
+  const figures = (data.figures ?? []).map((f) => ({ f, ...describeFigure(f, nameOf) }));
+  const ties = data.vassalage?.ties ?? [];
+  const spells = (data.vassalage?.spells ?? []).map((sp) => ({ sp, ...describeSpell(sp, nameOf) }));
+  const past = spells.filter((s) => !s.standing).reverse();
+  const figureRow = (d) => h("div", { className: "relation" },
+    h("strong", {}, d.title),
+    h("span", { className: "stats" }, link(d.f.people, d.people), ` · ${d.span}${d.reigning ? " (reigning)" : ""}`),
+    d.note ? h("span", { className: "stats" }, d.note) : null,
+    d.renown ? h("span", { className: "stats" }, d.renown) : null,
+    ...d.deeds.map((deed) => h("span", { className: "stats" }, deed)));
+  const tieRow = (tie) => h("div", { className: "relation" },
+    h("strong", {}, link(tie.vassal, nameOf(tie.vassal)), " is vassal of ", link(tie.suzerain, nameOf(tie.suzerain))),
+    h("span", { className: "stats" }, `Since ${formatYear(tie.since)}`));
+  const spellRow = (d) => h("div", { className: "relation" },
+    h("strong", {}, d.title), h("span", { className: "stats" }, d.span), h("span", { className: "stats" }, d.note));
+  setChildren(panel,
+    h("p", { className: "muted" }, `Standing at ${formatYear(data.time)}; everything up to then.`),
+    section(`${foldPrefix}-figures`, "Key figures",
+      figures.length ? figures.map(figureRow) : [h("p", { className: "muted" }, "No key figures yet. A ruler may be one when the rules allow it, or the DM can crown one.")],
+      { open: true, count: figures.length }),
+    section(`${foldPrefix}-ties`, "Vassal ties now",
+      ties.length ? ties.map(tieRow) : [h("p", { className: "muted" }, "No one is a vassal at this year.")],
+      { open: true, count: ties.length }),
+    section(`${foldPrefix}-spells`, "Past vassalages",
+      past.length ? past.map(spellRow) : [h("p", { className: "muted" }, "None have ended yet.")],
+      { count: past.length }));
 }
