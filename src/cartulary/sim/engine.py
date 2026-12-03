@@ -1135,6 +1135,11 @@ class _Engine:
         births = event.kind in (EventKind.SPLIT, EventKind.COLLAPSE) and bool(event.actors)
         # (read before applying: a collapse can end the parent, and with it its culture and faith)
         inherited = self.state.culture_of.get(event.actors[0]) if births else None
+        listed = event.payload.get("regions")
+        if event.kind == EventKind.SPLIT and births and isinstance(listed, list):
+            # (a split carries its province's regional culture, as the engine's own do)
+            regions = [r for r in listed if isinstance(r, int) and not isinstance(r, bool)]
+            inherited = self.state.regional_culture_of_all(regions) or inherited
         inherited_faith = self.state.faith_of.get(event.actors[0]) if births else None
         try:
             self.state.apply(event)
@@ -1682,7 +1687,9 @@ class _Engine:
         }
         if name:
             payload["war_name"] = name
-        inherited = self.state.culture_of.get(pid)
+        # A province that drifted into a regional culture takes it along: the child's culture is
+        # that one (read before the split, while the parent still holds the regions).
+        inherited = self.state.regional_culture_of_all(regions) or self.state.culture_of.get(pid)
         inherited_faith = self.state.faith_of.get(pid)
         self._emit(
             time,

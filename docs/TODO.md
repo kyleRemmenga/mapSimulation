@@ -31,11 +31,11 @@ Add one with `/todo <idea>` or by editing this file.
 ## Tooling
 
 ## Inbox
-- [ ] A province that secedes after drifting regionally should take its regional culture as its inherited one, and a regional culture could feed `kinship` (today it is lore only).
 (new ideas land here; sort them into a heading when we next look)
 
 ## Done
 
+- [x] A province that secedes after drifting regionally takes its regional culture as its inherited one (`regional_culture_of_all`); it reaches `kinship` only through that child. No new draw, so `GOLDEN` and `DECISIONS` are unchanged. Regional culture feeding a people that keeps the province stays lore only.
 - [x] Real maps: roads. A thin line in a chosen colour is read from an uploaded picture (`ProjectConfig.road_color`, `mapgrid.roads_from_image_bytes`) and the DM lays or clears road cells with a brush (`road_edits`, Settings > Roads, `PUT /projects/{slug}/roads`). Roads are an overlay (`roads.road_links` -> `RegionMap.roads`, `RegionGraph.road`), never a layout input: terrain, regions and the fingerprint do not change, so the history stays. `SimParams.road_effect` (default 0.5, 0 = off; schema 11 zeroes it for saved projects) eases a crossed border's barrier in `_ease`: `barrier x (1 - effect x road)`; no road means no change and no draw, so `GOLDEN` and `DECISIONS` are unchanged.
 
 - [x] Name capitals and holy sites after key figures too: a gifted ruler's replacement capital and a prophet's or reformer's holy site ("Doric's Minster") bear their name half the time (`_namesake_for`, lore stream only, no draw without a gifted ruler). `GOLDEN` re-pinned (place names only; `DECISIONS` unchanged).
