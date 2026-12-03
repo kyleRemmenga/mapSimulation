@@ -47,6 +47,7 @@ from cartulary.api.views import (
     culture_faith_refs,
     details_payload,
     event_view,
+    notable_payload,
     place_view,
     relation_view,
     scars_view,
@@ -801,6 +802,17 @@ def planet_router(root: Path) -> APIRouter:
         with store.heavy():
             at, chosen, state = _replayed_until(planet, time)
             return details_payload(planet, chosen, state, people_id, at)
+
+    @router.get("/{slug}/notable")
+    def get_notable(
+        slug: Slug,
+        time: Annotated[float | None, Query(allow_inf_nan=False)] = None,
+    ) -> dict[str, Any]:
+        """The key figures and the vassal ties as they stood at ``time`` (default: the end)."""
+        planet = store.load(slug)
+        with store.heavy():
+            at, chosen, state = _replayed_until(planet, time)
+            return notable_payload(planet, chosen, state, at)
 
     @router.get("/{slug}/regions/{region}/story")
     def get_region_story(

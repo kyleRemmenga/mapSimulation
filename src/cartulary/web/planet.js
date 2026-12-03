@@ -6,7 +6,7 @@ import {
   placeLabel, placeMark, usesVariant,
 } from "./lib.js";
 import { h, setChildren } from "./dom.js";
-import { renderPeopleDetails } from "./details.js";
+import { renderNotable, renderPeopleDetails } from "./details.js";
 import { eventBadges, nameForm, openEventEditor, renderHand } from "./planet_edit.js";
 import { openSetup } from "./planet_setup.js";
 import { newZone, pickRegion, renderZone } from "./planet_zone.js";
@@ -42,6 +42,7 @@ const S = {
   detailId: null, // the people whose page is open (or null)
   detail: null,
   story: null, // {region, events, total}: the selected region's events up to the year shown
+  notable: null, // the key figures and vassal ties at the year shown (loaded while that fold is open)
   relations: [], // the dealings between peoples at the year shown (loaded while that fold is open)
   ages: [],
   handKept: {}, // what the DM's hand form was left showing (it survives re-renders)
@@ -144,7 +145,9 @@ async function loadPlanet(slug) {
   S.ages = eras.eras;
   renderAges();
   S.relations = [];
+  S.notable = null;
   renderRelations();
+  $("#notable").replaceChildren();
   fillChoices(summary, sameplanet);
   $("#export-link").href = `/api/planets/${encodeURIComponent(slug)}/export.md`;
   $("#print-link").href = `/api/planets/${encodeURIComponent(slug)}/print.html`;
@@ -366,6 +369,7 @@ function render() {
 /** Reload what is read from the server for the year shown (skipped frame by frame while playing). */
 function refreshReadings() {
   loadRelations();
+  loadNotable();
   loadDetails();
   loadStory();
 }
@@ -943,6 +947,18 @@ async function loadRelations() {
   renderRelations();
 }
 
+async function loadNotable() {
+  if (!S.slug || !S.world || !$('[data-fold="notable"]').open) return;
+  const { generation, time } = { generation: S.generation, time: S.time };
+  const body = await guard(() => api(`/planets/${S.slug}/notable?time=${time}`));
+  if (!body || generation !== S.generation || time !== S.time) return; // (superseded)
+  S.notable = body;
+  renderNotable($("#notable"), body, {
+    nameOf: peopleName, foldPrefix: "pnotable",
+    link: (id, name) => h("button", { type: "button", className: "link", onclick: () => openPeople(id) }, name),
+  });
+}
+
 function renderRelations() {
   const described = S.relations.map((rel) => ({ rel, ...describeRelation(rel, peopleName) }));
   const standing = (d) => d.rel.at_war || d.rel.allied || d.rel.trading || d.rel.suzerain;
@@ -1037,6 +1053,7 @@ function setupControls() {
   });
   $("#relations-people").addEventListener("change", () => loadRelations());
   $('[data-fold="relations"]').addEventListener("toggle", () => loadRelations());
+  $('[data-fold="notable"]').addEventListener("toggle", () => loadNotable());
   $('[data-fold="ages"]').addEventListener("toggle", renderAges);
   for (const id of ["show-borders", "show-ties", "show-places", "show-scars", "show-names"]) $(`#${id}`).addEventListener("change", () => { if (S.world) render(); });
 }

@@ -571,13 +571,20 @@ await page.waitForSelector(".toast:has-text('Terrain corrected')");
 // ---- the layout: one row of tabs, a sticky resizable side panel, keyboard tabs -----------------
 await page.click("#tab-peoples");
 const tabBoxes = [];
-for (const name of ["peoples", "log", "details", "relations", "region", "settings"]) {
+for (const name of ["peoples", "log", "details", "relations", "notable", "region", "settings"]) {
   tabBoxes.push(await page.locator(`#tab-${name}`).boundingBox());
 }
-assert.ok(tabBoxes.every((b) => b && Math.abs(b.y - tabBoxes[0].y) < 1.5), "all six tabs share one row");
+assert.ok(tabBoxes.every((b) => b && Math.abs(b.y - tabBoxes[0].y) < 1.5), "all seven tabs share one row");
 for (let i = 0; i < tabBoxes.length - 1; i++) {
   assert.ok(tabBoxes[i].x + tabBoxes[i].width <= tabBoxes[i + 1].x + 1, `tab ${i} overlaps the next`);
 }
+// the Notable tab lists key figures and vassal ties (empty states are fine; no stray null)
+await page.click("#tab-notable");
+await page.waitForFunction(() => document.querySelector("#panel-notable").innerText.includes("Key figures"));
+const notableText = await page.locator("#panel-notable").innerText();
+assert.ok(notableText.includes("Vassal ties now"), "the Notable tab has a vassal ties section");
+assert.ok(!/\bnull\b|undefined/.test(notableText), "the Notable tab shows no stray null/undefined");
+await page.click("#tab-peoples");
 await page.screenshot({ path: `${dir}/layout.png`, fullPage: false });
 
 // the panel stays beside the map when the page is scrolled (use a short window so it scrolls)
@@ -882,6 +889,9 @@ await page.screenshot({ path: `${dir}/ui2.png`, fullPage: true });
   if (!(await page.evaluate(() => document.querySelector('[data-fold="relations"]').open))) await page.click('[data-fold="relations"] > summary');
   await page.waitForFunction(() => document.querySelectorAll("#relations .relation-row").length > 0, null, { timeout: 15000 });
   await assertNoStrayText(page, "#relations");
+  if (!(await page.evaluate(() => document.querySelector('[data-fold="notable"]').open))) await page.click('[data-fold="notable"] > summary');
+  await page.waitForFunction(() => document.querySelector("#notable").innerText.includes("Key figures"), null, { timeout: 15000 });
+  await assertNoStrayText(page, "#notable");
   if (!(await page.evaluate(() => document.querySelector('[data-fold="ages"]').open))) await page.click('[data-fold="ages"] > summary');
   await assertNoStrayText(page, "#ages");
   const exported = await page.evaluate(async () => {

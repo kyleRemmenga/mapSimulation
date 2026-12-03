@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-03. The project is called Cartulary (the package is `cartulary`; any older mention of `mapsimulation` below is that package under its former name).
 
-Merged into `main`: PRs #1-#46, #48 and #50, from the first simulation through map dimming, timelines, export, the DM's hand, vassalage, planet mode, visual styles, key figures, terrain scars, dead zones, places named for key figures and roads on flat maps. Open: #47 (`feature/regional-culture-inheritance`) and #49 (`feature/regional-culture-kinship`). The per-feature notes below record what each branch added; "branch" names in them are history, not a list of what is unmerged.
+Merged into `main`: PRs #1-#46 and #48-#51 (#47 was closed), from the first simulation through map dimming, timelines, export, the DM's hand, vassalage, planet mode, visual styles, key figures, terrain scars, dead zones, places named for key figures and roads on flat maps. In progress, uncommitted: `feature/notable-tab` (below). The per-feature notes below record what each branch added; "branch" names in them are history, not a list of what is unmerged.
 
 ## What exists
 A local tool for DMs: upload a map image, define (or randomly fill) peoples, simulate history, read
@@ -103,7 +103,7 @@ usage is in `README.md`.
   battlefield; hollow = ruin) behind a **Places** checkbox, a History **Places** filter. `edit._LORE_KINDS` and the
   hardening test's `LORE_KINDS` include PLACE.
 - UI layout (PR #10): a wider side panel
-  (default `clamp(32rem, 38vw, 46rem)`) that is sticky under a sticky header and is the only inner scroller; six tabs on one
+  (default `clamp(32rem, 38vw, 46rem)`) that is sticky under a sticky header and is the only inner scroller; six tabs (seven since the Notable tab) on one
   non-wrapping row following the tabs pattern (arrows/Home/End, roving tabindex); a drag handle (`role=separator`, arrows,
   Home/End/Enter) resizes it, width kept in localStorage (24-60rem); below 62rem it stacks. Foldable sections via
   `section(id, title, children, {open, count})` (native `details`, state in localStorage `fold:<id>`) in Details, Settings,
@@ -302,8 +302,10 @@ usage is in `README.md`.
   past them. The Details tab with no people chosen lists every people as a button (`renderDetails`). `tests/e2e/smoke.mjs` checks the fold
   (not run by the docs update).
 
+- Notable view (`feature/notable-tab`, uncommitted): `api/views.py:notable_payload(world, chosen, state, at)` returns `figures` (every gifted ruler from `lore.rulers_of`, reigning first, then newest first; each with people, name, title, gift, renown, start, end, deeds) and `vassalage` (`ties` standing now from `WorldState.vassals`, and `spells` folded from `vassal` events with how each began and ended); nothing stored. Routes `GET /api/projects/{slug}/notable?time=` and `GET /api/planets/{slug}/notable?time=`. UI: `lib.js` `describeFigure`/`describeSpell`, `web/details.js:renderNotable`, a **Notable** tab on the flat page (`main.js loadNotable`) and a "Notable people" fold on the planet page (`planet.js loadNotable`, loads when opened). Tests: `tests/test_notable.py`, `tests/test_api.py`, `tests/test_planet_reading.py`, `tests/web/lib.test.mjs`, an e2e step in `tests/e2e/smoke.mjs` (not run by the docs update).
+
 ## How to verify
-- `./scripts/check.sh` (format, ruff, pyright strict, 1902 tests; runs in the pre-commit hook, about 7-8 minutes now).
+- `./scripts/check.sh` (format, ruff, pyright strict, 1912 tests collected; runs in the pre-commit hook, about 7-8 minutes now).
 - Last recorded run (2026-11-29, on the roads commit): `./scripts/check.sh` passed (1902 tests, 98% coverage) and the e2e smoke test passed. An earlier run on the geography branch (1191 tests) had `scripts/e2e.sh` passing, now also checking the Region panel's borders and the Settings layout switch's consent (the e2e picks a living people, since a changed history can kill the first). Earlier UI-branch checks covered
   one-row tabs, the sticky panel, keyboard tabs, resize and remembered width, fold defaults and persistence, the Layers
   menu, the key, pointer-anchored zoom, pan, the narrow stacked layout and no stray null/undefined in panels; each new check
